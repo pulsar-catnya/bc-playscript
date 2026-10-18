@@ -3745,14 +3745,19 @@ function PSActEntriesFor(C) {
 }
 
  
+const PS_ACTIVITY_BTN_BLANK = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP" + "/" + "/" + "/" + "yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+
+ 
 function PSInstallActivityButtonHook(mod) {
 	PSHookWhen(mod, "ElementButton.CreateForActivity", 10, (args, next) => {
 		const activity = args[1];
-		if (activity && activity.__psCustom) {
+		const custom = !!(activity && activity.__psCustom);
+		if (custom) {
 			const labelText = String(activity.__psLabel || "PlayScript");
 			const options = (args[4] = args[4] || {});
 			options.label = "▶ " + labelText;
-			options.image = null;   
+			options.image = PS_ACTIVITY_BTN_BLANK;
+			options.labelPosition = "center";
 			options.tooltip = [labelText];
 			const htmlOptions = (args[5] = args[5] || {});
 			htmlOptions.label = Object.assign({}, htmlOptions.label);
@@ -3760,7 +3765,14 @@ function PSInstallActivityButtonHook(mod) {
 				color: "#2ec4b6", fontWeight: "700",
 			});
 		}
-		return next(args);
+		const button = next(args);
+		if (custom && button && typeof button.querySelector === "function") {
+			try {
+				const img = button.querySelector(".button-image");
+				if (img && img.parentNode) img.parentNode.removeChild(img);
+			} catch (e) {   }
+		}
+		return button;
 	});
 }
 
