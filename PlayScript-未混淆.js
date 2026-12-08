@@ -14,7 +14,7 @@ const PSErr = (...a) => console.error("[PlayScript]", ...a);
  
 const PS_SAVE_DEBOUNCE_MS = 400;
  
-const PS_VERSION = "1.14.325.1.35";   
+const PS_VERSION = "1.14.325.1.37";   
  
 let PSLastOutfitBlocked = [];
  
@@ -1493,8 +1493,8 @@ function PSAddNode(scriptId, node, atIdx) {
 		varLtId: (typeof (node || {}).varLtId === "string" && (node || {}).varLtId) ? (node || {}).varLtId : null,
 		varEqId: (typeof (node || {}).varEqId === "string" && (node || {}).varEqId) ? (node || {}).varEqId : null,
 		lotteryVar: String((node || {}).lotteryVar || "").slice(0, 32),
-		nx: Number.isFinite(Number(node && node.nx)) ? Number(node.nx) : null,
-		ny: Number.isFinite(Number(node && node.ny)) ? Number(node.ny) : null,
+		nx: (node && node.nx !== null && node.nx !== undefined && node.nx !== "" && Number.isFinite(Number(node.nx))) ? Number(node.nx) : null,
+		ny: (node && node.ny !== null && node.ny !== undefined && node.ny !== "" && Number.isFinite(Number(node.ny))) ? Number(node.ny) : null,
 		extraIds: Array.isArray((node || {}).extraIds) ? (node || {}).extraIds.filter((x) => typeof x === "string") : [],
 		callScriptId: (node && typeof node.callScriptId === "string" && node.callScriptId) ? node.callScriptId : null,
 		callMode: (node && (node.callMode === "wait" || node.callMode === "tail")) ? node.callMode : "parallel",
@@ -1672,8 +1672,8 @@ function PSUpdateNode(scriptId, nodeId, patch) {
 	if ("varLtId" in patch) n.varLtId = (patch.varLtId && typeof patch.varLtId === "string") ? patch.varLtId : null;
 	if ("varEqId" in patch) n.varEqId = (patch.varEqId && typeof patch.varEqId === "string") ? patch.varEqId : null;
 	if ("lotteryVar" in patch) n.lotteryVar = String(patch.lotteryVar || "").slice(0, 32);
-	if ("nx" in patch) n.nx = Number.isFinite(Number(patch.nx)) ? Number(patch.nx) : null;
-	if ("ny" in patch) n.ny = Number.isFinite(Number(patch.ny)) ? Number(patch.ny) : null;
+	if ("nx" in patch) n.nx = (patch.nx !== null && patch.nx !== undefined && patch.nx !== "" && Number.isFinite(Number(patch.nx))) ? Number(patch.nx) : null;
+	if ("ny" in patch) n.ny = (patch.ny !== null && patch.ny !== undefined && patch.ny !== "" && Number.isFinite(Number(patch.ny))) ? Number(patch.ny) : null;
 	if ("extraIds" in patch) n.extraIds = Array.isArray(patch.extraIds) ? patch.extraIds.filter((x) => typeof x === "string") : [];
 	if ("callScriptId" in patch) n.callScriptId = (patch.callScriptId && typeof patch.callScriptId === "string") ? patch.callScriptId : null;
 	if ("callMode" in patch) n.callMode = (patch.callMode === "wait" || patch.callMode === "tail") ? patch.callMode : "parallel";
@@ -4472,7 +4472,7 @@ function PSAddNodeAfter(scriptId, nodeId, opts) {
 	const n = PSAddNode(scriptId, opts, sc.nodes.indexOf(ref) + 1);
 	if (n) {
 		if (Number.isFinite(Number(ref.nx)) && Number.isFinite(Number(ref.ny))) {
-			PSUpdateNode(scriptId, n.id, { nx: Number(ref.nx), ny: Number(ref.ny) + 110 });
+			PSUpdateNode(scriptId, n.id, { nx: Number(ref.nx), ny: Number(ref.ny) + 150 });
 		}
 		if (ref.type !== "judge") PSUpdateNode(scriptId, ref.id, { nextId: n.id, stop: false });
 	}
@@ -8661,15 +8661,15 @@ const PS_ENTRY_W = 150;
 const PS_ENTRY_H = 50;
 
 function PSUINodeXY(n, idx) {
-	if (Number.isFinite(Number(n.nx)) && Number.isFinite(Number(n.ny))) return { x: Number(n.nx), y: Number(n.ny) };
-	return { x: 300, y: 40 + idx * 110 };
+	if (n.nx !== null && n.nx !== undefined && n.ny !== null && n.ny !== undefined && Number.isFinite(Number(n.nx)) && Number.isFinite(Number(n.ny))) return { x: Number(n.nx), y: Number(n.ny) };
+	return { x: 300, y: 60 + idx * 150 };
 }
 
 function PSUIEntryXY(en, idx, sc) {
-	if (Number.isFinite(Number(en.ex)) && Number.isFinite(Number(en.ey))) return { x: Number(en.ex), y: Number(en.ey) };
+	if (en.ex !== null && en.ex !== undefined && en.ey !== null && en.ey !== undefined && Number.isFinite(Number(en.ex)) && Number.isFinite(Number(en.ey))) return { x: Number(en.ex), y: Number(en.ey) };
 	const st = (sc && en.startNodeId) ? sc.nodes.find((n) => n.id === en.startNodeId) : null;
-	if (st && Number.isFinite(Number(st.nx))) return { x: Number(st.nx), y: Math.max(10, Number(st.ny) - 90) };
-	return { x: 300, y: 40 + idx * 130 };
+	if (st && Number.isFinite(Number(st.nx))) return { x: Number(st.nx), y: Math.max(10, Number(st.ny) - 130) };
+	return { x: 300, y: 60 + idx * 150 };
 }
 
 function PSUIAutoLayout() {
@@ -8729,7 +8729,7 @@ function PSUIAutoLayout() {
 		if (row[dd].indexOf(id) < 0) row[dd].push(id);
 		maxDepth = Math.max(maxDepth, dd);
 	}
-	const COL = 240, ROWH = 110, STARTX = 300, STARTY = 40;
+	const COL = 300, ROWH = 150, STARTX = 300, STARTY = 60;
 	for (let dd = 0; dd <= maxDepth; dd++) {
 		const list = row[dd] || [];
 		for (let i = 0; i < list.length; i++) {
@@ -8742,7 +8742,7 @@ function PSUIAutoLayout() {
 	
 	(sc.entries || []).forEach((e) => {
 		const st = e.startNodeId ? byId.get(e.startNodeId) : null;
-		if (st && Number.isFinite(st.nx)) { e.ex = st.nx; e.ey = Math.max(10, st.ny - 90); }
+		if (st && Number.isFinite(st.nx)) { e.ex = st.nx; e.ey = Math.max(10, st.ny - 130); }
 	});
 	PSStore.requestSave();
 }
@@ -8869,6 +8869,31 @@ function PSUISelectNode(id) {
 	PSUIRenderAll();
 }
 
+ 
+function PSPlaceMissingNodes(sc) {
+	const pos = new Map();
+	if (!sc || !Array.isArray(sc.nodes)) return pos;
+	sc.nodes.forEach((n, i) => pos.set(n.id, PSUINodeXY(n, i)));
+	const idsOf = (n) => {
+		const out = [n.nextId, n.yesId, n.noId, n.elseId, n.varGtId, n.varLtId, n.varEqId].filter(Boolean);
+		const jb = PSJudgeBranchArray(n);
+		if (jb) for (const b of jb.list) { if (b && b.nodeId) out.push(b.nodeId); }
+		return out;
+	};
+	sc.nodes.forEach((n) => {
+		if (n.nx !== null && n.nx !== undefined && n.ny !== null && n.ny !== undefined && Number.isFinite(Number(n.nx)) && Number.isFinite(Number(n.ny))) return;
+		const parent = sc.nodes.find((p) => idsOf(p).indexOf(n.id) >= 0);
+		if (!parent) return;
+		const pp = pos.get(parent.id);
+		if (!pp) return;
+		const kids = idsOf(parent).filter((id) => sc.nodes.some((x) => x.id === id));
+		const at = kids.indexOf(n.id);
+		const off = kids.length > 1 ? Math.round((at - (kids.length - 1) / 2) * 300) : 0;
+		pos.set(n.id, { x: pp.x + off, y: pp.y + 150 });
+	});
+	return pos;
+}
+
 function PSUICanvasBuild(box, sc) {
 	const view = PSUI.canvasView || (PSUI.canvasView = { px: 0, py: 0, scale: 1 });
 	if (!PSUI.selSet) PSUI.selSet = new Set();
@@ -8899,8 +8924,7 @@ function PSUICanvasBuild(box, sc) {
 	wrap.appendChild(bar);
 
 	const byId = new Map(sc.nodes.map((n) => [n.id, n]));
-	const pos = new Map();
-	sc.nodes.forEach((n, i) => pos.set(n.id, PSUINodeXY(n, i)));
+	const pos = PSPlaceMissingNodes(sc);
 
 	
 	const entries = PSEntriesOf(sc);
@@ -13032,7 +13056,7 @@ if (typeof module !== "undefined" && module.exports) {
 		PSScheduleItemCheck, PSItemCheckPending: () => !!PSItemCheckTimer, PSItemEvent,
 		PSWatchAll, PSWatchCharacter, PSInitTriggers, PSTriggerMatches, PSItemSnaps,
 		PSCallExitsOf, PSCallBranchFor, PSRunCount: () => PSRuns.size,
-		PSUIConnect, PSUIDisconnect, PSUIHistoryPush, PSUIHistoryStep, PSUIAutoLayout, PSUISelectNode, PSJudgeSummary,
+		PSUIConnect, PSUIDisconnect, PSUIHistoryPush, PSUIHistoryStep, PSUIAutoLayout, PSUISelectNode, PSJudgeSummary, PSPlaceMissingNodes,
 		PSAddNodeAfter,
 		PSMigrateLegacyTriggers, PSLegacyTriggerInfo, PSActEntriesFor,
 		PSDispatchTriggered, PSDurationTick, PSEntriesOf, PSEntryAdd,
