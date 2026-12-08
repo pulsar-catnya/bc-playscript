@@ -14,7 +14,7 @@ const PSErr = (...a) => console.error("[PlayScript]", ...a);
  
 const PS_SAVE_DEBOUNCE_MS = 400;
  
-const PS_VERSION = "1.14.325.1.39";   
+const PS_VERSION = "1.14.325.1.43";   
  
 let PSLastOutfitBlocked = [];
  
@@ -2817,6 +2817,7 @@ function PSInitTriggers(arr) {
 		if (Array.isArray(t.rules)) o.rules = t.rules.filter((r) => r && typeof r === "object").map((r) => ({ from: String(r.from || ""), to: String(r.to || ""), tz: String(r.tz || "") })).slice(0, 20);
 		if (typeof t.name === "string" && t.name) o.name = t.name.slice(0, 64);
 		if (typeof t.group === "string" && t.group) o.group = t.group.slice(0, 64);
+		if (Array.isArray(t.actions)) o.actions = t.actions.filter((a) => a && typeof a === "object").map((a) => ({ g: String(a.g || a.group || "").slice(0, 64), a: String(a.a || a.action || "").slice(0, 64) })).filter((a) => a.g && a.a).slice(0, 50);
 	if (t.target === "self" || t.target === "others" || t.target === "any") o.target = t.target;
 		if (typeof t.min === "number") o.min = Math.max(0, Math.floor(t.min));
 		return o;
@@ -2971,7 +2972,8 @@ function PSTriggerMatches(t, ev) {
 	if (type === "time") {
 		if (ev.type !== "time") return false;
 		const rules = Array.isArray(t.rules) ? t.rules : (t.from ? [{ from: t.from, to: t.to }] : []);
-		return PSTimeRuleListMatch(rules, (ev.data && ev.data.minute) || 0);
+		if (ev.data && ev.data.minute !== undefined && ev.data.minute !== null) return PSTimeRuleListMatch(rules, Number(ev.data.minute) || 0);
+		return !!PSTimeRuleMatch(rules);
 	}
 	if (type === "action") {
 		if (ev.type !== "action") return false;
@@ -2984,7 +2986,17 @@ function PSTriggerMatches(t, ev) {
 		}
 		return true;
 	}
-	if (type === "wear" || type === "remove" || type === "orgasm" || type === "orgasm_ruined" || type === "interact" || type === "duration" || type === "script") {
+	if (type === "interact") {
+		if (ev.type !== "interact") return false;
+		const d = ev.data || {};
+		const tgt = t.target || "self";
+		const who = d.target || "self";
+		if (tgt !== "any" && tgt !== who) return false;
+		const acts = Array.isArray(t.actions) ? t.actions : [];
+		if (acts.length && !acts.some((a) => a && a.g === d.group && a.a === d.action)) return false;
+		return true;
+	}
+	if (type === "wear" || type === "remove" || type === "orgasm" || type === "orgasm_ruined" || type === "duration" || type === "script") {
 		if (ev.type && ev.type !== type) return false;
 		if (t.asset && ev.data && t.asset !== ev.data.asset) return false;
 		return true;
@@ -3388,7 +3400,7 @@ function PSTimeTriggerScan() {
 				const trig = (en.triggers || []).find((t) => t && t.type === "time");
 				if (!trig) continue;
 				const key = sc.id + "::" + (en.id || "");
-				const inside = PSTimeRuleListMatch(trig.rules || [], minute);
+				const inside = !!PSTimeRuleMatch(trig.rules || []);
 				const was = !!PSTimeEntryInside.get(key);
 				PSTimeEntryInside.set(key, inside);
 				if (inside && !was) PSDispatchTriggered({ type: "time", char: me, data: { minute: minute } });
@@ -6219,7 +6231,7 @@ function PSInstallHooks(mod) {
 			const group = PSActBaseGroup(String(Z || ""));
 			if (!actName || !group) return;
 			PSCounterRecordInteract(group, actName);
-			PSDispatchTriggered({ type: "interact", char: (S && Number.isInteger(S.MemberNumber)) ? S.MemberNumber : null, data: { action: actName, group: group, from: S && S.MemberNumber } });
+			PSDispatchTriggered({ type: "interact", char: (S && Number.isInteger(S.MemberNumber)) ? S.MemberNumber : null, data: { action: actName, group: group, from: S && S.MemberNumber, target: "self" } });
 			const me = (typeof Player !== "undefined" && Player && Number.isInteger(Player.MemberNumber)) ? Player.MemberNumber : null;
 			for (const sc of PSStore.state.scripts) {
 				if (sc.enabled === false || !sc.interactTrigger) continue;
@@ -6671,6 +6683,22 @@ varPlaceholderTitle: "变量占位符",
 varPlaceholderHint: "演出时替换为该变量的当前数值。",
 varPlaceholderRow: "占位符 {var.{0}} 取值自",
 varPlaceholderNone: "（选择变量）",
+		judgeConnectByPorts: "分支连接请在画布上拖动底部的端口。",
+		trigOrgasm: "高潮触发",
+trigOrgasmRuined: "拒绝高潮触发",
+trigInteract: "互动触发",
+trigTimeAdd: "添加时间段",
+timeRuleTzPh: "local / UTC+8 / Asia/Shanghai",
+interactTargetLabel: "谁对谁",
+interactTargetSelf: "别人对我（对方操作我）",
+interactTargetOthers: "我对别人（我操作对方）",
+interactActionsLabel: "限定动作（可空）",
+interactActionsPh: "ItemArms:Slap; ItemMouth:Kiss",
+interactActionsHint: "格式：部位:动作，多个用分号隔开；留空 = 任意互动。",
+orgasmHint: "对方高潮（或拒绝高潮）时触发；无需额外设置。",
+		trigEdit: "编辑",
+trigInteractPick: "选择互动动作…",
+interactNoActions: "这个部位没有可用动作（或游戏数据未加载）。",
 		outfitHint: "粘贴 BCX 服装代码（在 BCX 衣柜里导出的服装/物品代码，LZString 或 JSON 格式，长代码也支持）；演出时应用到目标角色；应用走游戏权限校验",
 		outfitTargetLabel: "应用目标",
 		outfitTargetSelf: "对自己",
@@ -7212,6 +7240,22 @@ varPlaceholderTitle: "Variable placeholders",
 varPlaceholderHint: "Replaced with the current value of the variable at playback.",
 varPlaceholderRow: "Placeholder {var.{0}} reads",
 varPlaceholderNone: "(pick a variable)",
+		judgeConnectByPorts: "Connect branches by dragging the bottom ports on the canvas.",
+		trigOrgasm: "Orgasm",
+trigOrgasmRuined: "Ruined orgasm",
+trigInteract: "Interaction",
+trigTimeAdd: "Add time range",
+timeRuleTzPh: "local / UTC+8 / Asia/Shanghai",
+interactTargetLabel: "Who acts on whom",
+interactTargetSelf: "Others on me",
+interactTargetOthers: "Me on others",
+interactActionsLabel: "Actions (optional)",
+interactActionsPh: "ItemArms:Slap; ItemMouth:Kiss",
+interactActionsHint: "Format: part:action, separated by semicolons; empty = any interaction.",
+orgasmHint: "Fires when the other player orgasms (or is denied). No extra settings.",
+		trigEdit: "Edit",
+trigInteractPick: "Pick interactions…",
+interactNoActions: "No available actions for this part (or game data not loaded).",
 		outfitHint: "Paste a BCX clothing code (exported from the BCX wardrobe, LZString or JSON format); applied to the target at play time with game permission checks",
 		outfitTargetLabel: "Apply to",
 		outfitTargetSelf: "Self",
@@ -7428,6 +7472,7 @@ const PSUI = {
 	recvWin: null, recvTitleEl: null, recvBodyEl: null, btnRecv: null,
 	folderPickWin: null, folderPickTitleEl: null, folderPickListEl: null, folderPickInput: null, folderPick: null,
 	selScriptId: null,
+	canvasMode: true,   
 	selNodeId: null,
 	selTrigger: false,   
 	drag: null,        
@@ -8087,7 +8132,7 @@ function PSUIFolderPickConfirm() {
 	if (st.mode === "move" && st.scriptId) PSMoveScriptTo(st.scriptId, target);
 	else if (st.mode === "copy" && st.scriptId) {
 		const c = PSCopyScriptTo(st.scriptId, target);
-		if (c) { PSUI.selScriptId = c.id; PSUI.selNodeId = null; PSUI.selTrigger = false; }
+		if (c) { PSUISelectScript(c.id); return; }
 	} else if (st.mode === "folder" && st.folderId) PSFolderMove(st.folderId, target);
 	PSUIFolderPickClose();
 	PSUIRenderAll();
@@ -8137,12 +8182,7 @@ function PSUIScriptRow(sc, depth) {
 			{ label: PST("copyTo"), onClick: () => PSUIFolderPickOpen("copy", { scriptId: sc.id }) },
 		]);
 	}));
-	row.addEventListener("click", () => {
-		PSUI.selScriptId = sc.id;
-		PSUI.selNodeId = null;
-		PSUI.selTrigger = false;
-		PSUIRenderAll();
-	});
+	row.addEventListener("click", () => { PSUISelectScript(sc.id); });
 	return row;
 }
 
@@ -8274,7 +8314,7 @@ function PSLegacyTriggerInfo(sc) {
 	if (sc.timeTrigger) mappable.push({ type: "time", rules: (Array.isArray(sc.timeRules) ? sc.timeRules : []).map((r) => ({ from: r.from, to: r.to, tz: r.tz || "" })) });
 	if (sc.orgasmTrigger) mappable.push({ type: "orgasm" });
 	if (sc.orgasmDenyTrigger) mappable.push({ type: "orgasm_ruined" });
-	if (sc.interactTrigger) mappable.push({ type: "interact" });
+	if (sc.interactTrigger) mappable.push({ type: "interact", target: "self", actions: (Array.isArray(sc.interactActions) ? sc.interactActions : []).slice(0, 50) });
 	if (sc.actionEnabled && String(sc.actionName || "").trim()) mappable.push({ type: "action", name: String(sc.actionName).trim(), group: sc.actionGroup || "any", target: sc.actionTarget || "others" });
 	const hasLegacy = mappable.length > 0 || !!sc.actionEnabled;
 	return { mappable: mappable, hasLegacy: hasLegacy };
@@ -8379,10 +8419,11 @@ function PSTriggerLabel(t) {
 }
 
  
-function PSUITriggerDialog(sc, entryId) {
+function PSUITriggerDialog(sc, entryId, editIndex) {
 	if (!sc) return;
 	const en = entryId ? (Array.isArray(sc.entries) ? sc.entries.find((e) => e.id === entryId) : null) : null;
 	const enTriggers = en ? en.triggers : (Array.isArray(sc.triggers) ? sc.triggers : []);
+	const existing = (editIndex !== undefined && editIndex !== null && enTriggers[editIndex]) ? enTriggers[editIndex] : null;
 	const overlay = PSEl("div", {
 		position: "fixed", inset: "0", background: "rgba(0,0,0,0.65)", zIndex: "2147483690",
 		display: "flex", alignItems: "center", justifyContent: "center",
@@ -8410,6 +8451,9 @@ function PSUITriggerDialog(sc, entryId) {
 		'<option value="player">' + PSEsc(PST("trigPlayer")) + "</option>",
 		'<option value="room">' + PSEsc(PST("trigRoom")) + "</option>",
 		'<option value="script">' + PSEsc(PST("trigScript")) + "</option>",
+		'<option value="orgasm">' + PSEsc(PST("trigOrgasm")) + "</option>",
+		'<option value="orgasm_ruined">' + PSEsc(PST("trigOrgasmRuined")) + "</option>",
+		'<option value="interact">' + PSEsc(PST("trigInteract")) + "</option>",
 	].join(""), () => {});
 	box.appendChild(PSUIEditorRow(PST("triggerType"), typeSel));
 
@@ -8482,8 +8526,26 @@ function PSUITriggerDialog(sc, entryId) {
 
 	 
 	const secTime = mk("time");
-	const timeInp = PSUIInput("", () => {}, { placeholder: PST("trigTimePh") });
-	secTime.appendChild(PSUIEditorRow(PST("trigTimeRules"), timeInp));
+	let timeRules = [{ from: "08:00", to: "12:00", tz: "local" }];
+	const timeRowsEl = PSEl("div", {});
+	const renderTimeRows = () => {
+		timeRowsEl.innerHTML = "";
+		timeRules.forEach((r, i) => {
+			const row = PSEl("div", { display: "flex", gap: "4px", alignItems: "center", marginBottom: "4px", flexWrap: "wrap" });
+			const f = PSUIInput(r.from || "08:00", (v) => { r.from = v; }, { placeholder: "08:00" }); f.style.flex = "0 1 64px";
+			const t = PSUIInput(r.to || "12:00", (v) => { r.to = v; }, { placeholder: "12:00" }); t.style.flex = "0 1 64px";
+			const z = PSUIInput(r.tz || "local", (v) => { r.tz = v; }, { placeholder: PST("timeRuleTzPh") }); z.style.flex = "1 1 90px";
+			row.appendChild(f);
+			row.appendChild(PSEl("span", { color: PS_TEXT_DIM }, "-"));
+			row.appendChild(t);
+			row.appendChild(z);
+			row.appendChild(PSSmallBtn("×", () => { timeRules.splice(i, 1); renderTimeRows(); }));
+			timeRowsEl.appendChild(row);
+		});
+	};
+	renderTimeRows();
+	secTime.appendChild(PSUIEditorRow(PST("trigTimeRules"), timeRowsEl));
+	secTime.appendChild(PSSmallBtn(PST("trigTimeAdd"), () => { timeRules.push({ from: "08:00", to: "12:00", tz: "local" }); renderTimeRows(); }));
 
 	 
 	const secAct = mk("act");
@@ -8506,6 +8568,41 @@ function PSUITriggerDialog(sc, entryId) {
 	secAct.appendChild(PSUIEditorRow(PST("trigActionTarget"), actTargetSel));
 
 	 
+	const secInteract = mk("interact");
+	const intTargetSel = PSUISelect("self", [
+		'<option value="self">' + PSEsc(PST("interactTargetSelf")) + "</option>",
+		'<option value="others">' + PSEsc(PST("interactTargetOthers")) + "</option>",
+		'<option value="any">' + PSEsc(PST("actTargetAny")) + "</option>",
+	].join(""), () => {});
+	secInteract.appendChild(PSUIEditorRow(PST("interactTargetLabel"), intTargetSel));
+	const intActions = [];
+	const intChipsEl = PSEl("div", { display: "flex", gap: "4px", flexWrap: "wrap", marginBottom: "4px" });
+	const renderIntChips = () => {
+		intChipsEl.innerHTML = "";
+		intActions.forEach((a, i) => {
+			const chip = PSEl("span", { padding: "2px 6px", borderRadius: "4px", background: "#2c3350", fontSize: "11px", color: "#d8dcf0" }, PSEsc(a.g + ":" + a.a + " ×"));
+			chip.style.cursor = "pointer";
+			chip.addEventListener("click", () => { intActions.splice(i, 1); renderIntChips(); });
+			intChipsEl.appendChild(chip);
+		});
+	};
+	const intPickBtn = PSSmallBtn(PST("trigInteractPick"), () => {
+		PSUIActWinOpen((group) => {
+			PSUIInteractActionPick(group, intActions, (next) => {
+				intActions.length = 0;
+				for (const a of next) intActions.push(a);
+				renderIntChips();
+			});
+		});
+	});
+	secInteract.appendChild(PSUIEditorRow(PST("interactActionsLabel"), intChipsEl));
+	secInteract.appendChild(PSEl("div", { display: "flex", gap: "6px", alignItems: "center", marginBottom: "4px" }, PSEsc("")));
+	secInteract.appendChild(intPickBtn);
+	secInteract.appendChild(PSEl("div", { fontSize: "11px", color: PS_TEXT_DIM, lineHeight: "1.5" }, PSEsc(PST("interactActionsHint"))));
+	 
+	const secOrg = mk("org");
+	secOrg.appendChild(PSEl("div", { fontSize: "12px", color: PS_TEXT_DIM, lineHeight: "1.5" }, PSEsc(PST("orgasmHint"))));
+	 
 	const secRoom = mk("room");
 	secRoom.appendChild(PSEl("div", { fontSize: "12px", color: PS_TEXT_DIM, lineHeight: "1.5", margin: "4px 0 8px" }, PSEsc(PST("trigRoomHint"))));
 
@@ -8520,9 +8617,29 @@ function PSUITriggerDialog(sc, entryId) {
 		else if (v === "time") sec.time.style.display = "block";
 		else if (v === "action") sec.act.style.display = "block";
 		else if (v === "room") sec.room.style.display = "block";
+		else if (v === "interact") sec.interact.style.display = "block";
+		else if (v === "orgasm" || v === "orgasm_ruined") sec.org.style.display = "block";
 	};
 	typeSel.addEventListener("change", refresh);
 	refresh();
+	if (existing) {
+		typeSel.value = existing.type || "keyword";
+		if (existing.type === "keyword") { kwInp.value = existing.text || ""; kwModeSel.value = existing.mode === "exact" ? "exact" : "contains"; kwWhoSel.value = existing.who || "self"; }
+		if (existing.type === "player") idsInp.value = (Array.isArray(existing.ids) ? existing.ids : []).join(", ");
+		if (existing.type === "time" && Array.isArray(existing.rules)) { timeRules = existing.rules.map((r) => ({ from: r.from, to: r.to, tz: r.tz || "local" })); renderTimeRows(); }
+		if (existing.type === "interact") { intTargetSel.value = existing.target || "self"; intActions.length = 0; for (const a of (Array.isArray(existing.actions) ? existing.actions : [])) intActions.push(a); renderIntChips(); }
+		if (existing.type === "action") { actNameInp.value = existing.name || ""; actGroup = existing.group || "any"; actGroupChip.textContent = PSActGroupLabel(actGroup); actTargetSel.value = existing.target || "others"; }
+		if (existing.type === "duration") minInp.value = String(existing.min || 0);
+		if (existing.type === "script") scriptSel.value = existing.scriptId || "";
+		if (existing.type === "item_prop") {
+			assetInp.value = existing.asset || "";
+			if (existing.field) { fieldSel.innerHTML = '<option value="' + PSEsc(existing.field) + '">' + PSEsc(existing.field) + "</option>"; fieldSel.value = existing.field; }
+			opSel.value = existing.op || "any";
+			if (existing.from !== undefined) fromInp.value = String(existing.from);
+			if (existing.to !== undefined) toInp.value = String(existing.to);
+		}
+		refresh();
+	}
 
 	const btns = PSEl("div", { display: "flex", gap: "8px", justifyContent: "flex-end", marginTop: "10px" });
 	const cancel = PSEl("button", { padding: "8px 12px", background: "#3a4257", color: "#fff", border: "0", borderRadius: "8px", cursor: "pointer" }, PSEsc(PST("cancelBtn")));
@@ -8544,13 +8661,15 @@ function PSUITriggerDialog(sc, entryId) {
 		if (typeSel.value === "keyword") { t.text = String(kwInp.value || "").slice(0, 32); t.mode = kwModeSel.value === "exact" ? "exact" : "contains"; t.who = kwWhoSel.value || "self"; }
 		if (typeSel.value === "player") { t.ids = String(idsInp.value || "").split(/[^0-9]+/).map((x) => parseInt(x, 10)).filter((n) => Number.isInteger(n) && n > 0).slice(0, 50); }
 		if (typeSel.value === "time") {
-			t.rules = String(timeInp.value || "").split(";").map((s) => s.trim()).filter(Boolean).map((s) => {
-				const m = s.split("-");
-				return { from: (m[0] || "").trim(), to: (m[1] || "").trim(), tz: "" };
-			}).filter((r) => r.from && r.to);
+			t.rules = timeRules.filter((r) => r && r.from && r.to).map((r) => ({ from: String(r.from).trim(), to: String(r.to).trim(), tz: String(r.tz || "").trim() })).slice(0, 20);
+		}
+		if (typeSel.value === "interact") {
+			t.target = intTargetSel.value || "self";
+			t.actions = intActions.slice(0, 50);
 		}
 		if (typeSel.value === "action") { t.name = String(actNameInp.value || "").slice(0, 64); t.group = actGroup; t.target = actTargetSel.value || "others"; }
-		const list = (Array.isArray(enTriggers) ? enTriggers : []).concat([t]);
+		const list = (Array.isArray(enTriggers) ? enTriggers.slice() : []);
+		if (existing) list[editIndex] = t; else list.push(t);
 		PSEntrySetTriggers(sc, entryId || "", list);
 		close();
 		PSUIRenderAll();
@@ -8577,6 +8696,42 @@ function PSAssetFieldsOf(group, name) {
 		const a = AssetGet("Female3DCG", group, name);
 		return (a && Array.isArray(a.Property)) ? a.Property.map((p) => p && p.Name).filter(Boolean) : [];
 	} catch (e) { return []; }
+}
+
+ 
+function PSUIInteractActionPick(group, selected, cb) {
+	const overlay = PSEl("div", { position: "fixed", inset: "0", background: "rgba(0,0,0,0.65)", zIndex: "2147483730", display: "flex", alignItems: "center", justifyContent: "center" });
+	const box = PSEl("div", { background: "#20263a", border: "1px solid " + PS_BORDER, borderRadius: "10px", padding: "14px", width: "min(92vw, 420px)", maxHeight: "80vh", overflowY: "auto", color: "#fff", fontFamily: "sans-serif" });
+	const close = () => { try { document.body.removeChild(overlay); } catch (e) {   } };
+	box.appendChild(PSEl("div", { fontSize: "15px", fontWeight: "700", marginBottom: "8px" }, PSEsc(PSActGroupLabel(group))));
+	const names = (typeof PSInteractActivityNames === "function") ? PSInteractActivityNames(group) : [];
+	const chosen = new Set((selected || []).filter((a) => a && a.g === group).map((a) => a.a));
+	if (!names.length) box.appendChild(PSEl("div", { fontSize: "12px", color: PS_TEXT_DIM, marginBottom: "8px" }, PSEsc(PST("interactNoActions"))));
+	for (const nm of names) {
+		const row = PSEl("label", { display: "flex", alignItems: "center", gap: "6px", fontSize: "12px", padding: "4px 2px", cursor: "pointer" });
+		const cb2 = document.createElement("input");
+		cb2.type = "checkbox";
+		cb2.checked = chosen.has(nm);
+		cb2.addEventListener("change", () => { if (cb2.checked) chosen.add(nm); else chosen.delete(nm); });
+		row.appendChild(cb2);
+		row.appendChild(PSEl("span", {}, PSEsc(PSInteractActivityLabel(group, nm))));
+		box.appendChild(row);
+	}
+	const btns = PSEl("div", { display: "flex", gap: "8px", justifyContent: "flex-end", marginTop: "10px" });
+	const cancel = PSEl("button", { padding: "8px 12px", background: "#3a4257", color: "#fff", border: "0", borderRadius: "8px", cursor: "pointer" }, PSEsc(PST("cancelBtn")));
+	cancel.addEventListener("click", close);
+	const ok = PSEl("button", { padding: "8px 12px", background: "#4ea1ff", color: "#10141f", border: "0", borderRadius: "8px", cursor: "pointer", fontWeight: "700" }, PSEsc(PST("saveBtn")));
+	ok.addEventListener("click", () => {
+		const next = (selected || []).filter((a) => a && a.g !== group).slice();
+		for (const nm of chosen) next.push({ g: group, a: nm });
+		close();
+		cb(next);
+	});
+	btns.appendChild(cancel); btns.appendChild(ok);
+	box.appendChild(btns);
+	overlay.appendChild(box);
+	overlay.addEventListener("click", (ev) => { if (ev && ev.target === overlay) close(); });
+	try { document.body.appendChild(overlay); } catch (e) {   }
 }
 
 function PSUIItemListOpen(group, cb) {
@@ -8618,6 +8773,7 @@ function PSJudgePorts(n) {
 	if (jb && jb.list.length) {
 		jb.list.forEach((b, bi) => outs.push({ kind: "jbr:" + bi, label: PSJudgeBranchLabel(n, b), color: "#7ee0c8", id: b && b.nodeId }));
 		if (n.judgeType === "player" && n.elseId) outs.push({ kind: "else", label: PST("portElse"), color: "#f0b3ff", id: n.elseId });
+		if (n.judgeType === "lottery") outs.push({ kind: "lotteryEmpty", label: PST("lotteryEmptyLabel"), color: "#f0b3ff", id: n.lotteryEmptyId });
 		return outs;
 	}
 	if (n.judgeType === "var") {
@@ -8882,6 +9038,10 @@ function PSUIConnect(sc, kind, fromId, toId) {
 		PSUpdateNode(sc.id, fromId, { extraIds: cur });
 		return true;
 	}
+	if (kind === "lotteryEmpty") {
+		PSUpdateNode(sc.id, fromId, { lotteryEmptyId: toId });
+		return true;
+	}
 	if (kind.indexOf("jbr:") === 0) {
 		const n = sc.nodes.find((x) => x.id === fromId);
 		const jb = PSJudgeBranchArray(n);
@@ -8907,6 +9067,10 @@ function PSUIDisconnect(sc, kind, fromId, extraId) {
 		const n = sc.nodes.find((x) => x.id === fromId);
 		if (!n) return false;
 		PSUpdateNode(sc.id, fromId, { extraIds: (n.extraIds || []).filter((x) => x !== extraId) });
+		return true;
+	}
+	if (kind === "lotteryEmpty") {
+		PSUpdateNode(sc.id, fromId, { lotteryEmptyId: null });
 		return true;
 	}
 	if (kind.indexOf("jbr:") === 0) {
@@ -8942,7 +9106,7 @@ function PSPlaceMissingNodes(sc) {
 	if (!sc || !Array.isArray(sc.nodes)) return pos;
 	sc.nodes.forEach((n, i) => pos.set(n.id, PSUINodeXY(n, i)));
 	const idsOf = (n) => {
-		const out = [n.nextId, n.yesId, n.noId, n.elseId, n.varGtId, n.varLtId, n.varEqId].filter(Boolean);
+		const out = [n.nextId, n.yesId, n.noId, n.elseId, n.varGtId, n.varLtId, n.varEqId, n.lotteryEmptyId].filter(Boolean);
 		const jb = PSJudgeBranchArray(n);
 		if (jb) for (const b of jb.list) { if (b && b.nodeId) out.push(b.nodeId); }
 		return out;
@@ -8959,6 +9123,25 @@ function PSPlaceMissingNodes(sc) {
 		pos.set(n.id, { x: pp.x + off, y: pp.y + 150 });
 	});
 	return pos;
+}
+
+ 
+function PSUIDefaultViewFor(sc) {
+	if (!sc) return true;
+	const entries = Array.isArray(sc.entries) ? sc.entries : [];
+	if (entries.length) return true;
+	
+	const legacyFlags = !!(sc.roomTrigger || sc.playerTrigger || sc.timeTrigger || sc.orgasmTrigger || sc.orgasmDenyTrigger || sc.interactTrigger || sc.actionEnabled);
+	return !legacyFlags;
+}
+
+function PSUISelectScript(id) {
+	PSUI.selScriptId = id;
+	PSUI.selNodeId = null;
+	PSUI.selTrigger = false;
+	const sc = PSFindScript(id);
+	PSUI.canvasMode = PSUIDefaultViewFor(sc);
+	PSUIRenderAll();
 }
 
 function PSUICanvasBuild(box, sc) {
@@ -10501,7 +10684,7 @@ function PSUIEditorBuild() {
 	sec1.appendChild(bioHint);
 	const btnRow = PSEl("div", { display: "flex", gap: "8px", flexWrap: "wrap" });
 	const expOneBtn = PSSmallBtn(PST("exportOneBtn"), () => PSUIExportScript(sc.id));
-	const dupBtn = PSSmallBtn(PST("dupScript"), () => { const c = PSDuplicateScript(sc.id); if (c) { PSUI.selScriptId = c.id; PSUI.selNodeId = null; PSUI.selTrigger = false; PSUIRenderAll(); } });
+	const dupBtn = PSSmallBtn(PST("dupScript"), () => { const c = PSDuplicateScript(sc.id); if (c) PSUISelectScript(c.id); });
 	const delBtn = PSSmallBtn(PST("delScript"), () => PSArm("delscript:" + sc.id, delBtn, PST("delScriptConfirm"), () => { PSDeleteScript(sc.id); PSUIRenderAll(); }), { bg: "#7a2c3a" });
 	btnRow.appendChild(expOneBtn);
 	btnRow.appendChild(dupBtn);
@@ -10573,6 +10756,9 @@ function PSUITriggerSection(box, sc) {
 		list.forEach((t, i) => {
 			const row = PSEl("div", { display: "flex", alignItems: "center", gap: "8px", marginBottom: "4px" });
 			row.appendChild(PSEl("div", { flex: "1", fontSize: "13px", lineHeight: "1.4" }, PSEsc(PSTriggerLabel(t))));
+			const edit2 = PSEl("button", { padding: "2px 8px", fontSize: "12px", background: "#3a4a6a", color: "#ffffff", border: "0", borderRadius: "4px", cursor: "pointer" }, PSEsc(PST("trigEdit")));
+			edit2.addEventListener("click", () => PSUITriggerDialog(sc, en.id, i));
+			row.appendChild(edit2);
 			const del2 = PSEl("button", { padding: "2px 8px", fontSize: "12px", background: "#7a3d4a", color: "#ffffff", border: "0", borderRadius: "6px", cursor: "pointer" }, PSEsc(PST("triggerDelete")));
 			del2.addEventListener("click", () => { const l2 = list.slice(); l2.splice(i, 1); PSEntrySetTriggers(sc, en.id, l2); PSUIRenderAll(); });
 			row.appendChild(del2);
@@ -11364,12 +11550,6 @@ function PSUIJudgeEditor(box, sc, node) {
 		} else {
 			sec.appendChild(PSUIEditorRow(PST("judgeVarRightValue"), PSUIInput(String(node.varRightValue || 0), (v) => { PSUpdateNode(sc.id, node.id, { varRightValue: v }); })));
 		}
-		const branchOpts = (curId) => ['<option value="">' + PSEsc(PST("judgeVarNoBranch")) + "</option>"].concat(
-			sc.nodes.filter((n) => n.id !== node.id).map((n, i) => '<option value="' + PSEsc(n.id) + '"' + (n.id === curId ? " selected" : "") + ">" + PSEsc("#" + (i + 1) + " " + String(n.text || "").slice(0, 14)) + "</option>")
-		).join("");
-		sec.appendChild(PSUIEditorRow(PST("judgeVarGt"), PSUISelect(node.varGtId || "", branchOpts(node.varGtId), (v) => { PSUpdateNode(sc.id, node.id, { varGtId: v || null }); PSUIRenderAll(); })));
-		sec.appendChild(PSUIEditorRow(PST("judgeVarLt"), PSUISelect(node.varLtId || "", branchOpts(node.varLtId), (v) => { PSUpdateNode(sc.id, node.id, { varLtId: v || null }); PSUIRenderAll(); })));
-		sec.appendChild(PSUIEditorRow(PST("judgeVarEq"), PSUISelect(node.varEqId || "", branchOpts(node.varEqId), (v) => { PSUpdateNode(sc.id, node.id, { varEqId: v || null }); PSUIRenderAll(); })));
 	} else if (node.judgeType === "count") {
 		const countHint = PSEl("div", { fontSize: "12px", color: PS_TEXT_DIM, marginBottom: "8px" });
 		countHint.textContent = PST("judgeCountHint");
@@ -11452,8 +11632,7 @@ function PSUIJudgeEditor(box, sc, node) {
 	} else if (node.judgeType === "lottery") {
 		PSUIJudgeLotteryBranches(sec, sc, node);
 	} else {
-		PSUIConnectEditorRow(sec, sc, node, "yes");
-		PSUIConnectEditorRow(sec, sc, node, "no");
+		sec.appendChild(PSEl("div", { fontSize: "12px", color: PS_TEXT_DIM, lineHeight: "1.5" }, PSEsc(PST("judgeConnectByPorts"))));
 	}
 	box.appendChild(sec);
 }
@@ -12974,11 +13153,7 @@ function PlayScriptToggle() {
 function PSUINewScript() {
 	if (!PSStore.state) return;
 	const s = PSAddScript("", "");
-	if (s) {
-		PSUI.selScriptId = s.id;
-		PSUI.selNodeId = null;
-		PSUIRenderAll();
-	}
+	if (s) PSUISelectScript(s.id);
 }
 
 function PSUITestRun() {
@@ -13150,7 +13325,7 @@ if (typeof module !== "undefined" && module.exports) {
 		PSScheduleItemCheck, PSItemCheckPending: () => !!PSItemCheckTimer, PSItemEvent,
 		PSWatchAll, PSWatchCharacter, PSInitTriggers, PSTriggerMatches, PSItemSnaps,
 		PSCallExitsOf, PSCallBranchFor, PSRunCount: () => PSRuns.size,
-		PSUIConnect, PSUIDisconnect, PSUIHistoryPush, PSUIHistoryStep, PSUIAutoLayout, PSUISelectNode, PSJudgeSummary, PSPlaceMissingNodes, PSJudgePorts, PSJudgeBranchArray,
+		PSUIConnect, PSUIDisconnect, PSUIHistoryPush, PSUIHistoryStep, PSUIAutoLayout, PSUISelectNode, PSJudgeSummary, PSPlaceMissingNodes, PSJudgePorts, PSJudgeBranchArray, PSUISelectScript,
 		PSAddNodeAfter,
 		PSMigrateLegacyTriggers, PSLegacyTriggerInfo, PSActEntriesFor,
 		PSDispatchTriggered, PSDurationTick, PSEntriesOf, PSEntryAdd,
