@@ -14,7 +14,7 @@ const PSErr = (...a) => console.error("[PlayScript]", ...a);
  
 const PS_SAVE_DEBOUNCE_MS = 400;
  
-const PS_VERSION = "1.14.325.1.32";   
+const PS_VERSION = "1.14.325.1.35";   
  
 let PSLastOutfitBlocked = [];
  
@@ -306,7 +306,7 @@ const PSStore = {
 							varLtId: (typeof n.varLtId === "string" && n.varLtId) ? n.varLtId : null,
 							varEqId: (typeof n.varEqId === "string" && n.varEqId) ? n.varEqId : null,
 							lotteryVar: String(n.lotteryVar || "").slice(0, 32),
-							extraIds: Array.isArray(n.extraIds) ? n.extraIds.filter((x) => typeof x === "string").slice(0, 8) : [],
+							extraIds: Array.isArray(n.extraIds) ? n.extraIds.filter((x) => typeof x === "string") : [],
 							callScriptId: (typeof n.callScriptId === "string" && n.callScriptId) ? n.callScriptId : null,
 							callMode: (n.callMode === "wait" || n.callMode === "tail") ? n.callMode : "parallel",
 							callArgs: typeof n.callArgs === "string" ? n.callArgs.slice(0, 2000) : "",
@@ -1495,7 +1495,7 @@ function PSAddNode(scriptId, node, atIdx) {
 		lotteryVar: String((node || {}).lotteryVar || "").slice(0, 32),
 		nx: Number.isFinite(Number(node && node.nx)) ? Number(node.nx) : null,
 		ny: Number.isFinite(Number(node && node.ny)) ? Number(node.ny) : null,
-		extraIds: Array.isArray((node || {}).extraIds) ? (node || {}).extraIds.filter((x) => typeof x === "string").slice(0, 8) : [],
+		extraIds: Array.isArray((node || {}).extraIds) ? (node || {}).extraIds.filter((x) => typeof x === "string") : [],
 		callScriptId: (node && typeof node.callScriptId === "string" && node.callScriptId) ? node.callScriptId : null,
 		callMode: (node && (node.callMode === "wait" || node.callMode === "tail")) ? node.callMode : "parallel",
 		callArgs: (node && typeof node.callArgs === "string") ? node.callArgs.slice(0, 2000) : "",
@@ -1674,7 +1674,7 @@ function PSUpdateNode(scriptId, nodeId, patch) {
 	if ("lotteryVar" in patch) n.lotteryVar = String(patch.lotteryVar || "").slice(0, 32);
 	if ("nx" in patch) n.nx = Number.isFinite(Number(patch.nx)) ? Number(patch.nx) : null;
 	if ("ny" in patch) n.ny = Number.isFinite(Number(patch.ny)) ? Number(patch.ny) : null;
-	if ("extraIds" in patch) n.extraIds = Array.isArray(patch.extraIds) ? patch.extraIds.filter((x) => typeof x === "string").slice(0, 8) : [];
+	if ("extraIds" in patch) n.extraIds = Array.isArray(patch.extraIds) ? patch.extraIds.filter((x) => typeof x === "string") : [];
 	if ("callScriptId" in patch) n.callScriptId = (patch.callScriptId && typeof patch.callScriptId === "string") ? patch.callScriptId : null;
 	if ("callMode" in patch) n.callMode = (patch.callMode === "wait" || patch.callMode === "tail") ? patch.callMode : "parallel";
 	if ("callArgs" in patch) n.callArgs = String(patch.callArgs ?? "").slice(0, 2000);
@@ -4470,8 +4470,11 @@ function PSAddNodeAfter(scriptId, nodeId, opts) {
 	if (!ref) return null;
 	if (sc.nodes.length >= PS_MAX_NODES) { PSToast(PST("toastMaxNodes", PS_MAX_NODES)); return null; }
 	const n = PSAddNode(scriptId, opts, sc.nodes.indexOf(ref) + 1);
-	if (n && ref.type !== "judge") {
-		PSUpdateNode(scriptId, ref.id, { nextId: n.id, stop: false });
+	if (n) {
+		if (Number.isFinite(Number(ref.nx)) && Number.isFinite(Number(ref.ny))) {
+			PSUpdateNode(scriptId, n.id, { nx: Number(ref.nx), ny: Number(ref.ny) + 110 });
+		}
+		if (ref.type !== "judge") PSUpdateNode(scriptId, ref.id, { nextId: n.id, stop: false });
 	}
 	return n;
 }
@@ -5460,11 +5463,60 @@ function PSVarApply(A, node) {
  
 function PSRunExtras(A, node) {
 	if (!A || !node || !Array.isArray(node.extraIds) || !node.extraIds.length) return;
-	for (const id of node.extraIds.slice(0, 8)) {
+	const seen = new Set();
+	for (const id of node.extraIds) {
 		const n = A.nodes.find((x) => x.id === id);
 		if (!n) continue;
-		if (n.type === "var") { try { PSVarApply(A, n); } catch (e) { PSErr(e); } }
+		PSRunExtraChain(A, n, 0, seen);
 	}
+}
+
+ 
+function PSRunExtraChain(A, n, depth, seen) {
+	if (!A || !n || depth > 40) return;
+	const visited = seen || new Set();
+	if (visited.has(n.id)) return;   
+	visited.add(n.id);
+	const follow = (id) => {
+		if (!id) return;
+		const nx = A.nodes.find((x) => x.id === id);
+		if (nx) PSRunExtraChain(A, nx, depth + 1, visited);
+	};
+	if (n.type === "var") {
+		try { PSVarApply(A, n); } catch (e) { PSErr(e); }
+		follow(n.nextId);
+		return;
+	}
+	if (n.type === "call") {
+		const sc = n.callScriptId ? PSFindScript(n.callScriptId) : null;
+		if (sc) {
+			try {
+				PSFire(sc.id, { manual: true, senderNum: A.senderNum, targetNum: A.targetNum });
+			} catch (e) { PSErr(e); }
+		}
+		follow(n.nextId);
+		return;
+	}
+	const wait = Math.max(0, (Number(n.delay) || 0) * 1000);
+	const go = () => {
+		if (PSRuns.get(A.runKey) !== A) return;
+		const prev = PSCurrentRun;
+		PSCurrentRun = A;
+		let nextId = n.nextId;
+		const savedJudge = A.lastJudge;
+		try {
+			PSSendNode(n);
+			if (n.type === "judge") {
+				const nx = PSNodeNext(A, n);
+				nextId = nx ? nx.id : null;
+			}
+		} catch (e) { PSErr(e); } finally {
+			PSCurrentRun = prev;
+			if (n.type === "judge") A.lastJudge = savedJudge;
+		}
+		follow(nextId);
+	};
+	if (wait > 0) setTimeout(go, wait); else go();
 }
 
  
@@ -6604,6 +6656,10 @@ triggerFieldAny: "（任意字段）",
 trigRoomHint: "进入房间（含重连回房）时触发。",
 actTargetAny: "两边都行（自己 / 别人的面板都可见）",
 actGroupAny: "任意部位",
+		judgeBranchesSuffix: " 个分支",
+judgePeopleSuffix: " 人",
+judgeByNodeSuffix: " · 节点计数",
+judgeBallsSuffix: " 球",
 		outfitHint: "粘贴 BCX 服装代码（在 BCX 衣柜里导出的服装/物品代码，LZString 或 JSON 格式，长代码也支持）；演出时应用到目标角色；应用走游戏权限校验",
 		outfitTargetLabel: "应用目标",
 		outfitTargetSelf: "对自己",
@@ -7134,6 +7190,10 @@ triggerFieldAny: "(any field)",
 trigRoomHint: "Fires when entering the room (including reconnect).",
 actTargetAny: "Both (own and others panels)",
 actGroupAny: "Any part",
+		judgeBranchesSuffix: " branches",
+judgePeopleSuffix: " players",
+judgeByNodeSuffix: " · by node",
+judgeBallsSuffix: " balls",
 		outfitHint: "Paste a BCX clothing code (exported from the BCX wardrobe, LZString or JSON format); applied to the target at play time with game permission checks",
 		outfitTargetLabel: "Apply to",
 		outfitTargetSelf: "Self",
@@ -8502,7 +8562,7 @@ function PSAssetFieldsOf(group, name) {
 }
 
 function PSUIItemListOpen(group, cb) {
-	const overlay = PSEl("div", { position: "fixed", inset: "0", background: "rgba(0,0,0,0.65)", zIndex: "2147483700", display: "flex", alignItems: "center", justifyContent: "center" });
+	const overlay = PSEl("div", { position: "fixed", inset: "0", background: "rgba(0,0,0,0.65)", zIndex: "2147483720", display: "flex", alignItems: "center", justifyContent: "center" });
 	const box = PSEl("div", { background: "#20263a", border: "1px solid " + PS_BORDER, borderRadius: "10px", padding: "14px", width: "min(92vw, 420px)", maxHeight: "80vh", overflowY: "auto", color: "#fff", fontFamily: "sans-serif" });
 	const close = () => { try { document.body.removeChild(overlay); } catch (e) {   } };
 	box.appendChild(PSEl("div", { fontSize: "15px", fontWeight: "700", marginBottom: "8px" }, PSEsc(PSActGroupLabel(group))));
@@ -8520,6 +8580,51 @@ function PSUIItemListOpen(group, cb) {
 	overlay.addEventListener("click", (ev) => { if (ev && ev.target === overlay) close(); });
 	try { document.body.appendChild(overlay); } catch (e) {   }
 }
+ 
+function PSJudgeBranchArray(n) {
+	if (!n || n.type !== "judge") return null;
+	if (n.judgeType === "dice") return { key: "diceBranches", list: Array.isArray(n.diceBranches) ? n.diceBranches : [] };
+	if (n.judgeType === "player") return { key: "playerBranches", list: Array.isArray(n.playerBranches) ? n.playerBranches : [] };
+	if (n.judgeType === "relation") return { key: "relationBranches", list: Array.isArray(n.relationBranches) ? n.relationBranches : [] };
+	if (n.judgeType === "room") return { key: "roomBranches", list: Array.isArray(n.roomBranches) ? n.roomBranches : [] };
+	if (n.judgeType === "count") return { key: "countBranches", list: Array.isArray(n.countBranches) ? n.countBranches : [] };
+	return null;
+}
+
+function PSJudgeBranchLabel(n, b) {
+	if (!b) return "?";
+	if (n.judgeType === "dice") return (Number(b.from) === Number(b.to)) ? String(b.from) : (String(b.from) + "-" + String(b.to));
+	if (n.judgeType === "player") return (Array.isArray(b.ids) && b.ids.length) ? b.ids.slice(0, 2).join("/") : "ID";
+	if (n.judgeType === "relation") return String(b.relation || b.name || b.mode || "?");
+	if (n.judgeType === "room") return String(b.room || b.name || b.id || "?");
+	if (n.judgeType === "count") return String(b.count === undefined ? "?" : b.count);
+	return "?";
+}
+
+function PSJudgeSummary(n) {
+	const t = (n && n.judgeType) || "coin";
+	if (t === "coin") return PST("judgeCoin");
+	if (t === "dice") {
+		const expr = String(n.diceExpr || "1d6");
+		const br = Array.isArray(n.diceBranches) ? n.diceBranches : [];
+		if (br.length) return PST("judgeDice") + " " + expr + " · " + br.length + PST("judgeBranchesSuffix");
+		const op = n.diceRule === "lte" ? "≤" : (n.diceRule === "eq" ? "=" : "≥");
+		return PST("judgeDice") + " " + expr + " " + op + " " + (Number(n.diceThreshold) || 0);
+	}
+	if (t === "player") return PST("judgePlayer") + " · " + (Array.isArray(n.playerTargets) ? n.playerTargets.length : 0) + PST("judgePeopleSuffix");
+	if (t === "relation") return PST("judgeRelation");
+	if (t === "room") return PST("judgeRoom");
+	if (t === "count") return PST("judgeCount") + (n.countMode === "node" ? PST("judgeByNodeSuffix") : "");
+	if (t === "lottery") return PST("judgeLottery") + " · " + (Array.isArray(n.lotteryBalls) ? n.lotteryBalls.length : 0) + PST("judgeBallsSuffix");
+	if (t === "var") {
+		const left = n.varLeft || "?";
+		const l2 = n.varLeft2 || "";
+		const right = n.varRightKind === "var" ? (n.varRightVar || "?") : String(n.varRightValue === undefined ? "?" : n.varRightValue);
+		return PST("judgeVar") + " " + left + (l2 ? "+" + l2 : "") + " vs " + right;
+	}
+	return PST("judgeDice");
+}
+
 function PSUITypeLabel(type) {
 	return PST({ chat: "typeChat", rp: "typeRp", narr: "typeNarr", action: "typeAction", leave: "typeLeave", outfit: "typeOutfit", judge: "typeJudge", call: "typeCall", var: "typeVar" }[type] || "typeChat");
 }
@@ -8706,7 +8811,18 @@ function PSUIConnect(sc, kind, fromId, toId) {
 		if (!n) return false;
 		const cur = (Array.isArray(n.extraIds) ? n.extraIds : []).filter((x) => x !== toId);
 		cur.push(toId);
-		PSUpdateNode(sc.id, fromId, { extraIds: cur.slice(0, 8) });
+		PSUpdateNode(sc.id, fromId, { extraIds: cur });
+		return true;
+	}
+	if (kind.indexOf("jbr:") === 0) {
+		const n = sc.nodes.find((x) => x.id === fromId);
+		const jb = PSJudgeBranchArray(n);
+		const i = parseInt(kind.slice(4), 10);
+		if (!jb || !jb.list[i]) return false;
+		const br = jb.list.map((b, bi) => bi === i ? Object.assign({}, b, { nodeId: toId }) : b);
+		const patch = {};
+		patch[jb.key] = br;
+		PSUpdateNode(sc.id, fromId, patch);
 		return true;
 	}
 	const field = ({ out: "nextId", yes: "yesId", no: "noId", else: "elseId", gt: "varGtId", lt: "varLtId", eq: "varEqId" })[kind];
@@ -8724,6 +8840,17 @@ function PSUIDisconnect(sc, kind, fromId, extraId) {
 		const n = sc.nodes.find((x) => x.id === fromId);
 		if (!n) return false;
 		PSUpdateNode(sc.id, fromId, { extraIds: (n.extraIds || []).filter((x) => x !== extraId) });
+		return true;
+	}
+	if (kind.indexOf("jbr:") === 0) {
+		const n = sc.nodes.find((x) => x.id === fromId);
+		const jb = PSJudgeBranchArray(n);
+		const i = parseInt(kind.slice(4), 10);
+		if (!jb || !jb.list[i]) return false;
+		const br = jb.list.map((b, bi) => bi === i ? Object.assign({}, b, { nodeId: null }) : b);
+		const patch = {};
+		patch[jb.key] = br;
+		PSUpdateNode(sc.id, fromId, patch);
 		return true;
 	}
 	const field = ({ out: "nextId", yes: "yesId", no: "noId", else: "elseId", gt: "varGtId", lt: "varLtId", eq: "varEqId" })[kind];
@@ -8790,7 +8917,14 @@ function PSUICanvasBuild(box, sc) {
 			PSUIWire(inner, a.x + PS_CARD_W / 2 + (off || 0), a.y + PS_CARD_H, b.x + PS_CARD_W / 2, b.y, color, dashed,
 				PST("wireDeleteHint"), () => { PSUIDisconnect(sc, field, n.id); PSUIRenderAll(); });
 		};
-		if (n.type === "judge") {
+		const jb = PSJudgeBranchArray(n);
+		if (jb && jb.list.length) {
+			const list = jb.list;
+			list.forEach((b, bi) => {
+				const off = list.length === 1 ? 0 : Math.round(-90 + (180 / (list.length - 1)) * bi);
+				link(b && b.nodeId, "jbr:" + bi, "#7ee0c8", false, off);
+			});
+		} else if (n.type === "judge") {
 			link(n.yesId, "yes", "#7ee0c8", false, -70);
 			link(n.noId, "no", "#f08080", false, 0);
 			link(n.elseId, "else", "#f0b3ff", false, 70);
@@ -8895,6 +9029,8 @@ function PSUICanvasBuild(box, sc) {
 		} else if (n.type === "call") {
 			const t = n.callScriptId ? PSFindScript(n.callScriptId) : null;
 			body = (n.callMode || "parallel") + " → " + (t ? t.name : "?");
+		} else if (n.type === "judge") {
+			body = PSJudgeSummary(n);
 		} else {
 			body = String(n.text || "").slice(0, 24) || "（空）";
 		}
@@ -8918,13 +9054,21 @@ function PSUICanvasBuild(box, sc) {
 			if (label) card.appendChild(PSEl("div", { position: "absolute", left: (PS_CARD_W / 2 + off - 18) + "px", bottom: "-20px", width: "36px", textAlign: "center", fontSize: "10px", color: labelColor || "#c9d2e8", pointerEvents: "none" }, PSEsc(label)));
 		};
 		if (n.type === "judge") {
-			mkOut("yes", "#7ee0c8", -70, PST("portYes"));
-			mkOut("no", "#f08080", 0, PST("portNo"));
-			mkOut("else", "#f0b3ff", 70, PST("portElse"));
-			if (n.judgeType === "var") {
+			const jb = PSJudgeBranchArray(n);
+			if (jb && jb.list.length) {
+				const list = jb.list;
+				list.forEach((b, bi) => {
+					const off = list.length === 1 ? 0 : Math.round(-90 + (180 / (list.length - 1)) * bi);
+					mkOut("jbr:" + bi, "#7ee0c8", off, PSJudgeBranchLabel(n, b));
+				});
+			} else if (n.judgeType === "var") {
 				mkOut("gt", "#7ee0c8", -70, PST("portGt"));
 				mkOut("lt", "#f08080", 0, PST("portLt"));
 				mkOut("eq", "#f0b3ff", 70, PST("portEq"));
+			} else {
+				mkOut("yes", "#7ee0c8", -70, PST("portYes"));
+				mkOut("no", "#f08080", 0, PST("portNo"));
+				mkOut("else", "#f0b3ff", 70, PST("portElse"));
 			}
 		} else {
 			mkOut("out", "#4ea1ff", 0, PST("portOut"));
@@ -9646,7 +9790,7 @@ function PSUIActWinBuild() {
 	win.id = "ps-actwin";
 	PSStyle(win, {
 		position: "fixed", left: "50%", top: "50%", transform: "translate(-50%, -50%)",
-		width: "380px", zIndex: "2147483550", background: PS_BG,
+		width: "380px", zIndex: "2147483710", background: PS_BG,
 		border: "2px solid #ffffff", borderRadius: "10px",
 		boxShadow: "0 8px 40px rgba(0,0,0,.7)", display: "none",
 		color: PS_TEXT, fontFamily: "sans-serif", fontSize: "14px", overflow: "hidden",
@@ -12888,7 +13032,8 @@ if (typeof module !== "undefined" && module.exports) {
 		PSScheduleItemCheck, PSItemCheckPending: () => !!PSItemCheckTimer, PSItemEvent,
 		PSWatchAll, PSWatchCharacter, PSInitTriggers, PSTriggerMatches, PSItemSnaps,
 		PSCallExitsOf, PSCallBranchFor, PSRunCount: () => PSRuns.size,
-		PSUIConnect, PSUIDisconnect, PSUIHistoryPush, PSUIHistoryStep, PSUIAutoLayout, PSUISelectNode,
+		PSUIConnect, PSUIDisconnect, PSUIHistoryPush, PSUIHistoryStep, PSUIAutoLayout, PSUISelectNode, PSJudgeSummary,
+		PSAddNodeAfter,
 		PSMigrateLegacyTriggers, PSLegacyTriggerInfo, PSActEntriesFor,
 		PSDispatchTriggered, PSDurationTick, PSEntriesOf, PSEntryAdd,
 		PSDurationReset: () => { PSDurationSince.clear(); PSDurationFired.clear(); },
