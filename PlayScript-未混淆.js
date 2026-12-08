@@ -14,7 +14,7 @@ const PSErr = (...a) => console.error("[PlayScript]", ...a);
  
 const PS_SAVE_DEBOUNCE_MS = 400;
  
-const PS_VERSION = "1.14.325.1.37";   
+const PS_VERSION = "1.14.325.1.39";   
  
 let PSLastOutfitBlocked = [];
  
@@ -1403,6 +1403,7 @@ function PSCopyScriptTo(scriptId, folderId) {
 
  
 function PSUpdateScript(id, patch) {
+	PSHistoryTouch(PSFindScript(id), "script:" + id);
 	const sc = PSFindScript(id);
 	if (!sc || !patch || typeof patch !== "object") return false;
 	if ("name" in patch) sc.name = String(patch.name ?? "").slice(0, 64) || "未命名剧本";
@@ -1459,6 +1460,7 @@ function PSUpdateScript(id, patch) {
  
 
 function PSAddNode(scriptId, node, atIdx) {
+	PSHistoryTouch(PSFindScript(scriptId), "add:" + scriptId);
 	const sc = PSFindScript(scriptId);
 	if (!sc) return null;
 	if (sc.nodes.length >= PS_MAX_NODES) { PSToast(PST("toastMaxNodes", PS_MAX_NODES)); return null; }
@@ -1541,6 +1543,7 @@ function PSAddNode(scriptId, node, atIdx) {
 }
 
 function PSDeleteNode(scriptId, nodeId) {
+	PSHistoryTouch(PSFindScript(scriptId), "del:" + scriptId);
 	const sc = PSFindScript(scriptId);
 	if (!sc) return false;
 	const node = sc.nodes.find((n) => n.id === nodeId);
@@ -1631,6 +1634,7 @@ function PSMoveNodeTo(sc, nodeId, toIdx) {
 }
 
 function PSUpdateNode(scriptId, nodeId, patch) {
+	PSHistoryTouch(PSFindScript(scriptId), "node:" + scriptId + ":" + nodeId);
 	const sc = PSFindScript(scriptId);
 	if (!sc) return false;
 	const n = sc.nodes.find((x) => x.id === nodeId);
@@ -6660,6 +6664,13 @@ actGroupAny: "任意部位",
 judgePeopleSuffix: " 人",
 judgeByNodeSuffix: " · 节点计数",
 judgeBallsSuffix: " 球",
+		nodeDisabledBadge: "已停用（执行到这里会跳过）",
+		connectNoPrev: "（没有上一句）",
+		insertVar: "插入变量占位符",
+varPlaceholderTitle: "变量占位符",
+varPlaceholderHint: "演出时替换为该变量的当前数值。",
+varPlaceholderRow: "占位符 {var.{0}} 取值自",
+varPlaceholderNone: "（选择变量）",
 		outfitHint: "粘贴 BCX 服装代码（在 BCX 衣柜里导出的服装/物品代码，LZString 或 JSON 格式，长代码也支持）；演出时应用到目标角色；应用走游戏权限校验",
 		outfitTargetLabel: "应用目标",
 		outfitTargetSelf: "对自己",
@@ -7194,6 +7205,13 @@ actGroupAny: "Any part",
 judgePeopleSuffix: " players",
 judgeByNodeSuffix: " · by node",
 judgeBallsSuffix: " balls",
+		nodeDisabledBadge: "Disabled (skipped during playback)",
+		connectNoPrev: "(no previous node)",
+		insertVar: "Insert variable",
+varPlaceholderTitle: "Variable placeholders",
+varPlaceholderHint: "Replaced with the current value of the variable at playback.",
+varPlaceholderRow: "Placeholder {var.{0}} reads",
+varPlaceholderNone: "(pick a variable)",
 		outfitHint: "Paste a BCX clothing code (exported from the BCX wardrobe, LZString or JSON format); applied to the target at play time with game permission checks",
 		outfitTargetLabel: "Apply to",
 		outfitTargetSelf: "Self",
@@ -8588,7 +8606,41 @@ function PSJudgeBranchArray(n) {
 	if (n.judgeType === "relation") return { key: "relationBranches", list: Array.isArray(n.relationBranches) ? n.relationBranches : [] };
 	if (n.judgeType === "room") return { key: "roomBranches", list: Array.isArray(n.roomBranches) ? n.roomBranches : [] };
 	if (n.judgeType === "count") return { key: "countBranches", list: Array.isArray(n.countBranches) ? n.countBranches : [] };
+	if (n.judgeType === "lottery") return { key: "lotteryBalls", list: Array.isArray(n.lotteryBalls) ? n.lotteryBalls : [] };
 	return null;
+}
+
+ 
+function PSJudgePorts(n) {
+	if (!n || n.type !== "judge") return [];
+	const jb = PSJudgeBranchArray(n);
+	const outs = [];
+	if (jb && jb.list.length) {
+		jb.list.forEach((b, bi) => outs.push({ kind: "jbr:" + bi, label: PSJudgeBranchLabel(n, b), color: "#7ee0c8", id: b && b.nodeId }));
+		if (n.judgeType === "player" && n.elseId) outs.push({ kind: "else", label: PST("portElse"), color: "#f0b3ff", id: n.elseId });
+		return outs;
+	}
+	if (n.judgeType === "var") {
+		outs.push({ kind: "gt", label: PST("portGt"), color: "#7ee0c8", id: n.varGtId });
+		outs.push({ kind: "lt", label: PST("portLt"), color: "#f08080", id: n.varLtId });
+		outs.push({ kind: "eq", label: PST("portEq"), color: "#f0b3ff", id: n.varEqId });
+		return outs;
+	}
+	if (n.judgeType === "coin") {
+		outs.push({ kind: "yes", label: PST("portYes"), color: "#7ee0c8", id: n.yesId });
+		outs.push({ kind: "no", label: PST("portNo"), color: "#f08080", id: n.noId });
+		return outs;
+	}
+	outs.push({ kind: "yes", label: PST("portYes"), color: "#7ee0c8", id: n.yesId });
+	outs.push({ kind: "no", label: PST("portNo"), color: "#f08080", id: n.noId });
+	outs.push({ kind: "else", label: PST("portElse"), color: "#f0b3ff", id: n.elseId });
+	return outs;
+}
+
+function PSJudgePortOffset(count, i) {
+	if (count <= 1) return 0;
+	const span = Math.min(220, 90 * (count - 1));
+	return Math.round(-span / 2 + (span / (count - 1)) * i);
 }
 
 function PSJudgeBranchLabel(n, b) {
@@ -8598,6 +8650,7 @@ function PSJudgeBranchLabel(n, b) {
 	if (n.judgeType === "relation") return String(b.relation || b.name || b.mode || "?");
 	if (n.judgeType === "room") return String(b.room || b.name || b.id || "?");
 	if (n.judgeType === "count") return String(b.count === undefined ? "?" : b.count);
+	if (n.judgeType === "lottery") return String(b.color || "?");
 	return "?";
 }
 
@@ -8764,6 +8817,22 @@ function PSUIWire(inner, x1, y1, x2, y2, color, dashed, title, onClick) {
 	return line;
 }
 
+ 
+function PSHistoryTouch(sc, key) {
+	if (!sc || typeof PSUI === "undefined" || !PSUI) return;
+	PSUI.undoStack = PSUI.undoStack || [];
+	PSUI.redoStack = PSUI.redoStack || [];
+	const now = Date.now();
+	if (PSUI.lastHist && PSUI.lastHist.key === key && now - PSUI.lastHist.at < 800) {
+		PSUI.lastHist.at = now;
+		return;
+	}
+	PSUI.undoStack.push(JSON.stringify({ nodes: sc.nodes, entries: sc.entries || [] }));
+	if (PSUI.undoStack.length > 50) PSUI.undoStack.shift();
+	PSUI.redoStack.length = 0;
+	PSUI.lastHist = { key: key, at: now };
+}
+
 function PSUIHistoryPush(sc) {
 	if (!sc) return;
 	PSUI.undoStack = PSUI.undoStack || [];
@@ -8800,7 +8869,6 @@ function PSUIFindCard(ev) {
 
 function PSUIConnect(sc, kind, fromId, toId) {
 	if (!sc || !fromId || !toId || fromId === toId) return false;
-	PSUIHistoryPush(sc);
 	if (kind === "entry") {
 		const list = (sc.entries || []).map((e) => (e.id === fromId ? Object.assign({}, e, { startNodeId: toId }) : e));
 		PSUpdateScript(sc.id, { entries: list });
@@ -8835,7 +8903,6 @@ function PSUIConnect(sc, kind, fromId, toId) {
 
 function PSUIDisconnect(sc, kind, fromId, extraId) {
 	if (!sc) return false;
-	PSUIHistoryPush(sc);
 	if (kind === "extra") {
 		const n = sc.nodes.find((x) => x.id === fromId);
 		if (!n) return false;
@@ -8941,20 +9008,9 @@ function PSUICanvasBuild(box, sc) {
 			PSUIWire(inner, a.x + PS_CARD_W / 2 + (off || 0), a.y + PS_CARD_H, b.x + PS_CARD_W / 2, b.y, color, dashed,
 				PST("wireDeleteHint"), () => { PSUIDisconnect(sc, field, n.id); PSUIRenderAll(); });
 		};
-		const jb = PSJudgeBranchArray(n);
-		if (jb && jb.list.length) {
-			const list = jb.list;
-			list.forEach((b, bi) => {
-				const off = list.length === 1 ? 0 : Math.round(-90 + (180 / (list.length - 1)) * bi);
-				link(b && b.nodeId, "jbr:" + bi, "#7ee0c8", false, off);
-			});
-		} else if (n.type === "judge") {
-			link(n.yesId, "yes", "#7ee0c8", false, -70);
-			link(n.noId, "no", "#f08080", false, 0);
-			link(n.elseId, "else", "#f0b3ff", false, 70);
-			link(n.varGtId, "gt", "#7ee0c8", false, -70);
-			link(n.varLtId, "lt", "#f08080", false, 0);
-			link(n.varEqId, "eq", "#f0b3ff", false, 70);
+		if (n.type === "judge") {
+			const outs = PSJudgePorts(n);
+			outs.forEach((o, i) => { if (o.id) link(o.id, o.kind, o.color, false, PSJudgePortOffset(outs.length, i)); });
 		} else {
 			link(n.nextId, "out", "#4ea1ff", false, 0);
 		}
@@ -9046,6 +9102,10 @@ function PSUICanvasBuild(box, sc) {
 		});
 		card.setAttribute("data-node-id", n.id);
 		card.appendChild(PSEl("div", { fontSize: "11px", color: PSUINodeColor(n.type), marginBottom: "2px" }, PSEsc(PSUITypeLabel(n.type))));
+		if (n.enabled === false) {
+			card.style.opacity = "0.55";
+			card.appendChild(PSEl("div", { fontSize: "10px", color: "#ff9c9c", marginBottom: "2px" }, PSEsc(PST("nodeDisabledBadge"))));
+		}
 		let body = "";
 		if (n.type === "var") {
 			const cur = PSVarGet(n.varName, null, sc, n.varScope || "script");
@@ -9078,22 +9138,8 @@ function PSUICanvasBuild(box, sc) {
 			if (label) card.appendChild(PSEl("div", { position: "absolute", left: (PS_CARD_W / 2 + off - 18) + "px", bottom: "-20px", width: "36px", textAlign: "center", fontSize: "10px", color: labelColor || "#c9d2e8", pointerEvents: "none" }, PSEsc(label)));
 		};
 		if (n.type === "judge") {
-			const jb = PSJudgeBranchArray(n);
-			if (jb && jb.list.length) {
-				const list = jb.list;
-				list.forEach((b, bi) => {
-					const off = list.length === 1 ? 0 : Math.round(-90 + (180 / (list.length - 1)) * bi);
-					mkOut("jbr:" + bi, "#7ee0c8", off, PSJudgeBranchLabel(n, b));
-				});
-			} else if (n.judgeType === "var") {
-				mkOut("gt", "#7ee0c8", -70, PST("portGt"));
-				mkOut("lt", "#f08080", 0, PST("portLt"));
-				mkOut("eq", "#f0b3ff", 70, PST("portEq"));
-			} else {
-				mkOut("yes", "#7ee0c8", -70, PST("portYes"));
-				mkOut("no", "#f08080", 0, PST("portNo"));
-				mkOut("else", "#f0b3ff", 70, PST("portElse"));
-			}
+			const outs = PSJudgePorts(n);
+			outs.forEach((o, i) => mkOut(o.kind, o.color, PSJudgePortOffset(outs.length, i), o.label));
 		} else {
 			mkOut("out", "#4ea1ff", 0, PST("portOut"));
 		}
@@ -9128,7 +9174,6 @@ function PSUICanvasBuild(box, sc) {
 			if (!drag) return;
 			const moved = drag.nx !== undefined;
 			if (moved) {
-				PSUIHistoryPush(sc);
 				PSUpdateNode(sc.id, n.id, { nx: Math.round(drag.nx), ny: Math.round(drag.ny) });
 			}
 			drag = null;
@@ -11032,12 +11077,21 @@ function PSUINodeEditor(box, sc, node) {
 		const tagBtn3 = PSSmallBtn(PST("insertTime"), () => { insertToken(PS_TIME_TOKEN); PSUIRenderAll(); });
 		tagBtn3.title = PS_TIME_TOKEN;
 		tagRow.appendChild(tagBtn3);
+		const varBtn = PSSmallBtn(PST("insertVar"), () => {
+			const list = PSUIVarNames(sc);
+			insertToken("{var." + (list[0] || "count") + "}");
+			PSUIRenderAll();
+		});
+		tagRow.appendChild(varBtn);
 		tagRow.appendChild(PSEl("span", { color: PS_TEXT_DIM, fontSize: "12px" }, PSEsc(PST("nickHint"))));
 		sec2.appendChild(tagRow);
 
 		
 		if (String(node.text || "").indexOf(PS_TIME_TOKEN) >= 0) {
 			PSUITimeRuleSection(sec2, sc, node);
+		}
+		if (/\{var\.[^}]*\}/.test(String(node.text || ""))) {
+			PSUIVarPlaceholderSection(sec2, sc, node);
 		}
 
 		
@@ -11046,6 +11100,8 @@ function PSUINodeEditor(box, sc, node) {
 		
 		PSUIConnectEditorRow(sec2, sc, node, "next");
 	}
+
+	if (node.type === "judge") PSUIConnectPrevEditorRow(sec2, sc, node);
 
 	const enRow = PSEl("div", { display: "flex", alignItems: "center", gap: "8px", marginBottom: "8px" });
 	const enLab = PSEl("label", { width: "110px", minWidth: "110px", fontSize: "13px", color: PS_TEXT_DIM });
@@ -11081,6 +11137,48 @@ function PSUINodeEditor(box, sc, node) {
 }
 
  
+ 
+function PSUIVarNames(sc) {
+	const set = new Set();
+	const add = (obj) => {
+		if (obj && typeof obj === "object") for (const k of Object.keys(obj)) { if (k) set.add(k); }
+	};
+	if (sc) {
+		add(sc.vars);
+		const f = PSFolderById(sc.folderId);
+		if (f) add(f.vars);
+	}
+	if (PSStore.state) add(PSStore.state.vars);
+	return Array.from(set).sort();
+}
+
+ 
+function PSUIVarPlaceholderSection(box, sc, node) {
+	const text = String(node.text || "");
+	const names = [];
+	const re = /\{var\.([^}]*)\}/g;
+	let m;
+	while ((m = re.exec(text))) { if (names.indexOf(m[1]) < 0) names.push(m[1]); }
+	if (!names.length) return;
+	const sec = PSEl("div", { padding: "8px", borderRadius: "8px", border: "1px solid " + PS_BORDER, marginBottom: "10px" });
+	sec.appendChild(PSEl("div", { fontSize: "12px", fontWeight: "600", color: "#8fd3ff", marginBottom: "6px" }, PSEsc(PST("varPlaceholderTitle"))));
+	sec.appendChild(PSEl("div", { fontSize: "11px", color: PS_TEXT_DIM, marginBottom: "6px" }, PSEsc(PST("varPlaceholderHint"))));
+	const known = PSUIVarNames(sc);
+	for (const nm of names) {
+		const opts = ['<option value="">' + PSEsc(PST("varPlaceholderNone")) + "</option>"]
+			.concat(known.map((k) => '<option value="' + PSEsc(k) + '"' + (k === nm ? " selected" : "") + ">" + PSEsc(k) + "</option>"))
+			.join("");
+		const sel = PSUISelect(nm, opts, (v) => {
+			if (!v || v === nm) return;
+			const next = String(node.text || "").split("{var." + nm + "}").join("{var." + v + "}");
+			PSUpdateNode(sc.id, node.id, { text: next });
+			PSUIRenderAll();
+		});
+		sec.appendChild(PSUIEditorRow(PST("varPlaceholderRow", nm), sel));
+	}
+	box.appendChild(sec);
+}
+
 function PSUITimeRuleSection(box, sc, node) {
 	const sec = PSEl("div", { padding: "8px", borderRadius: "6px", background: "#1a2134", border: "1px solid " + PS_BORDER, marginBottom: "8px" });
 	sec.appendChild(PSEl("div", { fontWeight: "700", fontSize: "13px", color: PS_ACCENT, marginBottom: "6px" }, PSEsc(PST("timeRuleSection"))));
@@ -11172,7 +11270,7 @@ function PSUIConnectEditorRow(box, sc, node, port) {
  
 function PSUIConnectPrevEditorRow(box, sc, node) {
 	const mainChain = PSMainChainOrder(sc);
-	const isFirst = mainChain[0] === node.id && node.type !== "judge";
+	const isFirst = mainChain[0] === node.id;
 	const infos = isFirst ? [] : PSNodeIncomingInfos(sc.nodes, node.id);
 	const row = PSEl("div", { display: "flex", alignItems: "flex-start", gap: "8px", marginBottom: "8px" });
 	const lab = PSEl("label", { width: "110px", minWidth: "110px", fontSize: "13px", color: PS_TEXT_DIM, paddingTop: "4px" });
@@ -11195,6 +11293,8 @@ function PSUIConnectPrevEditorRow(box, sc, node) {
 
 	if (isFirst) {
 		addInfo(PST("connectFirstNode"), null);
+	} else if (!infos.length) {
+		addInfo(PST("connectNoPrev"), null);
 	} else if (infos.length) {
 		for (const inc of infos) {
 			if (inc.kind === "branch") {
@@ -11251,13 +11351,7 @@ function PSUIJudgeEditor(box, sc, node) {
 		roomHint.textContent = PST("judgeRoomHint");
 		sec.appendChild(roomHint);
 	} else if (node.judgeType === "var") {
-		const varScopeSel = PSUISelect(node.varScope || "script", [
-			'<option value="run">' + PSEsc(PST("varScopeRun")) + "</option>",
-			'<option value="script">' + PSEsc(PST("varScopeScript")) + "</option>",
-			'<option value="folder">' + PSEsc(PST("varScopeFolder")) + "</option>",
-			'<option value="global">' + PSEsc(PST("varScopeGlobal")) + "</option>",
-		].join(""), (v) => { PSUpdateNode(sc.id, node.id, { varScope: v }); PSUIRenderAll(); });
-		sec.appendChild(PSUIEditorRow(PST("varScopeLabel"), varScopeSel));
+
 		sec.appendChild(PSUIEditorRow(PST("judgeVarLeft"), PSUIInput(node.varLeft || "", (v) => { PSUpdateNode(sc.id, node.id, { varLeft: v }); })));
 		sec.appendChild(PSUIEditorRow(PST("judgeVarLeft2"), PSUIInput(node.varLeft2 || "", (v) => { PSUpdateNode(sc.id, node.id, { varLeft2: v }); })));
 		const rightKindSel = PSUISelect(node.varRightKind === "var" ? "var" : "value", [
@@ -13056,7 +13150,7 @@ if (typeof module !== "undefined" && module.exports) {
 		PSScheduleItemCheck, PSItemCheckPending: () => !!PSItemCheckTimer, PSItemEvent,
 		PSWatchAll, PSWatchCharacter, PSInitTriggers, PSTriggerMatches, PSItemSnaps,
 		PSCallExitsOf, PSCallBranchFor, PSRunCount: () => PSRuns.size,
-		PSUIConnect, PSUIDisconnect, PSUIHistoryPush, PSUIHistoryStep, PSUIAutoLayout, PSUISelectNode, PSJudgeSummary, PSPlaceMissingNodes,
+		PSUIConnect, PSUIDisconnect, PSUIHistoryPush, PSUIHistoryStep, PSUIAutoLayout, PSUISelectNode, PSJudgeSummary, PSPlaceMissingNodes, PSJudgePorts, PSJudgeBranchArray,
 		PSAddNodeAfter,
 		PSMigrateLegacyTriggers, PSLegacyTriggerInfo, PSActEntriesFor,
 		PSDispatchTriggered, PSDurationTick, PSEntriesOf, PSEntryAdd,
