@@ -14,13 +14,15 @@ const PSErr = (...a) => console.error("[PlayScript]", ...a);
  
 const PS_SAVE_DEBOUNCE_MS = 400;
  
-const PS_VERSION = "1.14.325";
+const PS_VERSION = "1.14.325.1.30";   
  
 let PSLastOutfitBlocked = [];
  
 let PSLastOutfitCleared = [];
  
-const PS_MAX_SCRIPTS = 50;
+const PS_MAX_SCRIPTS = 200;
+const PS_MAX_FOLDERS = 60;         
+const PS_MAX_FOLDER_DEPTH = 5;     
 const PS_MAX_NODES = 100;
 const PS_MAX_JUDGE_BRANCHES = 6;   
 const PS_MAX_TEXT = 2000;   
@@ -153,8 +155,10 @@ const PSTypeMeta = {
 	leave:  { icon: "", color: "#f08080" },
 	outfit: { icon: "", color: "#9fd8a0" },
 	judge:  { icon: "", color: "#f0b3ff" },
+	call:   { icon: "", color: "#7ee0c8" },
+	var:    { icon: "", color: "#8fd3ff" },
 };
-const PSTypeNames = ["chat", "rp", "narr", "action", "leave", "outfit", "judge"];
+const PSTypeNames = ["chat", "rp", "narr", "action", "leave", "outfit", "judge", "call", "var"];
 
  
 
@@ -179,18 +183,69 @@ const PSStore = {
 	},
 
 	emptyState() {
-		return { v: 1, scripts: [], ui: { win: null, dotPos: null } };
+		return { v: 1, scripts: [], folders: [], packages: [], settings: { acceptMode: "semi", maxPackChars: PS_MAX_PACK_CHARS }, ui: { win: null, dotPos: null } };
 	},
 
 	 
 	normalize(s) {
 		if (!s || typeof s !== "object") s = this.emptyState();
 		s.v = 1;
+		s.vars = PSInitVars(s.vars);
+		
+		const rawFolders = Array.isArray(s.folders) ? s.folders : [];
+		const folders = [];
+		const folderSeen = new Set();
+		for (const f of rawFolders) {
+			if (!f || typeof f !== "object" || typeof f.id !== "string" || !f.id) continue;
+			if (folderSeen.has(f.id)) continue;
+			if (folders.length >= PS_MAX_FOLDERS) break;
+			folderSeen.add(f.id);
+			f.name = String(f.name ?? "").slice(0, 64) || "未命名目录";
+			f.parentId = (typeof f.parentId === "string" && f.parentId && f.parentId !== f.id) ? f.parentId : null;
+			f.kind = f.kind === "hidden" ? "hidden" : "normal";
+			f.vars = PSInitVars(f.vars);
+			folders.push(f);
+		}
+		const folderById = {};
+		for (const f of folders) folderById[f.id] = f;
+		
+		for (const f of folders) {
+			if (!f.parentId) continue;
+			if (!folderById[f.parentId]) { f.parentId = null; continue; }   
+			const seen = new Set([f.id]);
+			let cur = folderById[f.parentId];
+			let depth = 1;
+			let bad = false;
+			while (cur) {
+				if (seen.has(cur.id)) { bad = true; break; }
+				seen.add(cur.id);
+				depth++;
+				if (depth > PS_MAX_FOLDER_DEPTH) { bad = true; break; }
+				cur = cur.parentId ? folderById[cur.parentId] : null;
+			}
+			if (bad) f.parentId = null;
+		}
+		s.folders = folders;
 		if (!Array.isArray(s.scripts)) s.scripts = [];
 		s.scripts = s.scripts.filter((x) => x && typeof x === "object" && typeof x.id === "string")
 			.map((sc) => {
 				sc.name = String(sc.name ?? "").slice(0, 64);
 				if (!sc.name) sc.name = "未命名剧本";
+				
+				sc.folderId = (typeof sc.folderId === "string" && folderById[sc.folderId]) ? sc.folderId : null;
+				sc.kind = sc.kind === "item" ? "item" : "normal";
+				sc.itemEvent = PS_ITEM_EVENTS.includes(sc.itemEvent) ? sc.itemEvent : "";
+				sc.triggers = PSInitTriggers(sc.triggers);
+				sc.vars = PSInitVars(sc.vars);
+				sc.legacyPromptDone = !!sc.legacyPromptDone;
+				sc.entries = Array.isArray(sc.entries) ? sc.entries.filter((e) => e && typeof e.id === "string").map((e) => ({
+					id: e.id,
+					name: String(e.name || "").slice(0, 40),
+					startNodeId: (typeof e.startNodeId === "string" && e.startNodeId) ? e.startNodeId : null,
+					ex: Number.isFinite(Number(e.ex)) ? Number(e.ex) : null,
+					ey: Number.isFinite(Number(e.ey)) ? Number(e.ey) : null,
+					triggers: PSInitTriggers(e.triggers),
+				})).slice(0, 12) : [];
 				sc.keyword = String(sc.keyword ?? "").slice(0, PS_MAX_KEYWORD);
 				sc.matchMode = sc.matchMode === "exact" ? "exact" : "contains";
 				sc.caseSensitive = !!sc.caseSensitive;
@@ -221,7 +276,8 @@ const PSStore = {
 				sc.nodes = Array.isArray(sc.nodes)
 					? sc.nodes.filter((n) => n && typeof n.id === "string").map((n) => {
 						const ntype = PSTypeNames.includes(n.type) ? n.type : "chat";
-						return {
+						
+						return Object.assign({}, n, {
 							id: n.id,
 							type: ntype,
 							text: String(n.text ?? "").slice(0, PSNodeTextCap(ntype)),
@@ -236,6 +292,26 @@ const PSStore = {
 							outfitLocks: !!n.outfitLocks,
 							outfitGroups: Array.isArray(n.outfitGroups) ? n.outfitGroups.filter((g) => typeof g === "string") : null,
 							timeRules: PSNormalizeTimeRules(n.timeRules),
+							varOp: (n.varOp === "add" || n.varOp === "sub" || n.varOp === "random" || n.varOp === "resetlottery") ? n.varOp : "set",
+							varScope: (n.varScope === "run" || n.varScope === "script" || n.varScope === "folder" || n.varScope === "global") ? n.varScope : "script",
+							varName: String(n.varName || "").slice(0, 32),
+							varValue: Number(n.varValue) || 0,
+							varTargetNode: (typeof n.varTargetNode === "string" && n.varTargetNode) ? n.varTargetNode : null,
+							varLeft: String(n.varLeft || "").slice(0, 32),
+							varLeft2: String(n.varLeft2 || "").slice(0, 32),
+							varRightKind: n.varRightKind === "var" ? "var" : "value",
+							varRightVar: String(n.varRightVar || "").slice(0, 32),
+							varRightValue: Number(n.varRightValue) || 0,
+							varGtId: (typeof n.varGtId === "string" && n.varGtId) ? n.varGtId : null,
+							varLtId: (typeof n.varLtId === "string" && n.varLtId) ? n.varLtId : null,
+							varEqId: (typeof n.varEqId === "string" && n.varEqId) ? n.varEqId : null,
+							lotteryVar: String(n.lotteryVar || "").slice(0, 32),
+							extraIds: Array.isArray(n.extraIds) ? n.extraIds.filter((x) => typeof x === "string").slice(0, 8) : [],
+							callScriptId: (typeof n.callScriptId === "string" && n.callScriptId) ? n.callScriptId : null,
+							callMode: (n.callMode === "wait" || n.callMode === "tail") ? n.callMode : "parallel",
+							callArgs: typeof n.callArgs === "string" ? n.callArgs.slice(0, 2000) : "",
+							callBranches: Array.isArray(n.callBranches) ? n.callBranches.filter((b) => b && typeof b.exitId === "string").map((b) => ({ exitId: b.exitId, nextId: (typeof b.nextId === "string" && b.nextId) ? b.nextId : null })).slice(0, 30) : [],
+							callFallbackId: (typeof n.callFallbackId === "string" && n.callFallbackId) ? n.callFallbackId : null,
 							nextId: (typeof n.nextId === "string" && n.nextId) ? n.nextId : null,
 							yesId: (typeof n.yesId === "string" && n.yesId) ? n.yesId : null,
 							noId: (typeof n.noId === "string" && n.noId) ? n.noId : null,
@@ -268,7 +344,7 @@ const PSStore = {
 							lotteryResetSecs: PSClamp(Number(n.lotteryResetSecs) || 86400, 1, 315360000),
 							lotteryNextResetAt: (typeof n.lotteryNextResetAt === "number") ? n.lotteryNextResetAt : null,
 							elseId: (typeof n.elseId === "string" && n.elseId) ? n.elseId : null,
-						};
+						});
 					})
 					: [];
 				return sc;
@@ -277,6 +353,27 @@ const PSStore = {
 		s.ui = { win: (ui.win && typeof ui.win === "object") ? ui.win : null, dotPos: (ui.dotPos && typeof ui.dotPos === "object") ? ui.dotPos : null };
 		const capN = Number(s.cloudCapKB);
 		s.cloudCapKB = (isFinite(capN) && capN >= 0) ? capN : PS_CLOUD_DEFAULT_CAP_KB;
+		
+		if (!Array.isArray(s.packages)) s.packages = [];
+		s.packages = s.packages.filter((p) => p && typeof p.pkgId === "string" && p.pkgId).map((p) => ({
+			pkgId: p.pkgId,
+			ver: Number(p.ver) || 1,
+			hash: String(p.hash || ""),
+			owner: Number(p.owner) || 0,
+			name: String(p.name || "").slice(0, 64),
+			folderId: (typeof p.folderId === "string" && folderById[p.folderId]) ? p.folderId : null,
+			scripts: Array.isArray(p.scripts) ? p.scripts.filter((x) => typeof x === "string") : [],
+			state: p.state === "paused" ? "paused" : "active",
+			installedAt: Number(p.installedAt) || 0,
+			lastSeenAt: Number(p.lastSeenAt) || 0,
+			snaps: (p.snaps && typeof p.snaps === "object") ? p.snaps : null,
+			items: Array.isArray(p.items) ? p.items.filter((x) => x && typeof x.group === "string").map((x) => ({ group: x.group, assetName: String(x.assetName || ""), craftName: String(x.craftName || "") })) : [],
+			payload: typeof p.payload === "string" ? p.payload : "",
+		}));
+		if (!s.settings || typeof s.settings !== "object") s.settings = {};
+		if (PS_ACCEPT_MODES.indexOf(s.settings.acceptMode) < 0) s.settings.acceptMode = "semi";
+		const maxPack = Number(s.settings.maxPackChars);
+		s.settings.maxPackChars = (isFinite(maxPack) && maxPack >= 1024) ? Math.min(maxPack, PS_MAX_PACK_CHARS) : PS_MAX_PACK_CHARS;
 		return s;
 	},
 
@@ -473,12 +570,22 @@ const PSStore = {
 		if (!key) return false;
 		
 		const normalScripts = this.state.scripts.filter((s) => !s.cloudBio);
-		const state = { v: 1, scripts: normalScripts, ui: this.state.ui, cloudCapKB: this.state.cloudCapKB };
-		const cloudPayload = this.encodeCloud(state);
-		let ok = PSStorage.set(key, cloudPayload);
+		const folders = Array.isArray(this.state.folders) ? this.state.folders : [];
+		
+		const localState = { v: 1, scripts: normalScripts, folders: folders, ui: this.state.ui, cloudCapKB: this.state.cloudCapKB };
+		const hiddenFolderIds = new Set(folders.filter((f) => f && f.kind === "hidden").map((f) => f.id));
+		const cloudState = {
+			v: 1,
+			scripts: normalScripts.filter((s) => !PSScriptHidden(s)),
+			folders: folders.filter((f) => !(f && hiddenFolderIds.has(f.id))),
+			ui: this.state.ui,
+			cloudCapKB: this.state.cloudCapKB,
+		};
+		const cloudPayload = this.encodeCloud(cloudState);
+		let ok = PSStorage.set(key, this.encodeCloud(localState));
 		if (!ok) {
 			
-			const compact = this.encodeCompact(state);
+			const compact = this.encodeCompact(localState);
 			ok = PSStorage.set(key, compact);
 		}
 		if (!ok) this.warnQuota();
@@ -1033,6 +1140,161 @@ function PSMakeDemoScript() {
 
  
 
+ 
+
+function PSFolders() {
+	if (!PSStore.state) return [];
+	if (!Array.isArray(PSStore.state.folders)) PSStore.state.folders = [];
+	return PSStore.state.folders;
+}
+
+function PSFolderById(id) {
+	if (typeof id !== "string" || !id) return null;
+	return PSFolders().find((f) => f && f.id === id) || null;
+}
+
+ 
+function PSFolderChildren(parentId) {
+	const pid = (typeof parentId === "string" && parentId) ? parentId : null;
+	return PSFolders().filter((f) => f && (f.parentId || null) === pid);
+}
+
+ 
+function PSFolderDepth(id) {
+	let depth = 1;
+	let cur = PSFolderById(id);
+	const seen = new Set();
+	while (cur && cur.parentId && !seen.has(cur.id)) {
+		seen.add(cur.id);
+		cur = PSFolderById(cur.parentId);
+		if (!cur) break;
+		depth++;
+	}
+	return depth;
+}
+
+ 
+function PSFolderSubtreeHeight(id) {
+	let max = 0;
+	const walk = (fid, d) => {
+		if (d > max) max = d;
+		for (const c of PSFolderChildren(fid)) walk(c.id, d + 1);
+	};
+	walk(id, 0);
+	return max;
+}
+
+ 
+function PSFolderPath(id) {
+	const out = [];
+	let cur = PSFolderById(id);
+	const seen = new Set();
+	while (cur && !seen.has(cur.id)) {
+		seen.add(cur.id);
+		out.unshift(cur.name || "");
+		cur = cur.parentId ? PSFolderById(cur.parentId) : null;
+	}
+	return out;
+}
+
+ 
+function PSFolderSubtreeIds(id) {
+	const out = [];
+	const stack = [id];
+	const seen = new Set();
+	while (stack.length) {
+		const cur = stack.pop();
+		if (!cur || seen.has(cur)) continue;
+		seen.add(cur);
+		out.push(cur);
+		for (const c of PSFolderChildren(cur)) stack.push(c.id);
+	}
+	return out;
+}
+
+ 
+function PSFolderScripts(id, deep) {
+	const ids = new Set(deep === false ? [id] : PSFolderSubtreeIds(id));
+	return (PSStore.state && Array.isArray(PSStore.state.scripts) ? PSStore.state.scripts : [])
+		.filter((s) => s && ids.has(s.folderId || ""));
+}
+
+ 
+function PSFolderAggState(id) {
+	const list = PSFolderScripts(id, true);
+	if (!list.length) return "empty";
+	let on = 0;
+	for (const s of list) if (s.enabled !== false) on++;
+	return on === 0 ? "none" : (on === list.length ? "all" : "partial");
+}
+
+ 
+function PSFolderSetEnabled(id, enabled) {
+	const list = PSFolderScripts(id, true);
+	if (!list.length) return 0;
+	for (const s of list) s.enabled = enabled !== false;
+	PSStore.requestSave();
+	return list.length;
+}
+
+function PSFolderAdd(parentId, name) {
+	const folders = PSFolders();
+	if (folders.length >= PS_MAX_FOLDERS) { PSToast(PST("toastMaxFolders", PS_MAX_FOLDERS)); return null; }
+	const pid = PSFolderById(parentId) ? parentId : null;
+	if (pid && PSFolderDepth(pid) >= PS_MAX_FOLDER_DEPTH) { PSToast(PST("toastFolderDepth", PS_MAX_FOLDER_DEPTH)); return null; }
+	const f = { id: PSUid("f"), name: String(name ?? "").slice(0, 64) || PST("untitledFolder"), parentId: pid, kind: "normal" };
+	folders.push(f);
+	PSStore.requestSave();
+	PSToast(PST("toastFolderAdded"));
+	return f;
+}
+
+function PSFolderRename(id, name) {
+	const f = PSFolderById(id);
+	if (!f) return false;
+	f.name = String(name ?? "").slice(0, 64) || PST("untitledFolder");
+	PSStore.requestSave();
+	return true;
+}
+
+ 
+function PSFolderMove(id, newParentId) {
+	const f = PSFolderById(id);
+	if (!f) return false;
+	const pid = PSFolderById(newParentId) ? newParentId : null;
+	if (pid === id) return false;
+	if (pid && PSFolderSubtreeIds(id).includes(pid)) return false;
+	if (pid && (PSFolderDepth(pid) + PSFolderSubtreeHeight(id)) >= PS_MAX_FOLDER_DEPTH) {
+		PSToast(PST("toastFolderDepth", PS_MAX_FOLDER_DEPTH));
+		return false;
+	}
+	f.parentId = pid;
+	PSStore.requestSave();
+	return true;
+}
+
+ 
+function PSFolderDelete(id) {
+	const f = PSFolderById(id);
+	if (!f) return false;
+	const parentId = f.parentId || null;
+	for (const c of PSFolderChildren(id)) c.parentId = parentId;
+	const scripts = PSStore.state && Array.isArray(PSStore.state.scripts) ? PSStore.state.scripts : [];
+	for (const s of scripts) if (s && s.folderId === id) s.folderId = parentId;
+	PSStore.state.folders = PSFolders().filter((x) => x.id !== id);
+	PSStore.requestSave();
+	PSToast(PST("toastFolderDeleted"));
+	return true;
+}
+
+ 
+function PSScriptHidden(sc) {
+	const f = sc ? PSFolderById(sc.folderId) : null;
+	return !!(f && f.kind === "hidden");
+}
+
+ 
+
 function PSFindScript(id) {
 	if (!PSStore.state) return null;
 	return PSStore.state.scripts.find((s) => s.id === id) || null;
@@ -1066,6 +1328,9 @@ function PSAddScript(name, keyword) {
 		interactTrigger: false,
 		interactActions: [],
 		cloudBio: false,
+		itemEvent: "",     
+		triggers: [],      
+		entries: [],       
 		nodes: [],
 	};
 	PSStore.state.scripts.push(s);
@@ -1115,6 +1380,28 @@ function PSDuplicateScript(id) {
 }
 
  
+function PSMoveScriptTo(scriptId, folderId) {
+	const sc = PSFindScript(scriptId);
+	if (!sc) return false;
+	const target = PSFolderById(folderId) ? folderId : null;
+	if ((sc.folderId || null) === target) return false;
+	sc.folderId = target;
+	PSStore.requestSave();
+	PSToast(PST("toastScriptMoved"));
+	return true;
+}
+
+ 
+function PSCopyScriptTo(scriptId, folderId) {
+	const copy = PSDuplicateScript(scriptId);
+	if (!copy) return null;
+	copy.folderId = PSFolderById(folderId) ? folderId : null;
+	PSStore.requestSave();
+	PSToast(PST("toastScriptCopied"));
+	return copy;
+}
+
+ 
 function PSUpdateScript(id, patch) {
 	const sc = PSFindScript(id);
 	if (!sc || !patch || typeof patch !== "object") return false;
@@ -1152,6 +1439,19 @@ function PSUpdateScript(id, patch) {
 	if ("interactTrigger" in patch) sc.interactTrigger = !!patch.interactTrigger;
 	if ("interactActions" in patch) sc.interactActions = PSInteractNormalizeActions(patch.interactActions);
 	if ("cloudBio" in patch) sc.cloudBio = !!patch.cloudBio;
+	if ("kind" in patch) sc.kind = patch.kind === "item" ? "item" : "normal";
+	if ("itemEvent" in patch) sc.itemEvent = PS_ITEM_EVENTS.includes(patch.itemEvent) ? patch.itemEvent : "";
+	if ("triggers" in patch) sc.triggers = PSInitTriggers(patch.triggers);
+	if ("vars" in patch) sc.vars = PSInitVars(patch.vars);
+	if ("legacyPromptDone" in patch) sc.legacyPromptDone = !!patch.legacyPromptDone;
+	if ("entries" in patch) sc.entries = Array.isArray(patch.entries) ? patch.entries.filter((e) => e && typeof e.id === "string").map((e) => ({
+		id: String(e.id),
+		name: String(e.name || "").slice(0, 40),
+		startNodeId: (typeof e.startNodeId === "string" && e.startNodeId) ? e.startNodeId : null,
+		ex: Number.isFinite(Number(e.ex)) ? Number(e.ex) : null,
+		ey: Number.isFinite(Number(e.ey)) ? Number(e.ey) : null,
+		triggers: PSInitTriggers(e.triggers),
+	})).slice(0, 12) : [];
 	PSStore.requestSave();
 	return true;
 }
@@ -1176,8 +1476,31 @@ function PSAddNode(scriptId, node, atIdx) {
 		outfitCos: PSOutfitFlagsFromNode(node).outfitCos,
 		outfitLocks: !!(node && node.outfitLocks),
 		outfitItemsMode: (node && node.outfitItemsMode === "override") ? "override" : "add",   
+		outfitSafety: (["normal", "clothes", "ask", "temp"].indexOf(node && node.outfitSafety) >= 0) ? node.outfitSafety : "normal",   
 		outfitGroups: (node && Array.isArray(node.outfitGroups)) ? node.outfitGroups.filter((g) => typeof g === "string") : null,
 		timeRules: PSNormalizeTimeRules(node && node.timeRules),
+		varOp: ((node || {}).varOp === "add" || (node || {}).varOp === "sub" || (node || {}).varOp === "random" || (node || {}).varOp === "resetlottery") ? (node || {}).varOp : "set",
+		varScope: ((node || {}).varScope === "run" || (node || {}).varScope === "script" || (node || {}).varScope === "folder" || (node || {}).varScope === "global") ? (node || {}).varScope : "script",
+		varName: String((node || {}).varName || "").slice(0, 32),
+		varValue: Number((node || {}).varValue) || 0,
+		varTargetNode: (typeof (node || {}).varTargetNode === "string" && (node || {}).varTargetNode) ? (node || {}).varTargetNode : null,
+		varLeft: String((node || {}).varLeft || "").slice(0, 32),
+		varLeft2: String((node || {}).varLeft2 || "").slice(0, 32),
+		varRightKind: (node || {}).varRightKind === "var" ? "var" : "value",
+		varRightVar: String((node || {}).varRightVar || "").slice(0, 32),
+		varRightValue: Number((node || {}).varRightValue) || 0,
+		varGtId: (typeof (node || {}).varGtId === "string" && (node || {}).varGtId) ? (node || {}).varGtId : null,
+		varLtId: (typeof (node || {}).varLtId === "string" && (node || {}).varLtId) ? (node || {}).varLtId : null,
+		varEqId: (typeof (node || {}).varEqId === "string" && (node || {}).varEqId) ? (node || {}).varEqId : null,
+		lotteryVar: String((node || {}).lotteryVar || "").slice(0, 32),
+		nx: Number.isFinite(Number(node && node.nx)) ? Number(node.nx) : null,
+		ny: Number.isFinite(Number(node && node.ny)) ? Number(node.ny) : null,
+		extraIds: Array.isArray((node || {}).extraIds) ? (node || {}).extraIds.filter((x) => typeof x === "string").slice(0, 8) : [],
+		callScriptId: (node && typeof node.callScriptId === "string" && node.callScriptId) ? node.callScriptId : null,
+		callMode: (node && (node.callMode === "wait" || node.callMode === "tail")) ? node.callMode : "parallel",
+		callArgs: (node && typeof node.callArgs === "string") ? node.callArgs.slice(0, 2000) : "",
+		callBranches: (node && Array.isArray(node.callBranches)) ? node.callBranches.filter((b) => b && typeof b.exitId === "string").map((b) => ({ exitId: b.exitId, nextId: (typeof b.nextId === "string" && b.nextId) ? b.nextId : null })).slice(0, 30) : [],
+		callFallbackId: (node && typeof node.callFallbackId === "string" && node.callFallbackId) ? node.callFallbackId : null,
 		nextId: (node && typeof node.nextId === "string" && node.nextId) ? node.nextId : null,
 		yesId: (node && typeof node.yesId === "string" && node.yesId) ? node.yesId : null,
 		noId: (node && typeof node.noId === "string" && node.noId) ? node.noId : null,
@@ -1332,8 +1655,31 @@ function PSUpdateNode(scriptId, nodeId, patch) {
 	if ("outfitCos" in patch) n.outfitCos = patch.outfitCos !== false;
 	if ("outfitLocks" in patch) n.outfitLocks = !!patch.outfitLocks;
 	if ("outfitItemsMode" in patch) n.outfitItemsMode = patch.outfitItemsMode === "override" ? "override" : "add";
+	if ("outfitSafety" in patch) n.outfitSafety = ["normal", "clothes", "ask", "temp"].indexOf(patch.outfitSafety) >= 0 ? patch.outfitSafety : "normal";
 	if ("outfitGroups" in patch) n.outfitGroups = Array.isArray(patch.outfitGroups) ? patch.outfitGroups.filter((g) => typeof g === "string") : null;
 	if ("timeRules" in patch) n.timeRules = PSNormalizeTimeRules(patch.timeRules);
+	if ("varOp" in patch) n.varOp = (patch.varOp === "add" || patch.varOp === "sub" || patch.varOp === "random" || patch.varOp === "resetlottery") ? patch.varOp : "set";
+	if ("varScope" in patch) n.varScope = (patch.varScope === "run" || patch.varScope === "folder" || patch.varScope === "global") ? patch.varScope : "script";
+	if ("varName" in patch) n.varName = String(patch.varName || "").slice(0, 32);
+	if ("varValue" in patch) n.varValue = Number(patch.varValue) || 0;
+	if ("varTargetNode" in patch) n.varTargetNode = (patch.varTargetNode && typeof patch.varTargetNode === "string") ? patch.varTargetNode : null;
+	if ("varLeft" in patch) n.varLeft = String(patch.varLeft || "").slice(0, 32);
+	if ("varLeft2" in patch) n.varLeft2 = String(patch.varLeft2 || "").slice(0, 32);
+	if ("varRightKind" in patch) n.varRightKind = patch.varRightKind === "var" ? "var" : "value";
+	if ("varRightVar" in patch) n.varRightVar = String(patch.varRightVar || "").slice(0, 32);
+	if ("varRightValue" in patch) n.varRightValue = Number(patch.varRightValue) || 0;
+	if ("varGtId" in patch) n.varGtId = (patch.varGtId && typeof patch.varGtId === "string") ? patch.varGtId : null;
+	if ("varLtId" in patch) n.varLtId = (patch.varLtId && typeof patch.varLtId === "string") ? patch.varLtId : null;
+	if ("varEqId" in patch) n.varEqId = (patch.varEqId && typeof patch.varEqId === "string") ? patch.varEqId : null;
+	if ("lotteryVar" in patch) n.lotteryVar = String(patch.lotteryVar || "").slice(0, 32);
+	if ("nx" in patch) n.nx = Number.isFinite(Number(patch.nx)) ? Number(patch.nx) : null;
+	if ("ny" in patch) n.ny = Number.isFinite(Number(patch.ny)) ? Number(patch.ny) : null;
+	if ("extraIds" in patch) n.extraIds = Array.isArray(patch.extraIds) ? patch.extraIds.filter((x) => typeof x === "string").slice(0, 8) : [];
+	if ("callScriptId" in patch) n.callScriptId = (patch.callScriptId && typeof patch.callScriptId === "string") ? patch.callScriptId : null;
+	if ("callMode" in patch) n.callMode = (patch.callMode === "wait" || patch.callMode === "tail") ? patch.callMode : "parallel";
+	if ("callArgs" in patch) n.callArgs = String(patch.callArgs ?? "").slice(0, 2000);
+	if ("callBranches" in patch) n.callBranches = Array.isArray(patch.callBranches) ? patch.callBranches.filter((b) => b && typeof b.exitId === "string").map((b) => ({ exitId: b.exitId, nextId: (typeof b.nextId === "string" && b.nextId) ? b.nextId : null })).slice(0, 30) : [];
+	if ("callFallbackId" in patch) n.callFallbackId = (patch.callFallbackId && typeof patch.callFallbackId === "string") ? patch.callFallbackId : null;
 	if ("nextId" in patch) n.nextId = (patch.nextId && typeof patch.nextId === "string") ? patch.nextId : null;
 	if ("yesId" in patch) n.yesId = (patch.yesId && typeof patch.yesId === "string") ? patch.yesId : null;
 	if ("noId" in patch) n.noId = (patch.noId && typeof patch.noId === "string") ? patch.noId : null;
@@ -1482,6 +1828,7 @@ function PSExportJSON() {
 		app: "PlayScript",
 		v: 1,
 		exportedAt: PSNow(),
+		folders: Array.isArray(PSStore.state.folders) ? PSStore.state.folders : [],
 		scripts: PSStore.state.scripts,
 	});
 }
@@ -1511,14 +1858,33 @@ function PSImportJSON(text) {
 			: (data.data && Array.isArray(data.data.scripts) ? data.data.scripts : null));
 	if (!arr) return null;
 	const state = PSStore.state;
+	if (!Array.isArray(state.folders)) state.folders = [];
+	
+	const rawFolders = Array.isArray(data.folders) ? data.folders : [];
+	for (const rf of rawFolders) {
+		if (!rf || typeof rf !== "object" || typeof rf.id !== "string" || !rf.id) continue;
+		const fname = String(rf.name ?? "").slice(0, 64) || PST("untitledFolder");
+		const existing = state.folders.find((f) => f && f.id === rf.id);
+		if (existing) {
+			existing.name = fname;
+			if (rf.kind === "hidden") existing.kind = "hidden";
+		} else if (state.folders.length < PS_MAX_FOLDERS) {
+			state.folders.push({ id: rf.id, name: fname, parentId: (typeof rf.parentId === "string" && rf.parentId) ? rf.parentId : null, kind: rf.kind === "hidden" ? "hidden" : "normal" });
+		 }
+	}
+	
+	PSStore.normalize(state);
+	const folderIds = new Set(state.folders.map((f) => f && f.id));
 	const byId = {};
 	state.scripts.forEach((s) => { byId[s.id] = s; });
 	let added = 0, replaced = 0, bad = 0;
 	for (const raw of arr) {
 		if (!raw || typeof raw !== "object") { bad++; continue; }
 		if (typeof raw.id !== "string") raw.id = PSUid("s");   
+		const wantFolder = (typeof raw.folderId === "string" && folderIds.has(raw.folderId)) ? raw.folderId : null;
 		const norm = PSStore.normalize({ v: 1, scripts: [raw] }).scripts[0];
 		if (!norm) { bad++; continue; }
+		norm.folderId = wantFolder;
 		if (byId[norm.id]) { Object.assign(byId[norm.id], norm); replaced++; }
 		else {
 			if (state.scripts.length >= PS_MAX_SCRIPTS) { bad++; continue; }
@@ -1531,19 +1897,1252 @@ function PSImportJSON(text) {
 
 function PSClearAll() {
 	PSQueue = [];
-	if (PSActive) PSAbortCore(true, "clear");
+	if (PSRuns.size) PSAbortCore(true, "clear");
 	PSStore.state.scripts = [];
+	PSStore.state.folders = (PSStore.state.folders || []).filter((f) => f && f.kind !== "hidden");
+	PSStore.state.packages = [];
+	PSEventQueues.clear();
+	PSInEvents.clear();
 	PSStore.requestSave();
 	PSToast(PST("toastCleared"));
 }
 
  
 
-let PSActive = null;   
-let PSQueue = [];
+const PS_PKT_TAG = "PlayScriptPayload";   
+const PS_PROTO = 1;                       
+const PS_MAX_PACK_CHARS = 48000;          
+const PS_MAX_PKG_SCRIPTS = 20;            
+const PS_HELLO_TIMEOUT_MS = 2500;         
+const PS_PACK_TIMEOUT_MS = 20000;         
+const PS_PKT_BURST = 10;                  
+const PS_PKT_RATE = 3;                    
+const PS_PKT_RESEND_MS = 5000;            
+const PS_ACCEPT_MODES = ["semi", "auto", "manual", "reject", "passive"];
+const PS_PKG_EMBED_MAX = 24000;      
+const PS_PROP_MAX_BYTES = 60000;     
+const PS_ITEM_CHECK_DEBOUNCE_MS = 400;   
+const PS_ITEM_EVENTS = ["mode", "level", "action", "custom"];   
+const PS_ITEM_GAP_MS = 90000;        
+const PS_PROBE_GAP_MS = 10000;       
+const PS_AUTO_RELATIONS = ["friend", "white", "owner", "master", "lover"];   
+
+ 
+
+function PSSettings() {
+	if (!PSStore.state) return { acceptMode: "semi", maxPackChars: PS_MAX_PACK_CHARS };
+	if (!PSStore.state.settings || typeof PSStore.state.settings !== "object") PSStore.state.settings = {};
+	const st = PSStore.state.settings;
+	if (PS_ACCEPT_MODES.indexOf(st.acceptMode) < 0) st.acceptMode = "semi";
+	const n = Number(st.maxPackChars);
+	st.maxPackChars = (isFinite(n) && n >= 1024) ? Math.min(n, PS_MAX_PACK_CHARS) : PS_MAX_PACK_CHARS;
+	return st;
+}
+
+function PSSetAcceptMode(mode) {
+	if (PS_ACCEPT_MODES.indexOf(mode) < 0) return false;
+	PSSettings().acceptMode = mode;
+	PSStore.requestSave();
+	return true;
+}
+
+function PSSetMaxPackChars(n) {
+	const v = Number(n);
+	if (!isFinite(v) || v <= 0) return false;
+	PSSettings().maxPackChars = PSClamp(Math.floor(v), 1024, PS_MAX_PACK_CHARS);
+	PSStore.requestSave();
+	return true;
+}
+
+ 
+
+ 
+function PSPkgHash(str) {
+	let h = 0x811c9dc5;
+	const s = String(str ?? "");
+	for (let i = 0; i < s.length; i++) {
+		h ^= s.charCodeAt(i);
+		h = Math.imul(h, 16777619) >>> 0;
+	}
+	return h.toString(16).padStart(8, "0");
+}
+
+ 
+function PSPkgCanonical(body) {
+	return JSON.stringify({
+		v: Number(body && body.v) || 1,
+		name: String((body && body.name) || ""),
+		items: Array.isArray(body && body.items) ? body.items : [],
+		scripts: (body && Array.isArray(body.scripts)) ? body.scripts : [],
+	});
+}
+
+function PSPkgEncode(body) {
+	try {
+		
+		const json = JSON.stringify({
+			v: Number(body && body.v) || 1,
+			pkgId: String((body && body.pkgId) || ""),
+			sid: String((body && body.sid) || ""),
+			name: String((body && body.name) || ""),
+			items: (body && Array.isArray(body.items)) ? body.items : [],
+			scripts: (body && Array.isArray(body.scripts)) ? body.scripts : [],
+		});
+		if (typeof LZString === "undefined" || !LZString || typeof LZString.compressToBase64 !== "function") return null;
+		return LZString.compressToBase64(json);
+	} catch (e) { return null; }
+}
+
+function PSPkgDecode(payload) {
+	try {
+		if (typeof payload !== "string" || !payload) return null;
+		if (typeof LZString === "undefined" || !LZString || typeof LZString.decompressFromBase64 !== "function") return null;
+		const json = LZString.decompressFromBase64(payload);
+		if (!json) return null;
+		const obj = JSON.parse(json);
+		if (!obj || typeof obj !== "object" || !Array.isArray(obj.scripts)) return null;
+		return obj;
+	} catch (e) { return null; }
+}
+
+function PSPackages() {
+	if (!PSStore.state) return [];
+	if (!Array.isArray(PSStore.state.packages)) PSStore.state.packages = [];
+	return PSStore.state.packages;
+}
+
+function PSPkgFind(pkgId) {
+	if (typeof pkgId !== "string" || !pkgId) return null;
+	return PSPackages().find((p) => p && p.pkgId === pkgId) || null;
+}
+
+ 
+function PSRemapScriptIds(sc, prefix) {
+	if (!sc || !Array.isArray(sc.nodes)) return sc;
+	const map = {};
+	for (const n of sc.nodes) if (n && typeof n.id === "string") map[n.id] = prefix + n.id;
+	const remapId = (v) => (typeof v === "string" && map[v]) ? map[v] : (typeof v === "string" ? v : null);
+	const oldId = sc.id;
+	for (const n of sc.nodes) {
+		if (!n) continue;
+		n.id = map[n.id] || n.id;
+		n.nextId = remapId(n.nextId);
+		n.yesId = remapId(n.yesId);
+		n.noId = remapId(n.noId);
+		n.elseId = remapId(n.elseId);
+		n.lotteryEmptyId = remapId(n.lotteryEmptyId);
+		if (typeof n.countScriptId === "string" && n.countScriptId === oldId) n.countScriptId = prefix + oldId;
+		const lists = [n.diceBranches, n.playerBranches, n.relationBranches, n.roomBranches, n.countBranches, n.lotteryBalls];
+		for (const list of lists) {
+			if (!Array.isArray(list)) continue;
+			for (const b of list) if (b && typeof b.nodeId === "string") b.nodeId = remapId(b.nodeId);
+		}
+	}
+	sc.id = prefix + oldId;
+	return sc;
+}
+
+ 
+function PSPkgFromScript(scriptId, items) {
+	const sc = PSFindScript(scriptId);
+	if (!sc) return { ok: false, error: "noscript" };
+	if (sc.kind !== "item") return { ok: false, error: "notitem" };
+	const itemList = Array.isArray(items) ? items.filter((x) => x && typeof x.group === "string").map((x) => ({ group: x.group, assetName: String(x.assetName || ""), craftName: String(x.craftName || "") })) : [];
+	const body = {
+		v: 1,
+		name: String(sc.name || "").slice(0, 64),
+		items: itemList,
+		scripts: [JSON.parse(JSON.stringify(sc))],
+	};
+	const hash = PSPkgHash(PSPkgCanonical(body));
+	const pkgId = "p" + hash.slice(0, 12);
+	body.pkgId = pkgId;
+	body.sid = sc.id;   
+	const payload = PSPkgEncode(body);
+	if (!payload) return { ok: false, error: "encode" };
+	const cap = PSSettings().maxPackChars;
+	if (payload.length > cap) return { ok: false, error: "toolarge", size: payload.length, cap };
+	return { ok: true, scriptId: sc.id, sid: sc.id, pkgId, hash, payload, name: body.name, items: itemList };
+}
+
+ 
+function PSPkgInstall(body, owner, hash) {
+	if (!body || !Array.isArray(body.scripts) || !body.scripts.length) return null;
+	if (body.scripts.length > PS_MAX_PKG_SCRIPTS) return null;
+	if (!PSStore.state) return null;
+	const pkgId = String(body.pkgId || "");
+	if (!pkgId) return null;
+	PSPkgRemove(pkgId, { silent: true });   
+	const state = PSStore.state;
+	if (state.scripts.length >= PS_MAX_SCRIPTS) return null;
+	if (!Array.isArray(state.folders) || state.folders.length >= PS_MAX_FOLDERS) return null;
+	const folder = {
+		id: PSUid("f"),
+		name: String(body.name || PST("pkgUntitled")).slice(0, 64),
+		parentId: null,
+		kind: "hidden",
+		pkgId: pkgId,
+	};
+	state.folders.push(folder);
+	const prefix = "pkg_" + pkgId + "__";
+	const ids = [];
+	for (const raw of body.scripts) {
+		if (!raw || typeof raw !== "object") continue;
+		if (state.scripts.length >= PS_MAX_SCRIPTS) break;
+		const clean = JSON.parse(JSON.stringify(raw));
+		
+		if (Array.isArray(clean.nodes)) {
+			clean.nodes = clean.nodes.filter((n) => n && n.type !== "chat" && n.type !== "leave");
+			for (const n of clean.nodes) {
+				if (n && n.type === "judge" && (!n.judgeLineType || n.judgeLineType === "chat")) n.judgeLineType = "narr";
+			}
+		}
+		const sc = PSStore.normalize({ v: 1, scripts: [clean] }).scripts[0];
+		if (!sc) continue;
+		PSRemapScriptIds(sc, prefix);
+		sc.folderId = folder.id;
+		sc.pkgId = pkgId;
+		sc.kind = "item";        
+		sc.enabled = true;
+		state.scripts.push(sc);
+		ids.push(sc.id);
+	}
+	if (!ids.length) {
+		state.folders = state.folders.filter((f) => f.id !== folder.id);
+		return null;
+	}
+	const rec = {
+		pkgId: pkgId,
+		ver: Number(body.v) || 1,
+		sid: String(body.sid || ""),
+		items: Array.isArray(body.items) ? body.items : [],
+		payload: String(body.__payload || PSPkgEncode(body) || ""),
+		hash: String(hash || ""),
+		owner: owner,
+		name: folder.name,
+		folderId: folder.id,
+		scripts: ids,
+		state: "active",
+		installedAt: PSNow(),
+		lastSeenAt: PSNow(),
+	};
+	PSPackages().push(rec);
+	PSStore.requestSave();
+	try { PSPropWrite(rec); } catch (e) { PSErr(e); }   
+	PSLog("剧本包已安装：", rec.name, "来自 #" + owner, "剧本 " + ids.length + " 个");
+	return rec;
+}
+
+ 
+function PSPkgRemove(pkgId, opts) {
+	opts = opts || {};
+	if (!PSStore.state || typeof pkgId !== "string" || !pkgId) return false;
+	const state = PSStore.state;
+	const idx = PSPackages().findIndex((p) => p && p.pkgId === pkgId);
+	if (idx < 0) return false;
+	const rec = state.packages[idx];
+	const folder = PSFolderById(rec.folderId);
+	if (!opts.skipRestore) { try { PSPkgRestoreSnapshot(pkgId); } catch (e) { PSErr(e); } }
+	state.scripts = state.scripts.filter((s) => s && s.pkgId !== pkgId && !(folder && s.folderId === folder.id));
+	state.folders = (state.folders || []).filter((f) => !(folder && f.id === folder.id));
+	state.packages.splice(idx, 1);
+	PSInEvents.delete(pkgId);
+	PSEventQueues.delete(pkgId);
+	PSStore.requestSave();
+	if (!opts.silent) PSLog("剧本包已卸载：", rec.name, pkgId);
+	return true;
+}
+
+ 
+
+ 
+function PSPkgSnapshot(pkgId, C, groups) {
+	const rec = PSPkgFind(pkgId);
+	if (!rec || !C || !Array.isArray(C.Appearance) || !Array.isArray(groups)) return 0;
+	if (!rec.snaps || typeof rec.snaps !== "object") rec.snaps = {};
+	let n = 0;
+	for (const g of groups) {
+		if (typeof g !== "string" || !g) continue;
+		if (Object.prototype.hasOwnProperty.call(rec.snaps, g)) continue;
+		const it = C.Appearance.find((x) => x && x.Asset && x.Asset.Group && x.Asset.Group.Name === g) || null;
+		rec.snaps[g] = it ? Object.assign({}, it) : null;
+		n++;
+	}
+	if (n) PSStore.requestSave();
+	return n;
+}
+
+ 
+function PSPkgRestoreSnapshot(pkgId) {
+	const rec = PSPkgFind(pkgId);
+	if (!rec || !rec.snaps || typeof rec.snaps !== "object") return 0;
+	const C = (typeof Player !== "undefined" && Player) ? Player : null;
+	if (!C || !Array.isArray(C.Appearance)) return 0;
+	let n = 0;
+	for (const g of Object.keys(rec.snaps)) {
+		const snap = rec.snaps[g];
+		const idx = C.Appearance.findIndex((x) => x && x.Asset && x.Asset.Group && x.Asset.Group.Name === g);
+		if (snap && snap.Asset) {
+			if (idx >= 0) C.Appearance[idx] = Object.assign({}, snap);
+			else C.Appearance.push(Object.assign({}, snap));
+			n++;
+		} else if (idx >= 0) {
+			C.Appearance.splice(idx, 1);
+			n++;
+		}
+	}
+	rec.snaps = null;
+	PSStore.requestSave();
+	if (n) {
+		try { if (typeof CharacterRefresh === "function") CharacterRefresh(C); } catch (e) {   }
+		try {
+			if (typeof ServerSend === "function" && C.CharacterID) {
+				ServerSend("ChatRoomCharacterUpdate", { ID: C.CharacterID, Appearance: C.Appearance, ActivePose: C.ActivePose });
+			}
+		} catch (e) {   }
+	}
+	return n;
+}
+
+ 
+
+ 
+function PSPropOf(item) {
+	if (!item || !item.Property || typeof item.Property !== "object") return null;
+	const m = item.Property.PlayScript;
+	return (m && typeof m === "object" && typeof m.pkg === "string" && m.pkg) ? m : null;
+}
+
+function PSFindSelfItem(items) {
+	const C = (typeof Player !== "undefined" && Player) ? Player : null;
+	if (!C || !Array.isArray(C.Appearance) || !Array.isArray(items)) return null;
+	for (const it of items) {
+		if (!it || typeof it.group !== "string") continue;
+		const found = C.Appearance.find((x) => x && x.Asset && x.Asset.Group && x.Asset.Group.Name === it.group && (!it.assetName || x.Asset.Name === it.assetName));
+		if (found) return found;
+	}
+	return null;
+}
+
+function PSPropPacketBytes(C) {
+	try {
+		return PSUTF8Bytes(JSON.stringify({ ID: C.CharacterID || "", Appearance: C.Appearance || [], ActivePose: C.ActivePose || null }));
+	} catch (e) { return 0; }
+}
+
+function PSSyncSelfAppearance(C) {
+	try { if (typeof CharacterRefresh === "function") CharacterRefresh(C); } catch (e) {   }
+	try {
+		if (typeof ServerSend === "function" && C && C.CharacterID) {
+			ServerSend("ChatRoomCharacterUpdate", { ID: C.CharacterID, Appearance: C.Appearance, ActivePose: C.ActivePose });
+		}
+	} catch (e) {   }
+}
+
+ 
+function PSPropWrite(rec) {
+	if (!rec) return false;
+	const item = PSFindSelfItem(rec.items);
+	if (!item) return false;
+	const C = (typeof Player !== "undefined" && Player) ? Player : null;
+	if (!C) return false;
+	if (!item.Property || typeof item.Property !== "object") item.Property = {};
+	const marker = { pkg: rec.pkgId, v: rec.ver || 1, h: rec.hash || "", o: rec.owner || 0, sid: rec.sid || "", it: Array.isArray(rec.items) ? rec.items : [] };
+	if (rec.payload && rec.payload.length <= PS_PKG_EMBED_MAX) marker.d = rec.payload;
+	item.Property.PlayScript = marker;
+	if (marker.d && PSPropPacketBytes(C) > PS_PROP_MAX_BYTES) {
+		delete marker.d;   
+		PSErr("剧本包内嵌会撑爆外观包，已降级为只留标记：", rec.pkgId);
+	}
+	PSStore.requestSave();
+	PSSyncSelfAppearance(C);
+	return true;
+}
+
+ 
+function PSPropHeal(item) {
+	const m = PSPropOf(item);
+	if (!m || !m.d) return false;
+	if (PSPkgFind(m.pkg)) return false;
+	const body = PSPkgDecode(m.d);
+	if (!body) return false;
+	if (PSPkgHash(PSPkgCanonical(body)) !== String(m.h || "")) return false;
+	const rec = PSPkgInstall(body, Number(m.o) || 0, String(m.h || ""));
+	return !!rec;
+}
+
+ 
+function PSPkgAbortRuns(pkgId) {
+	for (const A of Array.from(PSRuns.values())) {
+		if (A.pkgId === pkgId) PSAbortRun(A, true, "pkg-paused");
+	}
+}
+
+ 
+function PSScheduleItemCheck(delayMs) {
+	if (PSItemCheckTimer) return;
+	try {
+		PSItemCheckTimer = setTimeout(() => {
+			PSItemCheckTimer = null;
+			try { PSWatchAll(); PSItemScan(); PSProbeRoom(); } catch (e) { PSErr(e); }
+		}, Math.max(0, Number(delayMs) || 0));
+	} catch (e) {   }
+}
+
+ 
+function PSItemScan() {
+	if (!PSStore.state) return;
+	const C = (typeof Player !== "undefined" && Player) ? Player : null;
+	if (!C || !Array.isArray(C.Appearance)) return;
+	const now = PSNow();
+	const seen = {};
+	let changed = false;   
+	for (const it of C.Appearance) {
+		const m = PSPropOf(it);
+		if (!m) continue;
+		seen[m.pkg] = true;
+		if (!PSPkgFind(m.pkg)) PSPropHeal(it);
+		const rec = PSPkgFind(m.pkg);
+		if (rec) {
+			rec.lastSeenAt = now;   
+			if (rec.state === "paused") { rec.state = "active"; changed = true; PSLog("剧本包恢复（物品回来了）：", rec.name); }
+			
+			const cur = PSPropOf(it);
+			if (!cur || cur.pkg !== rec.pkgId || cur.h !== rec.hash) PSPropWrite(rec);
+		}
+	}
+	for (const rec of PSPackages().slice()) {
+		if (!rec.items || !rec.items.length) continue;
+		if (seen[rec.pkgId]) continue;
+		if (rec.state !== "paused") {
+			rec.state = "paused";
+			changed = true;
+			PSPkgAbortRuns(rec.pkgId);
+			PSLog("剧本包暂停（物品不在身上）：", rec.name);
+		} else if (now - (rec.lastSeenAt || rec.installedAt || 0) > PS_ITEM_GAP_MS) {
+			PSLog("剧本包卸载（宽限期已过）：", rec.name);
+			PSPkgRemove(rec.pkgId);
+		}
+	}
+	if (changed) PSStore.requestSave();
+}
+
+ 
+
+const PSProbeAt = {};
+
+function PSPkgProbe(target, pkgId, hash, cb) {
+	if (!Number.isInteger(target) || target <= 0 || !pkgId) return null;
+	const key = target + ":" + pkgId;
+	if (PSProbeAt[key] && (PSNow() - PSProbeAt[key]) < PS_PROBE_GAP_MS) return null;
+	PSProbeAt[key] = PSNow();
+	const rid = PSUid("rid");
+	const p = { rid: rid, target: target, cb: cb, timer: null, stage: "probe", probe: { pkg: pkgId, h: hash } };
+	PSPending.set(rid, p);
+	p.timer = setTimeout(() => {
+		PSPending.delete(rid);
+		if (cb) cb({ ok: false, why: "no-response" });
+	}, PS_HELLO_TIMEOUT_MS);
+	PSPktEnqueue(target, { k: "hello", rid: rid, v: PS_VERSION, caps: ["pack"], probe: [{ pkg: pkgId, h: hash }] });
+	return rid;
+}
+
+ 
+function PSFindRoomItem(C, items) {
+	if (!C || !Array.isArray(C.Appearance) || !Array.isArray(items)) return null;
+	for (const spec of items) {
+		if (!spec || typeof spec.group !== "string") continue;
+		const found = C.Appearance.find((x) => x && x.Asset && x.Asset.Group && x.Asset.Group.Name === spec.group && (!spec.assetName || x.Asset.Name === spec.assetName));
+		if (found) return found;
+	}
+	return null;
+}
+
+ 
+function PSBindItem(scriptId, target, items, fromPush) {
+	const sc = PSFindScript(scriptId);
+	if (!sc) return { ok: false, why: "noscript" };
+	const chars = (typeof ChatRoomCharacter !== "undefined" && Array.isArray(ChatRoomCharacter)) ? ChatRoomCharacter : [];
+	const C = chars.find((x) => x && x.MemberNumber === target);
+	if (!C) return { ok: false, why: "notinroom" };
+	const item = PSFindRoomItem(C, items);
+	if (!item) return { ok: false, why: "noitem" };
+	const built = PSPkgFromScript(scriptId, items);
+	if (!built.ok) return { ok: false, why: built.error };
+	if (!item.Property || typeof item.Property !== "object") item.Property = {};
+	item.Property.PlayScript = { pkg: built.pkgId, v: 1, h: built.hash, o: (typeof Player !== "undefined" && Player) ? Player.MemberNumber : 0, sid: scriptId, it: items || [] };
+	try { if (typeof ChatRoomCharacterUpdate === "function") ChatRoomCharacterUpdate(C); } catch (e) {   }
+	if (!fromPush) PSScheduleItemCheck(PS_ITEM_CHECK_DEBOUNCE_MS);   
+	return { ok: true, pkgId: built.pkgId, hash: built.hash };
+}
+
+ 
+function PSFindBoundTarget(scriptId) {
+	const me = (typeof Player !== "undefined" && Player) ? Player.MemberNumber : null;
+	const chars = (typeof ChatRoomCharacter !== "undefined" && Array.isArray(ChatRoomCharacter)) ? ChatRoomCharacter : [];
+	for (const C of chars) {
+		if (!C || C.MemberNumber === me) continue;
+		for (const it of (Array.isArray(C.Appearance) ? C.Appearance : [])) {
+			const m = PSPropOf(it);
+			if (m && m.o === me && m.sid === scriptId) return C.MemberNumber;
+		}
+	}
+	return null;
+}
+
+ 
+function PSProbeRoom() {
+	if (!PSStore.state || !PSCanSend()) return;
+	const me = (typeof Player !== "undefined" && Player) ? Player.MemberNumber : null;
+	const chars = (typeof ChatRoomCharacter !== "undefined" && Array.isArray(ChatRoomCharacter)) ? ChatRoomCharacter : [];
+	for (const C of chars) {
+		if (!C || C.MemberNumber === me) continue;
+		for (const it of (Array.isArray(C.Appearance) ? C.Appearance : [])) {
+			const m = PSPropOf(it);
+			if (!m || m.o !== me || typeof m.sid !== "string") continue;
+			const sc = PSFindScript(m.sid);
+			if (!sc || sc.kind !== "item") continue;
+			const items = Array.isArray(m.it) ? m.it : [];
+			const built = PSPkgFromScript(sc.id, items);
+			if (!built.ok) continue;
+			if (PSPushing[built.pkgId]) continue;   
+			
+			if (m.pkg !== built.pkgId || m.h !== built.hash) PSBindItem(sc.id, C.MemberNumber, items);
+			PSPkgProbe(C.MemberNumber, built.pkgId, built.hash, (r) => {
+				if (!r || r.ok) return;
+				PSLog("对方没有/版本旧，重推剧本包：", built.pkgId);
+				PSPkgPush(sc.id, C.MemberNumber, null, { items: items });
+			});
+		}
+	}
+}
+
+ 
+function PSProbeDelegated() { PSProbeRoom(); }
+
+ 
+
+const PSPktOutbox = [];        
+let PSPktTokens = PS_PKT_BURST;
+let PSPktRefillAt = PSNow();
+const PSPending = new Map();   
+const PSLastIncoming = [];     
+
+function PSPktRefill() {
+	const now = PSNow();
+	const dt = Math.max(0, now - PSPktRefillAt) / 1000;
+	PSPktRefillAt = now;
+	PSPktTokens = Math.min(PS_PKT_BURST, PSPktTokens + dt * PS_PKT_RATE);
+}
+
+function PSNetSendRaw(target, body) {
+	if (!Number.isInteger(target) || target <= 0) return false;
+	try {
+		if (typeof ServerSend !== "function") return false;
+		ServerSend("ChatRoomChat", {
+			Content: "PlayScript",
+			Type: "Hidden",
+			Target: target,
+			Dictionary: [Object.assign({ Tag: PS_PKT_TAG, p: PS_PROTO }, body)],
+		});
+		return true;
+	} catch (e) { PSErr("PSNetSendRaw", e); return false; }
+}
+
+function PSPktEnqueue(target, body) {
+	if (!Number.isInteger(target) || target <= 0 || !body) return false;
+	if (PSPktOutbox.length >= 60) PSPktOutbox.shift();   
+	PSPktOutbox.push({ target: target, body: body, at: PSNow() });
+	PSPktPump();
+	return true;
+}
+
+function PSPktPump() {
+	if (!PSPktOutbox.length) return;
+	if (!PSCanSend()) return;
+	PSPktRefill();
+	while (PSPktOutbox.length && PSPktTokens >= 1) {
+		const item = PSPktOutbox[0];
+		if (!PSNetSendRaw(item.target, item.body)) return;
+		PSPktOutbox.shift();
+		PSPktTokens -= 1;
+	}
+}
+
+ 
+
+function PSAcceptDecision(ownerNum) {
+	const mode = PSSettings().acceptMode;
+	if (mode === "auto") return "ok";
+	if (mode === "reject") return "rejected";
+	if (mode === "passive") return "passive";
+	if (mode === "manual") return "ask";
+	const C = PSCharObjectOf(ownerNum);
+	const rels = PSRelationSet(C) || [];
+	for (const r of rels) if (PS_AUTO_RELATIONS.indexOf(r) >= 0) return "ok";
+	return "ask";
+}
+
+function PSOnHello(pkt, sender) {
+	const probe = Array.isArray(pkt.probe) ? pkt.probe.slice(0, 20) : [];
+	const have = [];
+	for (const x of probe) {
+		if (!x || typeof x.pkg !== "string") continue;
+		const rec = PSPkgFind(x.pkg);
+		have.push({ pkg: x.pkg, h: rec ? rec.hash : null, state: rec ? rec.state : "missing" });
+	}
+	PSPktEnqueue(sender, {
+		k: "ack",
+		rid: String(pkt.rid || ""),
+		v: PS_VERSION,
+		caps: ["pack"],
+		acceptMode: PSSettings().acceptMode,
+		maxBytes: PSSettings().maxPackChars,
+		scanning: false,
+		have: have,
+	});
+}
+
+function PSOnAck(pkt, sender) {
+	const p = PSPending.get(String(pkt.rid || ""));
+	if (!p || p.target !== sender) return;
+	
+	if (p.stage === "probe") {
+		clearTimeout(p.timer);
+		PSPending.delete(p.rid);
+		const have = Array.isArray(pkt.have) ? pkt.have : [];
+		const hit = have.find((x) => x && x.pkg === p.probe.pkg && x.h === p.probe.h && x.state !== "missing") || null;
+		if (p.cb) p.cb({ ok: !!hit, have: hit, ack: pkt });
+		return;
+	}
+	if (p.stage !== "hello") return;
+	clearTimeout(p.timer);
+	const caps = Array.isArray(pkt.caps) ? pkt.caps : [];
+	if (caps.indexOf("pack") < 0) {
+		PSPending.delete(p.rid);
+		if (p.cb) p.cb({ ok: false, why: "unsupported", ack: pkt });
+		return;
+	}
+	
+	const haveList = Array.isArray(pkt.have) ? pkt.have : [];
+	const already = haveList.find((x) => x && x.pkg === p.built.pkgId && x.h === p.built.hash && x.state !== "missing");
+	if (already) {
+		PSPending.delete(p.rid);
+		if (p.built) PSMarkDelegated(p, sender);
+		if (p.cb) p.cb({ ok: true, status: "ok", already: true, pkgId: p.built.pkgId });
+		return;
+	}
+	p.stage = "pack";
+	p.ack = pkt;
+	p.timer = setTimeout(() => {
+		PSPending.delete(p.rid);
+		if (p.cb) p.cb({ ok: false, why: "timeout", stage: "pack" });
+	}, PS_PACK_TIMEOUT_MS);
+	PSPktEnqueue(sender, {
+		k: "pack",
+		rid: p.rid,
+		pkg: p.built.pkgId,
+		h: p.built.hash,
+		name: p.built.name,
+		payload: p.built.payload,
+	});
+}
+
+ 
+function PSMarkDelegated(p, sender) {
+	if (!p || !p.built) return;
+	const q = PSEventQueueOf(p.built.pkgId, true);
+	q.executor = "wearer";
+	q.target = sender;
+	q.scriptId = p.built.scriptId;   
+	PSDelegated[p.built.scriptId] = { pkgId: p.built.pkgId, target: sender, hash: p.built.hash, items: p.built.items || [], at: PSNow() };
+}
+
+function PSOnPack(pkt, sender) {
+	const rid = String(pkt.rid || "");
+	const reply = (status, extra) => PSPktEnqueue(sender, Object.assign({ k: "packOk", rid: rid, status: status }, extra || {}));
+	const payload = String(pkt.payload || "");
+	if (!payload || payload.length > PSSettings().maxPackChars) { reply("error", { reason: "size" }); return; }
+	const body = PSPkgDecode(payload);
+	if (!body) { reply("error", { reason: "decode" }); return; }
+	if (String(body.pkgId) !== String(pkt.pkg)) { reply("error", { reason: "pkgid" }); return; }
+	if (PSPkgHash(PSPkgCanonical(body)) !== String(pkt.h || "")) { reply("error", { reason: "hash" }); return; }
+	const existing = PSPkgFind(body.pkgId);
+	if (existing && existing.hash === String(pkt.h || "")) { reply("ok", { applied: false }); return; }
+	body.__payload = payload;   
+	const decision = PSAcceptDecision(sender);
+	if (decision === "rejected") { reply("rejected"); return; }
+	if (decision === "passive") { reply("passive"); return; }
+	const installNow = () => {
+		const rec = PSPkgInstall(body, sender, String(pkt.h || ""));
+		if (rec) {
+			PSToast(PST("toastPkgInstalled", rec.name));
+			reply("ok", { applied: true });
+		} else {
+			reply("error", { reason: "install" });
+		}
+	};
+	if (decision === "ok") { installNow(); return; }
+	PSAskAccept(body, sender, (ans) => {
+		if (ans === "ok") installNow();
+		else if (ans === "rejected") reply("rejected");
+		else reply("passive");
+	});
+}
+
+function PSOnPackOk(pkt, sender) {
+	const p = PSPending.get(String(pkt.rid || ""));
+	if (!p || p.target !== sender) return;
+	clearTimeout(p.timer);
+	PSPending.delete(p.rid);
+	if (p.built) delete PSPushing[p.built.pkgId];
+	const status = String(pkt.status || "error");
+	const ok = status === "ok";
+	if (ok && p.built) {
+		PSMarkDelegated(p, sender);
+		PSEventFlush(p.built.pkgId);
+	}
+	if (status === "rejected" && p.built) PSDenied[p.target + ":" + p.built.pkgId + ":" + p.built.hash] = PSNow();
+	if (p.cb) p.cb({ ok: ok, status: status, applied: !!pkt.applied, pkgId: p.built ? p.built.pkgId : null });
+}
+
+function PSOnEvt(pkt, sender) {
+	const pkgId = String(pkt.pkg || "");
+	const seq = Number(pkt.seq) || 0;
+	const ack = () => PSPktEnqueue(sender, { k: "evtOk", pkg: pkgId, seq: seq });
+	const rec = PSPkgFind(pkgId);
+	if (!rec) { ack(); return; }          
+	const st = PSInEventsOf(pkgId);
+	if (seq <= st.lastSeq) { ack(); return; }   
+	st.pending.push({ seq: seq, kind: String(pkt.kind || "event"), data: pkt.data, at: PSNow() });
+	st.pending.sort((a, b) => a.seq - b.seq);
+	PSInEventsDrain(pkgId);
+	ack();
+}
+
+function PSOnEvtOk(pkt) {
+	const pkgId = String(pkt.pkg || "");
+	const seq = Number(pkt.seq) || 0;
+	const q = PSEventQueues.get(pkgId);
+	if (!q) return;
+	q.cursor = Math.max(q.cursor, seq);
+	q.ops = q.ops.filter((op) => op.seq > q.cursor);
+	PSEventFlush(pkgId);
+}
+
+function PSOnBye(pkt, sender) {
+	const pkgId = String(pkt.pkg || "");
+	const rec = PSPkgFind(pkgId);
+	if (!rec || rec.owner !== sender) return;
+	PSPkgRemove(pkgId, { silent: true });
+}
+
+ 
+function PSOnHidden(data) {
+	if (!data || data.Type !== "Hidden") return false;
+	const list = Array.isArray(data.Dictionary) ? data.Dictionary : null;
+	if (!list) return false;
+	let pkt = null;
+	for (const d of list) { if (d && d.Tag === PS_PKT_TAG) { pkt = d; break; } }
+	if (!pkt || Number(pkt.p) !== PS_PROTO) return false;
+	const sender = Number(data.Sender);
+	if (!Number.isInteger(sender) || sender <= 0) return false;
+	if (typeof Player !== "undefined" && Player && sender === Player.MemberNumber) return false;
+	PSLastIncoming.push({ at: PSNow(), sender: sender, k: String(pkt.k || "") });
+	if (PSLastIncoming.length > 100) PSLastIncoming.shift();
+	try {
+		if (pkt.k === "hello") PSOnHello(pkt, sender);
+		else if (pkt.k === "ack") PSOnAck(pkt, sender);
+		else if (pkt.k === "pack") PSOnPack(pkt, sender);
+		else if (pkt.k === "packOk") PSOnPackOk(pkt, sender);
+		else if (pkt.k === "evt") PSOnEvt(pkt, sender);
+		else if (pkt.k === "evtOk") PSOnEvtOk(pkt);
+		else if (pkt.k === "bye") PSOnBye(pkt, sender);
+	} catch (e) { PSErr("PSOnHidden", e); }
+	return true;
+}
+
+ 
+
+const PSDelegated = {};   
+const PSDenied = {};      
+
+function PSPkgPush(scriptId, target, cb, opts) {
+	opts = opts || {};
+	
+	
+	if (Array.isArray(opts.items) && opts.items.length) { try { PSBindItem(scriptId, target, opts.items, true); } catch (e) {   } }
+	const built = PSPkgFromScript(scriptId, opts.items);
+	if (!built.ok) { if (cb) cb({ ok: false, why: built.error, size: built.size, cap: built.cap }); return built; }
+	PSPushing[built.pkgId] = true;
+	const rid = PSUid("rid");
+	const denyKey = target + ":" + built.pkgId + ":" + built.hash;
+	if (PSDenied[denyKey]) { if (cb) cb({ ok: false, why: "denied" }); return { ok: false, error: "denied" }; }
+	const p = { rid: rid, target: target, cb: cb, timer: null, stage: "hello", built: built };
+	PSPending.set(rid, p);
+	p.timer = setTimeout(() => {
+		PSPending.delete(rid);
+		delete PSPushing[built.pkgId];
+		if (cb) cb({ ok: false, why: "no-response", stage: "hello" });
+	}, PS_HELLO_TIMEOUT_MS);
+	PSPktEnqueue(target, { k: "hello", rid: rid, v: PS_VERSION, caps: ["pack"], probe: [{ pkg: built.pkgId, h: built.hash }] });
+	return built;
+}
+
+ 
+
+const PSEventQueues = new Map();   
+
+function PSEventQueueOf(pkgId, create) {
+	let q = PSEventQueues.get(pkgId);
+	if (!q && create) {
+		q = { seq: 0, cursor: 0, executor: "pending", target: null, ops: [] };
+		PSEventQueues.set(pkgId, q);
+	}
+	return q || null;
+}
+
+function PSEventPush(pkgId, kind, data, target) {
+	const q = PSEventQueueOf(pkgId, true);
+	if (target) q.target = target;
+	const seq = ++q.seq;
+	q.ops.push({ seq: seq, kind: String(kind || "event"), data: data || null, sentAt: 0 });
+	if (q.ops.length > 200) q.ops.splice(0, q.ops.length - 200);
+	PSEventFlush(pkgId);
+	return seq;
+}
+
+function PSEventFlush(pkgId) {
+	const q = PSEventQueues.get(pkgId);
+	if (!q || q.executor !== "wearer") return 0;
+	
+	if (!q.target && q.scriptId) q.target = PSFindBoundTarget(q.scriptId);
+	if (!q.target) return 0;
+	const now = PSNow();
+	let sent = 0;
+	for (const op of q.ops) {
+		if (sent >= 5) break;
+		if (op.sentAt && (now - op.sentAt) < PS_PKT_RESEND_MS) continue;
+		if (!PSPktEnqueue(q.target, { k: "evt", pkg: pkgId, seq: op.seq, kind: op.kind, data: op.data })) break;
+		op.sentAt = now;
+		sent++;
+	}
+	return sent;
+}
+
+ 
+const PSInEvents = new Map();   
+
+function PSInEventsOf(pkgId) {
+	let st = PSInEvents.get(pkgId);
+	if (!st) { st = { lastSeq: 0, pending: [], applied: [] }; PSInEvents.set(pkgId, st); }
+	return st;
+}
+
+function PSInEventsDrain(pkgId) {
+	const st = PSInEventsOf(pkgId);
+	while (st.pending.length) {
+		const ev = st.pending[0];
+		if (ev.seq !== st.lastSeq + 1) break;   
+		st.pending.shift();
+		st.lastSeq = ev.seq;
+		PSApplyIncomingEvent(pkgId, ev);
+	}
+}
+
+ 
+function PSApplyIncomingEvent(pkgId, ev) {
+	const st = PSInEventsOf(pkgId);
+	st.applied.push({ seq: ev.seq, kind: ev.kind, data: ev.data, at: ev.at });
+	if (st.applied.length > 100) st.applied.shift();
+	PSLog("收到道具事件：", pkgId, "#" + ev.seq, ev.kind);
+}
+
+ 
+
+const PS_TRIGGER_TYPES = ["item_prop", "gag_inflate", "gag_deflate", "gag_module", "gag_sensitivity", "wear", "remove", "orgasm", "orgasm_ruined", "interact", "duration", "script", "keyword", "room", "player", "time", "action"];
+
+const PS_FIELD_ALIAS = {
+	FuturisticHarnessBallGag: { "type.g": "gagLevel", "prop.AutoPunish": "sensitivity", "prop.AutoPunishUndoTimeSetting": "deflateTime" },
+	FuturisticPanelGag: { "type.g": "gagLevel", "prop.AutoPunish": "sensitivity", "prop.AutoPunishUndoTimeSetting": "deflateTime" },
+	FuturisticCrate: { "type.w": "window", "type.l": "legcuffs", "type.a": "armcuffs", "type.d": "device", "type.t": "structure", "type.h": "harness" },
+};
+
+ 
+function PSEntriesOf(sc) {
+	if (!sc) return [];
+	if (Array.isArray(sc.entries) && sc.entries.length) return sc.entries;
+	return [{ id: "", name: "", startNodeId: null, triggers: Array.isArray(sc.triggers) ? sc.triggers : [] }];
+}
+
+const PSTimeEntryInside = new Map();
+
+ 
+function PSTimeRuleListMatch(rules, minute) {
+	const list = Array.isArray(rules) ? rules : [];
+	if (!list.length) return true;
+	const m = Number(minute) || 0;
+	for (const r of list) {
+		const f = PSTimeHMToMin(r.from);
+		const t = PSTimeHMToMin(r.to);
+		if (f === null || t === null) continue;
+		if (f <= t) { if (m >= f && m <= t) return true; }
+		else if (m >= f || m <= t) return true;
+	}
+	return false;
+}
+
+ 
+function PSInitTriggers(arr) {
+	if (!Array.isArray(arr)) return [];
+	return arr.filter((t) => t && typeof t === "object" && PS_TRIGGER_TYPES.includes(t.type)).slice(0, 20).map((t) => {
+		const o = { type: t.type };
+		if (typeof t.asset === "string" && t.asset) o.asset = t.asset.slice(0, 64);
+		if (typeof t.field === "string" && t.field) o.field = t.field.slice(0, 64);
+		if (t.from !== undefined && t.from !== null && t.from !== "") o.from = Number(t.from) || 0;
+		if (t.to !== undefined && t.to !== null && t.to !== "") o.to = Number(t.to) || 0;
+		if (t.direction === "up" || t.direction === "down") o.direction = t.direction;
+		if (t.auto === true || t.auto === false) o.auto = t.auto;
+		if (typeof t.scriptId === "string" && t.scriptId) o.scriptId = t.scriptId.slice(0, 64);
+		if (typeof t.text === "string" && t.text) o.text = t.text.slice(0, PS_MAX_KEYWORD);
+		if (t.mode === "exact") o.mode = "exact";
+		if (t.case === true) o.case = true;
+		if (t.who === "anyone" || t.who === "others") o.who = t.who;
+		if (Array.isArray(t.ids)) o.ids = t.ids.filter((x) => Number.isInteger(x) && x > 0).slice(0, 50);
+		if (Array.isArray(t.rules)) o.rules = t.rules.filter((r) => r && typeof r === "object").map((r) => ({ from: String(r.from || ""), to: String(r.to || ""), tz: String(r.tz || "") })).slice(0, 20);
+		if (typeof t.name === "string" && t.name) o.name = t.name.slice(0, 64);
+		if (typeof t.group === "string" && t.group) o.group = t.group.slice(0, 64);
+	if (t.target === "self" || t.target === "others") o.target = t.target;
+		if (typeof t.min === "number") o.min = Math.max(0, Math.floor(t.min));
+		return o;
+	});
+}
+
+ 
+function PSItemFieldsOf(it) {
+	const out = {};
+	if (!it || !it.Asset || !it.Asset.Group) return out;
+	const rec = (it.Property && typeof it.Property === "object") ? it.Property : {};
+	const tr = (rec.TypeRecord && typeof rec.TypeRecord === "object") ? rec.TypeRecord : null;
+	if (tr) for (const k of Object.keys(tr)) out["type." + k] = Number(tr[k]) || 0;
+	for (const k of ["Intensity", "AutoPunish", "AutoPunishUndoTimeSetting", "InflateLevel"]) {
+		if (typeof rec[k] === "number") out["prop." + k] = rec[k];
+	}
+	if (typeof rec.AutoPunishUndoTime === "number") out["prop.AutoPunishUndoTime"] = rec.AutoPunishUndoTime;
+	return out;
+}
+
+function PSFieldName(asset, raw) {
+	const map = PS_FIELD_ALIAS[asset];
+	return (map && map[raw]) ? map[raw] : raw;
+}
+
+ 
+function PSCharItemSnap(C) {
+	const snap = {};
+	if (!C || !Array.isArray(C.Appearance)) return snap;
+	for (const it of C.Appearance) {
+		if (!it || !it.Asset || !it.Asset.Group) continue;
+		const key = it.Asset.Group.Name + "/" + it.Asset.Name;
+		const mk = (it.Property && it.Property.PlayScript && typeof it.Property.PlayScript === "object") ? it.Property.PlayScript : null;
+		snap[key] = { group: it.Asset.Group.Name, asset: it.Asset.Name, fields: PSItemFieldsOf(it), o: mk ? (Number(mk.o) || 0) : 0, pkg: mk ? String(mk.pkg || "") : "" };
+	}
+	return snap;
+}
+
+ 
+function PSDiffSnaps(before, after) {
+	const evs = [];
+	for (const key of Object.keys(after)) {
+		const a = after[key];
+		const b = before[key];
+		if (!b) continue;   
+		const rawBefore = b.fields || {};
+		const rawAfter = a.fields || {};
+		const names = {};
+		for (const k of Object.keys(rawAfter)) names[k] = PSFieldName(a.asset, k);
+		for (const k of Object.keys(rawAfter)) {
+			const from = rawBefore[k];
+			const to = rawAfter[k];
+			if (from === undefined && to === undefined) continue;
+			if (from === to) continue;
+			evs.push({ group: a.group, asset: a.asset, raw: k, field: names[k], from: from, to: to, auto: undefined });
+		}
+	}
+	return evs;
+}
+
+ 
+function PSClassifyGagEvents(evs, before, after) {
+	for (const ev of evs) {
+		if (ev.raw !== "type.g") continue;
+		const undoB = before.prop && before.prop["prop.AutoPunishUndoTime"];
+		const undoA = after.prop && after.prop["prop.AutoPunishUndoTime"];
+		ev.auto = (undoB !== undefined && undoA !== undefined && undoA !== undoB);
+	}
+	return evs;
+}
+
+ 
+ 
+function PSDispatchTriggered(ev) {
+	if (!PSStore.state || !ev) return 0;
+	let fired = 0;
+	for (const sc of PSStore.state.scripts.slice()) {
+		if (sc.enabled === false) continue;
+		for (const en of PSEntriesOf(sc)) {
+			if (!Array.isArray(en.triggers) || !en.triggers.length) continue;
+			if (!en.triggers.some((t) => PSTriggerMatches(t, ev))) continue;
+			const r = PSFire(sc.id, {
+				senderNum: ev.char, targetNum: ev.char, entryId: en.id || "", firstId: en.startNodeId || null,
+				event: { kind: ev.type, data: ev.data || {} },
+			});
+			if (r && r.ok) fired++;
+		}
+	}
+	return fired;
+}
+
+function PSDispatchItemEvent(ev) {
+	if (!ev) return 0;
+	return PSDispatchTriggered({ type: "item_prop", char: ev.char, data: { group: ev.group, asset: ev.asset, field: ev.field, raw: ev.raw, from: ev.from, to: ev.to, auto: ev.auto } });
+}
+
+ 
+function PSTriggerMatches(t, ev) {
+	if (!t || typeof t !== "object") return false;
+	let type = String(t.type || "");
+	if (!type) return false;
+	const d = ev.data || {};
+	if (type === "item_prop" || type === "gag_inflate" || type === "gag_deflate" || type === "gag_module" || type === "gag_sensitivity") {
+		if (type !== "item_prop") {
+			
+			if (type === "gag_sensitivity") {
+				if (d.field !== "sensitivity") return false;
+			} else {
+				if (d.field !== "gagLevel") return false;
+				if (type === "gag_module") { if (d.auto) return false; }
+				else {
+					if (!d.auto) return false;
+					if (type === "gag_inflate" && !(Number(d.to) > Number(d.from))) return false;
+					if (type === "gag_deflate" && !(Number(d.to) < Number(d.from))) return false;
+				}
+			}
+		}
+		if (t.asset && String(t.asset) !== String(d.asset)) return false;
+		if (t.field && String(t.field) !== String(d.field)) return false;
+		if (t.from !== undefined && String(t.from) !== String(d.from)) return false;
+		if (t.to !== undefined && String(t.to) !== String(d.to)) return false;
+		if (t.direction === "up" && !(Number(d.to) > Number(d.from))) return false;
+		if (t.direction === "down" && !(Number(d.to) < Number(d.from))) return false;
+		if (t.auto !== undefined && !!t.auto !== !!d.auto) return false;
+		return true;
+	}
+	if (type === "keyword") {
+		if (ev.type !== "keyword") return false;
+		const txt = String((ev.data && ev.data.text) || "");
+		const kw = String(t.text || "");
+		if (!kw) return false;
+		const a = t.case ? txt : txt.toLowerCase();
+		const b = t.case ? kw : kw.toLowerCase();
+		const hit = (t.mode === "exact") ? (a === b) : (a.indexOf(b) >= 0);
+		if (!hit) return false;
+		const who = t.who || "self";
+		const fromMe = (ev.data && ev.data.who === "self");
+		if (who === "self" && !fromMe) return false;
+		if (who === "others" && fromMe) return false;
+		return true;
+	}
+	if (type === "room") return ev.type === "room";
+	if (type === "player") {
+		if (ev.type !== "player") return false;
+		const ids = Array.isArray(t.ids) ? t.ids : [];
+		if (!ids.length) return true;
+		return ids.indexOf(ev.data && ev.data.num) >= 0;
+	}
+	if (type === "time") {
+		if (ev.type !== "time") return false;
+		const rules = Array.isArray(t.rules) ? t.rules : (t.from ? [{ from: t.from, to: t.to }] : []);
+		return PSTimeRuleListMatch(rules, (ev.data && ev.data.minute) || 0);
+	}
+	if (type === "action") {
+		if (ev.type !== "action") return false;
+		const d = ev.data || {};
+		if (t.name && t.name !== d.name) return false;
+		if (t.group && t.group !== "any" && t.group !== d.group) return false;
+		if (t.target && d.isSelf !== undefined) {
+			const want = t.target === "self";
+			if (!!d.isSelf !== want) return false;
+		}
+		return true;
+	}
+	if (type === "wear" || type === "remove" || type === "orgasm" || type === "orgasm_ruined" || type === "interact" || type === "duration" || type === "script") {
+		if (ev.type && ev.type !== type) return false;
+		if (t.asset && ev.data && t.asset !== ev.data.asset) return false;
+		return true;
+	}
+	return false;
+}
+
+ 
+const PSItemSnaps = new Map();
+
+function PSWatchCharacter(C) {
+	if (!C || !Array.isArray(C.Appearance)) return 0;
+	const num = (typeof C.MemberNumber === "number") ? C.MemberNumber : 0;
+	const next = PSCharItemSnap(C);
+	const prev = PSItemSnaps.get(num);
+	PSItemSnaps.set(num, next);
+	if (!prev) return 0;
+	let evs = PSDiffSnaps(prev, next);
+	
+	const meNum = (typeof Player !== "undefined" && Player && Number.isInteger(Player.MemberNumber)) ? Player.MemberNumber : 0;
+	if (meNum && num !== meNum) {
+		for (const key of Object.keys(next)) {
+			const a = next[key];
+			if (!a || a.o !== meNum || prev[key]) continue;
+			PSDispatchTriggered({ type: "wear", char: num, data: { group: a.group, asset: a.asset, pkg: a.pkg } });
+		}
+		for (const key of Object.keys(prev)) {
+			const b = prev[key];
+			if (!b || b.o !== meNum || next[key]) continue;
+			PSDispatchTriggered({ type: "remove", char: num, data: { group: b.group, asset: b.asset, pkg: b.pkg } });
+		}
+	}
+	if (!evs.length) return 0;
+	
+	for (const key of Object.keys(next)) {
+		const a = next[key], b = prev[key];
+		if (!a || !b) continue;
+		const undoA = (a.fields || {})["prop.AutoPunishUndoTime"];
+		const undoB = (b.fields || {})["prop.AutoPunishUndoTime"];
+		if (undoA === undefined && undoB === undefined) continue;
+		for (const ev of evs) {
+			if (ev.asset !== a.asset || ev.raw !== "type.g") continue;
+			ev.auto = (undoA !== undefined && undoB !== undefined && undoA !== undoB);
+		}
+	}
+	let fired = 0;
+	for (const ev of evs) {
+		ev.char = num;
+		fired += PSDispatchItemEvent(ev);
+	}
+	return fired;
+}
+
+ 
+function PSWatchAll() {
+	try { PSWatchCharacter(typeof Player !== "undefined" ? Player : null); } catch (e) {   }
+	const chars = (typeof ChatRoomCharacter !== "undefined" && Array.isArray(ChatRoomCharacter)) ? ChatRoomCharacter : [];
+	for (const C of chars) { try { PSWatchCharacter(C); } catch (e) {   } }
+}
+
+ 
+
+ 
+function PSItemEvent(itemOrSig, kind, data) {
+	if (!PSStore.state) return { ok: false, why: "nostate" };
+	const k = String(kind || "");
+	if (!k) return { ok: false, why: "nokind" };
+	const item = (itemOrSig && typeof itemOrSig === "object" && itemOrSig.Asset && itemOrSig.Asset.Group)
+		? itemOrSig
+		: PSFindSelfItem(Array.isArray(itemOrSig) ? itemOrSig : (itemOrSig ? [itemOrSig] : []));
+	const m = PSPropOf(item);
+	if (!m) return { ok: false, why: "nomarker" };
+	const rec = PSPkgFind(m.pkg);
+	if (!rec) return { ok: false, why: "nopkg" };
+	const me = (typeof Player !== "undefined" && Player && Number.isInteger(Player.MemberNumber)) ? Player.MemberNumber : null;
+	const ids = [];
+	for (const sid of (rec.scripts || [])) {
+		const sc = PSFindScript(sid);
+		if (!sc || sc.enabled === false || sc.itemEvent !== k) continue;
+		const r = PSFire(sc.id, { senderNum: me, targetNum: me, event: { kind: k, data: data || {} } });
+		if (r && r.ok) ids.push(sc.id);
+	}
+	if (!ids.length) PSLog("拘束事件没有匹配的剧本：", k, rec.name);
+	return { ok: ids.length > 0, fired: ids.length, ids: ids, pkgId: rec.pkgId };
+}
+
+ 
+
+const PSDurationSince = new Map();   
+const PSDurationFired = new Set();   
+
+ 
+function PSDurationTick() {
+	if (!PSStore.state) return;
+	const C = (typeof Player !== "undefined" && Player) ? Player : null;
+	if (!C || !Array.isArray(C.Appearance)) return;
+	const now = PSNow();
+	const worn = {};
+	for (const it of C.Appearance) {
+		if (!it || !it.Asset || !it.Asset.Group) continue;
+		const key = it.Asset.Group.Name + "/" + it.Asset.Name;
+		worn[key] = { group: it.Asset.Group.Name, asset: it.Asset.Name };
+		if (!PSDurationSince.has(key)) PSDurationSince.set(key, now);
+	}
+	for (const key of Array.from(PSDurationSince.keys())) {
+		if (worn[key]) continue;
+		PSDurationSince.delete(key);
+		for (const f of Array.from(PSDurationFired)) if (f.indexOf("::" + key + "::") >= 0) PSDurationFired.delete(f);
+	}
+	for (const sc of PSStore.state.scripts.slice()) {
+		if (sc.enabled === false) continue;
+		for (const en of PSEntriesOf(sc)) {
+			for (const t of (en.triggers || [])) {
+				if (!t || t.type !== "duration") continue;
+				const min = Math.max(0, Number(t.min) || 0);
+				let key = null;
+				if (t.asset) {
+					for (const k of Object.keys(worn)) if (worn[k].asset === t.asset) { key = k; break; }
+				} else {
+					let best = Infinity;
+					for (const k of Object.keys(worn)) { const since = PSDurationSince.get(k) || now; if (since < best) { best = since; key = k; } }
+				}
+				if (!key) continue;
+				const since = PSDurationSince.get(key) || now;
+				const secs = Math.floor((now - since) / 1000);
+				if (secs < min) continue;
+				const id = sc.id + "::" + (en.id || "") + "::" + key + "::" + min;
+				if (PSDurationFired.has(id)) continue;
+				PSDurationFired.add(id);
+				PSDispatchTriggered({ type: "duration", char: C.MemberNumber, data: { asset: worn[key].asset, group: worn[key].group, seconds: secs, min: min } });
+			}
+		}
+	}
+}
+
+ 
+
+function PSAskAccept(body, owner, cb) {
+	if (typeof document === "undefined" || !document.body) { cb("passive"); return; }
+	PSUIAskAcceptBuild();
+	if (!PSUI.askWin) { cb("passive"); return; }
+	PSUI.askQueue.push({ body: body, owner: owner, cb: cb });
+	PSUIAskAcceptNext();
+}
+
+ 
+
+let PSActive = null;        
+let PSQueue = [];           
+const PSRuns = new Map();   
+let PSRunSeq = 0;
+let PSCurrentRun = null;    
+let PSGateNextAt = 0;       
+let PSGateLastAt = 0;       
+const PSGateLog = [];       
+const PS_MIN_SEND_GAP = 150;   
+
+function PSRunContext() { return PSCurrentRun || PSActive; }
+function PSRunOfScript(scriptId) { for (const A of PSRuns.values()) { if (A && A.scriptId === scriptId) return A; } return null; }
 const PSLastFire = {}; 
 let PSRoomRelogArmed = 0;   
 let PSTimeScanTimer = null; 
+let PSPktTimer = null;      
+let PSDurationTimer = null; 
+let PSItemCheckTimer = null; 
+const PSPushing = {};        
 
  
 function PSNormalizeText(t) {
@@ -1566,6 +3165,12 @@ function PSNormalizeCode(t) {
 const PS_NICK_TOKEN = "<nick>";
  
 const PS_TARGET_TOKEN = "<target>";
+ 
+const PS_WEARER_TOKEN = "<wearer>";
+const PS_ACTOR_TOKEN = "<actor>";
+const PS_OWNER_TOKEN = "<owner>";
+ 
+let PSItemScriptsEnabled = false;
 
  
 const PS_TIME_TOKEN = "<time>";
@@ -1630,10 +3235,30 @@ function PSApplyTokens(text, triggerNum, targetNum, timeRules, rollLabel) {
 	t = t.split(PS_NICK_TOKEN).join(PSTriggerName(triggerNum));
 	t = t.split(PS_TARGET_TOKEN).join(PSTriggerName((targetNum === undefined || targetNum === null) ? triggerNum : targetNum));
 	t = t.split(PS_TIME_TOKEN).join(PSTimeRuleText(timeRules) ?? "");
+	const curRun = PSRunContext();
+	
+	const wearerNum = (typeof Player !== "undefined" && Player && Number.isInteger(Player.MemberNumber)) ? Player.MemberNumber : null;
+	t = t.split(PS_WEARER_TOKEN).join(PSTriggerName(wearerNum));
+	t = t.split(PS_ACTOR_TOKEN).join(PSTriggerName(triggerNum));
+	t = t.split(PS_OWNER_TOKEN).join(PSTriggerName((curRun && curRun.ownerNum) ? curRun.ownerNum : triggerNum));
 	const rl = (rollLabel === undefined || rollLabel === null)
-		? (PSActive && PSActive.lastJudge ? PSActive.lastJudge.label : "")
+		? (curRun && curRun.lastJudge ? curRun.lastJudge.label : "")
 		: rollLabel;
 	t = t.split(PS_ROLL_TOKEN).join(rl ?? "");
+	
+	
+	if (curRun) {
+		const vsc = PSFindScript(curRun.scriptId);
+		t = t.replace(/\{var\.([A-Za-z0-9_]+)\}/g, (m0, key) => String(PSVarGet(key, curRun, vsc, "auto")));
+	}
+	if (curRun && curRun.args) {
+		const argData = curRun.args || {};
+		t = t.replace(/\{arg\.([A-Za-z0-9_]+)\}/g, (m0, key) => (argData[key] === undefined || argData[key] === null) ? "" : String(argData[key]));
+	}
+	if (curRun && curRun.event) {
+		const evData = curRun.event.data || {};
+		t = t.replace(/\{data\.([A-Za-z0-9_]+)\}/g, (m0, key) => (evData[key] === undefined || evData[key] === null) ? "" : String(evData[key]));
+	}
 	return t;
 }
 
@@ -1741,11 +3366,25 @@ function PSTimeTriggerScan() {
 		if (!PSStore.state) return;
 		if (!PSCanSend()) return;
 		const me = (typeof Player !== "undefined" && Player && Number.isInteger(Player.MemberNumber)) ? Player.MemberNumber : null;
+		const minute = (() => { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); })();
 		for (const sc of PSStore.state.scripts) {
 			if (sc.enabled === false || !sc.timeTrigger) continue;
 			if (!PSTimeRuleMatch(sc.timeRules)) continue;
 			PSLog("时间触发：", sc.name);
 			PSFire(sc.id, { senderNum: me });
+		}
+		
+		for (const sc of PSStore.state.scripts) {
+			if (sc.enabled === false) continue;
+			for (const en of PSEntriesOf(sc)) {
+				const trig = (en.triggers || []).find((t) => t && t.type === "time");
+				if (!trig) continue;
+				const key = sc.id + "::" + (en.id || "");
+				const inside = PSTimeRuleListMatch(trig.rules || [], minute);
+				const was = !!PSTimeEntryInside.get(key);
+				PSTimeEntryInside.set(key, inside);
+				if (inside && !was) PSDispatchTriggered({ type: "time", char: me, data: { minute: minute } });
+			}
 		}
 	} catch (e) { PSErr(e); }
 }
@@ -1767,6 +3406,7 @@ function PSNormalizeJudgeType(v) {
 	if (v === "room") return "room";
 	if (v === "count") return "count";
 	if (v === "lottery") return "lottery";
+	if (v === "var") return "var";
 	return "coin";
 }
 
@@ -1924,7 +3564,7 @@ function PSJudgeRoll(node, targetNum, scriptId) {
 	try {
 		if (node && node.judgeType === "player") {
 			const me = (typeof Player !== "undefined" && Player && Number.isInteger(Player.MemberNumber)) ? Player.MemberNumber : null;
-			const t = (targetNum === undefined) ? (PSActive ? PSActive.targetNum : null) : targetNum;
+			const t = (targetNum === undefined) ? (PSRunContext() ? PSRunContext().targetNum : null) : targetNum;
 			const other = (Number.isInteger(t) && t > 0 && t !== me) ? t : null;
 			if (other) {
 				const branches = PSNormalizePlayerBranches(node.playerBranches);
@@ -1936,7 +3576,7 @@ function PSJudgeRoll(node, targetNum, scriptId) {
 		}
 		if (node && node.judgeType === "relation") {
 			const me = (typeof Player !== "undefined" && Player && Number.isInteger(Player.MemberNumber)) ? Player.MemberNumber : null;
-			const t = (targetNum === undefined) ? (PSActive ? PSActive.targetNum : null) : targetNum;
+			const t = (targetNum === undefined) ? (PSRunContext() ? PSRunContext().targetNum : null) : targetNum;
 			const other = (Number.isInteger(t) && t > 0 && t !== me) ? t : null;
 			if (!other) return { yes: false, label: "无目标", targetId: null };
 			const C = PSCharObjectOf(other) || null;
@@ -1959,10 +3599,26 @@ function PSJudgeRoll(node, targetNum, scriptId) {
 		}
 		if (node && node.judgeType === "lottery") {
 			const drawn = PSLotteryDraw(scriptId, node.id);
+			if (drawn && node.lotteryVar) {
+				const balls = PSNormalizeLotteryBalls(node.lotteryBalls);
+				const idx = balls.findIndex((b) => b.color === drawn);
+				PSVarSet(node.lotteryVar, idx + 1, PSRunContext(), PSFindScript(scriptId), node.varScope || "script");
+			}
 			if (!drawn) return { yes: false, label: PST("lotteryEmptyLabel"), targetId: node.lotteryEmptyId || null };
 			const branch = PSNormalizeLotteryBalls(node.lotteryBalls).find((b) => b.color === drawn);
 			return { yes: false, label: PSLotteryColorLabel(drawn), targetId: branch ? branch.nodeId : null };
 		}
+		if (node && node.judgeType === "var") {
+			const sc = PSFindScript(scriptId);
+			const A = PSRunContext();
+			const scope = node.varScope || "script";
+			const left = PSVarGet(node.varLeft, A, sc, scope) + (node.varLeft2 ? PSVarGet(node.varLeft2, A, sc, scope) : 0);
+			const right = node.varRightKind === "var" ? PSVarGet(node.varRightVar, A, sc, scope) : (Number(node.varRightValue) || 0);
+			const label = left + (left > right ? ">" : (left < right ? "<" : "=")) + right;
+			if (left > right) return { yes: false, label: label, targetId: node.varGtId || null };
+			if (left < right) return { yes: false, label: label, targetId: node.varLtId || null };
+			return { yes: false, label: label, targetId: node.varEqId || null };
+	}
 		if (node && node.judgeType === "dice") {
 			const m = /^(\d{1,3})[dD](\d{1,4})$/.exec(String(node.diceExpr || "1d6"));
 			const n = m ? Math.min(Number(m[1]), 100) : 1;
@@ -2390,6 +4046,9 @@ function PSJudgeBranchSubtree(sc, judge) {
 	if (Array.isArray(judge.lotteryBalls)) judge.lotteryBalls.forEach((b) => { if (b && b.nodeId) push(b.nodeId); });
 	if (judge.lotteryEmptyId) push(judge.lotteryEmptyId);
 	if (judge.elseId) push(judge.elseId);
+	if (judge.varGtId) push(judge.varGtId);
+	if (judge.varLtId) push(judge.varLtId);
+	if (judge.varEqId) push(judge.varEqId);
 	while (stack.length) {
 		const id = stack.pop();
 		if (out.has(id)) continue;
@@ -2451,7 +4110,15 @@ function PSJudgeSwitchType(scriptId, nodeId, newType) {
 				{ id: PSUid("db"), from: 11, to: 20, nodeId: b ? b.id : null },
 			],
 		});
-	} else if (newType === "player") {
+	} else if (newType === "var") {
+		const a = mk(PST("judgeVarGtPh"));
+		const b = mk(PST("judgeVarLtPh"));
+		const c = mk(PST("judgeVarEqPh"));
+		PSUpdateNode(sc.id, nodeId, {
+			judgeType: newType, yesId: null, noId: null, diceBranches: [], playerBranches: [], relationBranches: [], roomBranches: [], countBranches: [], lotteryBalls: [], lotteryEmptyId: null, elseId: null,
+			varGtId: a ? a.id : null, varLtId: b ? b.id : null, varEqId: c ? c.id : null,
+		});
+		} else if (newType === "player") {
 		const a = mk(PST("judgeBranchPh", 1));
 		const b = mk(PST("judgeBranchPh", 2));
 		const e = mk(PST("judgeNoPh"));
@@ -2585,6 +4252,9 @@ function PSBranchNodeSet(nodes) {
 			if (Array.isArray(n.lotteryBalls)) n.lotteryBalls.forEach((b) => { if (b && b.nodeId) walk(b.nodeId); });
 			if (n.lotteryEmptyId) walk(n.lotteryEmptyId);
 			if (n.elseId) walk(n.elseId);
+			if (n.varGtId) walk(n.varGtId);
+			if (n.varLtId) walk(n.varLtId);
+			if (n.varEqId) walk(n.varEqId);
 		}
 	});
 	return set;
@@ -2932,13 +4602,14 @@ const PSSendByType = { chat: PSSendChat, rp: PSSendRp, narr: PSSendNarr, action:
 
  
 function PSSendJudge(node) {
-	if (node && node.judgeType === "count" && node.countMode === "node" && PSActive) {
-		node.countValue = PSCounterRecordNode(PSActive.scriptId, node.id);
+	const A = PSRunContext();
+	if (node && node.judgeType === "count" && node.countMode === "node" && A) {
+		node.countValue = PSCounterRecordNode(A.scriptId, node.id);
 	}
-	const res = PSJudgeRoll(node, PSActive ? PSActive.targetNum : null, PSActive ? PSActive.scriptId : null);
-	if (PSActive) PSActive.lastJudge = res;
+	const res = PSJudgeRoll(node, A ? A.targetNum : null, A ? A.scriptId : null);
+	if (A) A.lastJudge = res;
 	if (node && node.showResult !== false) {
-		let text = PSApplyTokens(node.text, PSActive ? PSActive.triggerNum : null, PSActive ? PSActive.targetNum : null, node.timeRules, res.label);
+		let text = PSApplyTokens(node.text, A ? A.triggerNum : null, A ? A.targetNum : null, node.timeRules, res.label);
 		text = PSNormalizeText(text);
 		if (!text) text = res.label;   
 		const send = PSSendByType[node.judgeLineType] || PSSendChat;
@@ -3289,7 +4960,8 @@ function PSSendOutfit(node) {
 	if (node && node.outfitTarget === "self") {
 		C = (typeof Player !== "undefined" && Player) ? Player : null;
 	} else {
-		const num = PSActive ? PSActive.targetNum : null;
+		const curRun = PSRunContext();
+		const num = curRun ? curRun.targetNum : null;
 		C = PSCharObjectOf(num);
 		if (!C) C = (typeof Player !== "undefined" && Player) ? Player : null;
 	}
@@ -3305,37 +4977,59 @@ function PSSendOutfit(node) {
 	const filtered = PSOutfitPrepareBundle(node, bundle, family);
 	const selGroups = (node && Array.isArray(node.outfitGroups)) ? node.outfitGroups : null;
 	
-	const clearOnly = (node && node.outfitItemsMode === "override") && !!selGroups && selGroups.length > 0;
+	let clearOnly = (node && node.outfitItemsMode === "override") && !!selGroups && selGroups.length > 0;
 	if (!filtered.length && !clearOnly) { PSToast(PST("outfitNone")); return false; }
 	
 	const noneSkipped = bundle.filter((b) => b && PSOutfitClassOf(b, family) === "none");
-	const r = PSApplyOutfit(C, filtered, {
-		itemsMode: (node && node.outfitItemsMode === "override") ? "override" : "add",
-		selGroups,
-	});
-	if (r === "fail") {
-		if (PSLastOutfitBlocked.length) {
-			const list = PSLastOutfitBlocked.slice(0, 6).join("、") + (PSLastOutfitBlocked.length > 6 ? "…" : "");
-			PSToast(PST("outfitBlockedList", list));
-		} else {
-			PSToast(PST("outfitBlocked"));
-		}
-		return false;
+	
+	const safety = (node && node.outfitSafety) || "normal";
+	const run = PSRunContext();
+	let applyBundle = filtered;
+	if (safety === "clothes") {
+		applyBundle = filtered.filter((b) => PSOutfitClassOf(b, family) === "clothes");
+		if (!applyBundle.length) { PSToast(PST("outfitNone")); return false; }
+		clearOnly = false;   
 	}
-	if (r === "partial") {
-		const list = PSLastOutfitBlocked.slice(0, 6).join("、") + (PSLastOutfitBlocked.length > 6 ? "…" : "");
-		PSToast(PST("outfitPartial", list));
+	const doApply = () => {
+		if (safety === "temp" && run && run.pkgId) PSPkgSnapshot(run.pkgId, C, applyBundle.map((b) => b && b.Group).filter((g) => typeof g === "string"));
+		const r = PSApplyOutfit(C, applyBundle, {
+			itemsMode: (node && node.outfitItemsMode === "override") ? "override" : "add",
+			selGroups,
+		});
+		if (r === "fail") {
+			if (PSLastOutfitBlocked.length) {
+				const list = PSLastOutfitBlocked.slice(0, 6).join("、") + (PSLastOutfitBlocked.length > 6 ? "…" : "");
+				PSToast(PST("outfitBlockedList", list));
+			} else {
+				PSToast(PST("outfitBlocked"));
+			}
+			return false;
+		}
+		if (r === "partial") {
+			const list = PSLastOutfitBlocked.slice(0, 6).join("、") + (PSLastOutfitBlocked.length > 6 ? "…" : "");
+			PSToast(PST("outfitPartial", list));
+			return true;
+		}
+		if (noneSkipped.length > 0) {
+			const list = noneSkipped.slice(0, 6).map((b) => b.Group + "/" + b.Name).join("、") + (noneSkipped.length > 6 ? "…" : "");
+			PSToast(PST("outfitAppliedSkip", PSCharDisplayName(C) || "", noneSkipped.length, list));
+		} else if (PSLastOutfitCleared.length > 0) {
+			PSToast(PST("outfitAppliedClear", PSCharDisplayName(C) || "", PSLastOutfitCleared.length));
+		} else {
+			PSToast(PST("outfitApplied", PSCharDisplayName(C) || ""));
+		}
+		return true;
+	};
+	if (safety === "ask" && C === (typeof Player !== "undefined" ? Player : null)) {
+		PSUIConfirmOpen({
+			title: PST("outfitAskTitle"),
+			message: PST("outfitAskBody"),
+			confirmLabel: PST("outfitAskOk"),
+			onConfirm: () => { try { doApply(); } catch (e) { PSErr(e); } },
+		});
 		return true;
 	}
-	if (noneSkipped.length > 0) {
-		const list = noneSkipped.slice(0, 6).map((b) => b.Group + "/" + b.Name).join("、") + (noneSkipped.length > 6 ? "…" : "");
-		PSToast(PST("outfitAppliedSkip", PSCharDisplayName(C) || "", noneSkipped.length, list));
-	} else if (PSLastOutfitCleared.length > 0) {
-		PSToast(PST("outfitAppliedClear", PSCharDisplayName(C) || "", PSLastOutfitCleared.length));
-	} else {
-		PSToast(PST("outfitApplied", PSCharDisplayName(C) || ""));
-	}
-	return true;
+	return doApply();
 }
 
  
@@ -3343,8 +5037,14 @@ function PSSendNode(node) {
 	if (!PSCanSend()) return "offline";
 	const fn = PSSendByType[node.type];
 	if (!fn) return "blocked";
-	const triggerNum = PSActive ? PSActive.triggerNum : null;
-	const targetNum = PSActive ? PSActive.targetNum : null;
+	const curRun = PSRunContext();
+	
+	if (curRun && curRun.itemScript && (node.type === "chat" || node.type === "leave")) {
+		PSLog("道具剧本禁止 " + node.type + " 节点，已跳过");
+		return "blocked";
+	}
+	const triggerNum = curRun ? curRun.triggerNum : null;
+	const targetNum = curRun ? curRun.targetNum : null;
 	const text = PSApplyTokens(node.text, triggerNum, targetNum, node.timeRules);
 	
 	const arg = (node.type === "leave" || node.type === "outfit" || node.type === "judge") ? node : text;
@@ -3358,7 +5058,7 @@ function PSFire(scriptId, opts) {
 	const s = PSFindScript(scriptId);
 	if (!s) return { ok: false, why: "noscript" };
 	if (s.enabled === false && !opts.manual) return { ok: false, why: "disabled" };
-	const enabledNodes = s.nodes.filter((n) => n.enabled !== false && (n.type === "leave" || n.type === "judge" || PSNormalizeText(n.text)));
+	const enabledNodes = s.nodes.filter((n) => n.enabled !== false && (n.type === "leave" || n.type === "judge" || n.type === "call" || n.type === "var" || PSNormalizeText(n.text)));
 	if (!enabledNodes.length) { PSToast(PST("toastEmptyNodes", s.name)); return { ok: false, why: "empty" }; }
 	if (!PSCanSend()) { PSToast(PST("toastNeedRoom")); return { ok: false, why: "noroom" }; }
 
@@ -3380,30 +5080,54 @@ function PSFire(scriptId, opts) {
 	}
 
 	
-	if (PSActive) {
+	
+	if (s.pkgId) {
+		const rec = PSPkgFind(s.pkgId);
+		if (rec && rec.state === "paused") return { ok: false, why: "paused" };
+	}
+	const entryId = (typeof opts.entryId === "string") ? opts.entryId : "";
+	const runKey = entryId ? (s.id + "::" + entryId) : s.id;
+	const sameRun = PSRuns.get(runKey);
+	if (sameRun) {
 		const mode = opts.manual ? "restart" : s.onRetrigger;
 		if (mode === "ignore") { PSToast(PST("toastBusy")); return { ok: false, why: "busy" }; }
 		if (mode === "queue") {
 			if (PSQueue.length >= PS_QUEUE_CAP) { PSToast(PST("toastQueueFull")); return { ok: false, why: "queuefull" }; }
-			PSQueue.push({ id: s.id, triggerNum, targetNum });
+			PSQueue.push({ id: s.id, entryId: entryId, triggerNum, targetNum });
 			if (!opts.manual) PSCounterRecordScript(s.id);
 			PSToast(PST("toastQueued", s.name, PSQueue.length));
 			PSLog("已排队：", s.name, "（第", PSQueue.length, "位）");
 			PSUIRenderStatus();
 			return { ok: true, queued: true };
 		}
-		PSAbortCore(true, "restart"); 
+		PSAbortRun(sameRun, true, "restart"); 
 	}
 
 	if (!opts.manual) PSCounterRecordScript(s.id);
-	PSRun(s, enabledNodes, triggerNum, targetNum);
-	return { ok: true };
+	opts.entryId = entryId;
+	
+	if (entryId) {
+		const enList = PSEntriesOf(s);
+		const starts = enList.map((e) => s.nodes.findIndex((n) => n.id === e.startNodeId)).filter((i) => i >= 0).sort((a, b) => a - b);
+		const meEn = enList.find((e) => e.id === entryId);
+		const si = s.nodes.findIndex((n) => n.id === (opts.firstId || (meEn && meEn.startNodeId)));
+		if (si >= 0) {
+			const ni = starts.find((i) => i > si);
+			opts.rangeIds = s.nodes.slice(si, (ni === undefined) ? s.nodes.length : ni).map((n) => n.id);
+		}
+	}
+	const run = PSRun(s, enabledNodes, triggerNum, targetNum, opts);
+	return { ok: true, run: run };
 }
 
-function PSRun(s, nodes, triggerNum, targetNum) {
-	PSActive = {
+function PSRun(s, nodes, triggerNum, targetNum, opts) {
+	opts = opts || {};
+	const A = {
+		runId: "r" + (++PSRunSeq),
 		scriptId: s.id,
 		name: s.name,
+		silent: !!opts.silent,
+		persistent: !!opts.persistent,
 		nodes: nodes.map((n) => ({
 			id: n.id, type: n.type,
 			text: (n.type === "outfit" ? PSNormalizeCode(n.text) : PSNormalizeText(n.text)),
@@ -3415,6 +5139,27 @@ function PSRun(s, nodes, triggerNum, targetNum) {
 			outfitCos: n.outfitCos !== false,
 			outfitLocks: !!n.outfitLocks,
 			outfitItemsMode: n.outfitItemsMode === "override" ? "override" : "add",
+			outfitSafety: ["normal", "clothes", "ask", "temp"].indexOf(n.outfitSafety) >= 0 ? n.outfitSafety : "normal",
+			varOp: n.varOp || "set",
+			varScope: n.varScope || "script",
+			varName: String(n.varName || ""),
+			varValue: Number(n.varValue) || 0,
+			varTargetNode: n.varTargetNode || null,
+			varLeft: String(n.varLeft || ""),
+			varLeft2: String(n.varLeft2 || ""),
+			varRightKind: n.varRightKind === "var" ? "var" : "value",
+			varRightVar: String(n.varRightVar || ""),
+			varRightValue: Number(n.varRightValue) || 0,
+			varGtId: n.varGtId || null,
+			varLtId: n.varLtId || null,
+			varEqId: n.varEqId || null,
+			lotteryVar: String(n.lotteryVar || ""),
+			extraIds: Array.isArray(n.extraIds) ? n.extraIds.slice() : [],
+			callScriptId: (typeof n.callScriptId === "string" && n.callScriptId) ? n.callScriptId : null,
+			callMode: (n.callMode === "wait" || n.callMode === "tail") ? n.callMode : "parallel",
+			callArgs: typeof n.callArgs === "string" ? n.callArgs : "",
+			callBranches: Array.isArray(n.callBranches) ? n.callBranches.map((b) => ({ exitId: b.exitId, nextId: b.nextId || null })) : [],
+			callFallbackId: (typeof n.callFallbackId === "string" && n.callFallbackId) ? n.callFallbackId : null,
 			outfitGroups: Array.isArray(n.outfitGroups) ? n.outfitGroups.slice() : null,
 			timeRules: Array.isArray(n.timeRules) ? n.timeRules.slice() : [],
 			nextId: (typeof n.nextId === "string" && n.nextId) ? n.nextId : null,
@@ -3458,12 +5203,34 @@ function PSRun(s, nodes, triggerNum, targetNum) {
 		targetNum: (targetNum === undefined ? null : targetNum),
 		lastJudge: null,        
 		steps: 0,               
-		hasLinks: nodes.some((n) => !!n.nextId || (n.type === "judge" && (!!n.yesId || !!n.noId))),   
+		hasLinks: nodes.some((n) => !!n.nextId || (n.type === "judge" && (!!n.yesId || !!n.noId || !!n.varGtId || !!n.varLtId || !!n.varEqId))),   
 		branchNodes: PSBranchNodeSet(nodes),   
 	};
-	PSLog("演出开始：", s.name, "共", PSActive.nodes.length, "句");
-	PSToast(PST("toastStarted", s.name, PSActive.nodes.length));
-	PSAdvance();
+	
+	A.itemScript = s.kind === "item";
+	A.runKey = opts.entryId ? (s.id + "::" + opts.entryId) : s.id;
+	A.entryId = opts.entryId || "";
+	A.firstId = (opts.firstId && nodes.some((n) => n.id === opts.firstId)) ? opts.firstId : null;
+	A.rangeIds = Array.isArray(opts.rangeIds) ? opts.rangeIds.slice() : null;
+	A.callChain = Array.isArray(opts.callChain) ? opts.callChain.slice(0, 8) : [];
+	A.done = false;
+	A.exitId = null;
+	A.pendingId = null;
+	
+	A.args = (opts.args && typeof opts.args === "object") ? opts.args : ((opts.event && opts.event.kind === "call" && opts.event.data && typeof opts.event.data === "object") ? opts.event.data : null);
+	A.event = (opts.event && typeof opts.event === "object")
+		? { kind: String(opts.event.kind || ""), data: (opts.event.data && typeof opts.event.data === "object") ? opts.event.data : {} }
+		: null;
+	A.pkgId = (typeof s.pkgId === "string" && s.pkgId) ? s.pkgId : null;
+	if (A.pkgId) { const rec = PSPkgFind(A.pkgId); A.ownerNum = rec ? rec.owner : null; }
+	PSRuns.set(A.runKey, A);
+	if (!PSActive) PSActive = A;
+	
+	if (PSRuns.size > 1) PSGateNextAt = Math.max(PSGateNextAt, PSNow() + PS_MIN_SEND_GAP);
+	PSLog("演出开始：", s.name, "共", A.nodes.length, "句（并行 " + PSRuns.size + " 路）");
+	if (!A.silent) PSToast(PST("toastStarted", s.name, A.nodes.length));
+	PSAdvanceRun(A);
+	return A;
 }
 
  
@@ -3487,57 +5254,317 @@ function PSNodeNext(A, cur) {
 }
 
  
-function PSAdvance() {
-	const A = PSActive;
+function PSGateWaitMs(baseMs) {
+	const now = PSNow();
+	const base = Math.max(0, Number(baseMs) || 0);
+	if (PSRuns.size <= 1) return base;
+	const slot = Math.max(now + base, PSGateNextAt);
+	PSGateNextAt = slot + PS_MIN_SEND_GAP;
+	return slot - now;
+}
+
+ 
+function PSGateResidualMs() {
+	if (PSRuns.size <= 1) return 0;
+	const gap = PS_MIN_SEND_GAP - (PSNow() - PSGateLastAt);
+	return gap > 0 ? gap : 0;
+}
+
+ 
+function PSAdvanceRun(A) {
 	if (!A) return;
+	if (PSRuns.get(A.runKey) !== A) return;   
 	const cur = A.idx >= 0 ? A.nodes[A.idx] : null;
-	const next = cur ? PSNodeNext(A, cur) : A.nodes[0];
-	if (!next) { PSFinish(); return; }
+	let next;
+	if (A.pendingId) { next = A.nodes.find((x) => x.id === A.pendingId) || null; A.pendingId = null; }
+	else next = cur ? PSNodeNext(A, cur) : (A.firstId ? (A.nodes.find((x) => x.id === A.firstId) || A.nodes[0]) : A.nodes[0]);
+	if (!next) { PSFinishRun(A); return; }
+	A.lastNodeId = next.id;
+	if (A.rangeIds && A.rangeIds.indexOf(next.id) < 0) { PSFinishRun(A); return; }
+	
+	if (next.type === "var") {
+		A.idx = A.nodes.indexOf(next);
+		try { PSVarApply(A, next); } catch (e) { PSErr(e); }
+		PSRunExtras(A, next);
+		PSAdvanceRun(A);
+		return;
+	}
+	
+	if (next.type === "call") {
+		const cd = Math.max(0, (Number(next.delay) || 0) * 1000);
+		if (cd > 0) {
+			A.timer = setTimeout(() => { A.timer = null; if (PSRuns.get(A.runKey) === A) PSCallNode(A, next); }, cd);
+		} else { PSCallNode(A, next); }
+		return;
+	}
 	
 	A.steps = (A.steps || 0) + 1;
 	if (A.steps > Math.max(200, A.nodes.length * 20)) {
 		PSErr("判定连接疑似成环，已中止演出");
-		PSAbortCore(false, "loop");
+		PSAbortRun(A, false, "loop");
 		return;
 	}
 	A.idx = A.nodes.indexOf(next);
-	const waitMs = Math.max(0, (Number(next.delay) || 0) * 1000);
+	const waitMs = PSGateWaitMs(Math.max(0, (Number(next.delay) || 0) * 1000));
 	A.nextAt = PSNow() + waitMs;
-	A.timer = setTimeout(() => {
+	const fire = () => {
 		A.timer = null;
-		const r = PSSendNode(next);
-		if (r === "offline") { PSAbortCore(false, "noroom"); return; }
+		if (PSRuns.get(A.runKey) !== A) return;
 		
-		PSAdvance();
-	}, waitMs);
+		const residual = PSGateResidualMs();
+		if (residual > 0) {
+			A.nextAt = PSNow() + residual;
+			A.timer = setTimeout(fire, residual);
+			PSUIRenderStatus();
+			return;
+		}
+		const prevRun = PSCurrentRun;
+		PSCurrentRun = A;
+		let r = "blocked";
+		try { r = PSSendNode(next); } catch (e) { PSErr("PSSendNode", e); } finally { PSCurrentRun = prevRun; }
+		PSGateLastAt = PSNow();
+		PSGateLog.push({ at: PSGateLastAt, runId: A.runId, scriptId: A.scriptId });
+		PSRunExtras(A, next);
+		if (PSGateLog.length > 400) PSGateLog.shift();
+		if (r === "offline") { PSAbortRun(A, false, "noroom"); return; }
+		
+		PSAdvanceRun(A);
+	};
+	A.timer = setTimeout(fire, waitMs);
 	PSUIRenderStatus();
 }
 
-function PSFinish() {
-	const A = PSActive;
-	PSActive = null;
-	if (A) {
+ 
+function PSAdvance() {
+	PSAdvanceRun(PSActive);
+}
+
+function PSFinishRun(A) {
+	if (!A) return;
+	A.done = true;
+	if (!A.exitId) A.exitId = A.lastNodeId || null;
+	if (PSRuns.get(A.runKey) === A) PSRuns.delete(A.runKey);
+	if (PSActive === A) {
+		PSActive = null;
+		const it = PSRuns.values().next();
+		if (!it.done) PSActive = it.value;
+	}
+	if (!A.silent) {
 		PSLog("演出结束：", A.name);
 		PSToast(PST("toastFinished", A.name));
 	}
-	if (PSQueue.length) {
-		const next = PSQueue.shift();
+	
+	const qi = PSQueue.findIndex((x) => x && x.id === A.scriptId);
+	if (qi >= 0) {
+		const next = PSQueue.splice(qi, 1)[0];
 		setTimeout(() => {
+			if (PSRunOfScript(next.id)) return;   
 			const s = PSFindScript(next.id);
 			if (!s) return;
-			const nodes = s.nodes.filter((n) => n.enabled !== false && (n.type === "leave" || PSNormalizeText(n.text)));
-			if (nodes.length) PSRun(s, nodes, next.triggerNum, next.targetNum);
+			const nodes = s.nodes.filter((n) => n.enabled !== false && (n.type === "leave" || n.type === "judge" || n.type === "call" || n.type === "var" || PSNormalizeText(n.text)));
+			if (nodes.length) PSRun(s, nodes, next.triggerNum, next.targetNum, { entryId: next.entryId || "" });
 		}, 300);
 	}
 	PSUIRenderStatus();
 }
 
  
-function PSAbortCore(silent, reason) {
-	const A = PSActive;
+function PSFinish() {
+	PSFinishRun(PSActive);
+}
+
+ 
+
+ 
+function PSInitVars(v) {
+	const out = {};
+	if (!v || typeof v !== "object") return out;
+	let n = 0;
+	for (const k of Object.keys(v)) {
+		if (n >= 100) break;
+		const name = String(k).slice(0, 32);
+		if (!name) continue;
+		const num = Number(v[k]);
+		if (!isFinite(num)) continue;
+		out[name] = num;
+		n++;
+	}
+	return out;
+}
+
+function PSVarStore(scope, sc, A) {
+	if (scope === "run") return A ? (A.vars || (A.vars = {})) : null;
+	if (scope === "script") return sc ? (sc.vars || (sc.vars = {})) : null;
+	if (scope === "folder") {
+		const f = (sc && sc.folderId) ? PSFolderById(sc.folderId) : null;
+		return f ? (f.vars || (f.vars = {})) : null;
+	}
+	if (scope === "global") return PSStore.state ? (PSStore.state.vars || (PSStore.state.vars = {})) : null;
+	return null;
+}
+
+ 
+function PSVarGet(name, A, sc, scope) {
+	if (!name) return 0;
+	const order = (scope && scope !== "auto") ? [scope] : ["run", "script", "folder", "global"];
+	for (const s of order) {
+		const st = PSVarStore(s, sc, A);
+		if (st && st[name] !== undefined) {
+			const num = Number(st[name]);
+			return isFinite(num) ? num : 0;
+		}
+	}
+	return 0;
+}
+
+ 
+function PSVarSet(name, value, A, sc, scope) {
+	if (!name) return false;
+	const st = PSVarStore(scope || "auto", sc, A);
+	if (!st) return false;
+	st[name] = Number(value) || 0;
+	PSStore.requestSave();
+	return true;
+}
+
+ 
+function PSVarApply(A, node) {
+	const sc = A ? PSFindScript(A.scriptId) : null;
+	const scope = node.varScope || "script";
+	if (node.varOp === "resetlottery") {
+		const target = A ? A.nodes.find((n) => n.id === node.varTargetNode) : null;
+		if (target && target.type === "judge" && target.judgeType === "lottery") {
+			target.lotteryDrawn = {};
+			PSStore.requestSave();
+		}
+		return true;
+	}
+	const name = String(node.varName || "").slice(0, 32);
+	if (!name) return false;
+	const op = node.varOp || "set";
+	if (op === "set") { PSVarSet(name, Number(node.varValue) || 0, A, sc, scope); return true; }
+	if (op === "add") { PSVarSet(name, PSVarGet(name, A, sc, scope) + (Number(node.varValue) || 0), A, sc, scope); return true; }
+	if (op === "sub") { PSVarSet(name, PSVarGet(name, A, sc, scope) - (Number(node.varValue) || 0), A, sc, scope); return true; }
+	if (op === "random") {
+		const max = Math.max(1, Math.floor(Number(node.varValue) || 1));
+		PSVarSet(name, Math.floor(Math.random() * max) + 1, A, sc, scope);
+		return true;
+	}
+	return false;
+}
+
+ 
+function PSRunExtras(A, node) {
+	if (!A || !node || !Array.isArray(node.extraIds) || !node.extraIds.length) return;
+	for (const id of node.extraIds.slice(0, 8)) {
+		const n = A.nodes.find((x) => x.id === id);
+		if (!n) continue;
+		if (n.type === "var") { try { PSVarApply(A, n); } catch (e) { PSErr(e); } }
+	}
+}
+
+ 
+
+ 
+function PSCallExitsOf(scriptId) {
+	const sc = PSFindScript(scriptId);
+	if (!sc || !Array.isArray(sc.nodes) || !sc.nodes.length) return [];
+	const byId = {};
+	for (const n of sc.nodes) byId[n.id] = n;
+	const seen = {};
+	const queue = [sc.nodes[0].id];
+	const exits = [];
+	while (queue.length) {
+		const id = queue.shift();
+		if (!id || seen[id]) continue;
+		seen[id] = true;
+		const n = byId[id];
+		if (!n) continue;
+		const outs = [];
+		if (n.nextId && byId[n.nextId]) outs.push(n.nextId);
+		if (n.yesId && byId[n.yesId]) outs.push(n.yesId);
+		if (n.noId && byId[n.noId]) outs.push(n.noId);
+		if (n.elseId && byId[n.elseId]) outs.push(n.elseId);
+		for (const key of ["roomBranches", "playerBranches", "relationBranches", "diceBranches", "countBranches"]) {
+			const arr = n[key];
+			if (Array.isArray(arr)) for (const b of arr) if (b && b.nodeId && byId[b.nodeId]) outs.push(b.nodeId);
+		}
+		if (n.stop || outs.length === 0) exits.push({ id: n.id, text: String(n.text || "").slice(0, 18), type: n.type });
+		for (const o of outs) queue.push(o);
+	}
+	return exits;
+}
+
+ 
+function PSCallBranchFor(node, exitId) {
+	const list = Array.isArray(node.callBranches) ? node.callBranches : [];
+	if (exitId) {
+		const hit = list.find((b) => b && b.exitId === exitId);
+		if (hit) return hit.nextId || null;
+	}
+	if (node.callFallbackId) return node.callFallbackId;
+	if (list.length) return list[0].nextId || null;
+	return node.nextId || null;
+}
+
+ 
+function PSContinueAt(A, nodeId) {
+	if (!A) return;
+	const n = nodeId ? A.nodes.find((x) => x.id === nodeId) : null;
+	if (!n) { PSFinishRun(A); return; }
+	A.pendingId = n.id;
+	PSAdvanceRun(A);
+}
+
+function PSCallNode(A, node) {
+	if (!A || !node) return;
+	A.idx = A.nodes.indexOf(node);
+	A.lastNodeId = node.id;
+	const targetId = node.callScriptId;
+	const mode = (node.callMode === "wait") ? "wait" : ((node.callMode === "tail") ? "tail" : "parallel");
+	const chain = Array.isArray(A.callChain) ? A.callChain : [];
+	if (!targetId) { PSLog("调用节点没有选择目标剧本，跳过"); PSAdvanceRun(A); return; }
+	if (chain.includes(targetId) || chain.length >= 3) { PSLog("调用循环或层数过深，已跳过：", targetId); PSAdvanceRun(A); return; }
+	const s = PSFindScript(targetId);
+	if (!s || !Array.isArray(s.nodes) || !s.nodes.length) { PSLog("调用的剧本不存在或为空：", targetId); PSAdvanceRun(A); return; }
+	const opts = { manual: true, senderNum: A.triggerNum, targetNum: A.targetNum, callChain: chain.concat([A.scriptId]) };
+	if (node.callArgs) {
+		try { opts.args = JSON.parse(node.callArgs); } catch (e) { PSLog("调用参数不是合法 JSON，已忽略"); }
+	}
+	
+	if (A.event && typeof A.event === "object") opts.event = { kind: A.event.kind, data: A.event.data };
+	const r = PSFire(targetId, opts);
+	const child = (r && r.run) ? r.run : null;
+	if (!child) { PSLog("调用失败：", targetId); PSAdvanceRun(A); return; }
+	if (mode === "tail") { PSFinishRun(A); return; }
+	if (mode === "parallel") { PSAdvanceRun(A); return; }
+	
+	const startedAt = PSNow();
+	const poll = () => {
+		if (PSRuns.get(A.runKey) !== A) return;
+		A.timer = null;
+		const still = (PSRuns.get(targetId) === child) && !child.done;
+		if (still && (PSNow() - startedAt) < 120000) { A.timer = setTimeout(poll, 150); return; }
+		if (still) PSLog("调用等待超时（120 秒），按默认分支继续：", s.name);
+		const exitId = child.exitId || null;
+		const nextId = PSCallBranchFor(node, exitId);
+		PSContinueAt(A, nextId);
+	};
+	A.timer = setTimeout(poll, 150);
+}
+
+ 
+function PSAbortRun(A, silent, reason) {
 	if (!A) return false;
+	A.done = true;
+	A.aborted = true;
 	if (A.timer) { clearTimeout(A.timer); A.timer = null; }
-	PSActive = null;
+	if (PSRuns.get(A.runKey) === A) PSRuns.delete(A.runKey);
+	if (PSActive === A) {
+		PSActive = null;
+		const it = PSRuns.values().next();
+		if (!it.done) PSActive = it.value;
+	}
 	if (!silent) {
 		if (reason === "noroom") PSToast(PST("toastAbortRoom"));
 		else PSToast(PST("toastAborted", A.name));
@@ -3548,8 +5575,18 @@ function PSAbortCore(silent, reason) {
 }
 
  
+function PSAbortCore(silent, reason) {
+	let any = false;
+	for (const A of Array.from(PSRuns.values())) {
+		if (reason === "noroom" && A.persistent) continue;
+		if (PSAbortRun(A, silent, reason)) any = true;
+	}
+	return any;
+}
+
+ 
 function PSStop() {
-	if (!PSActive && !PSQueue.length) { PSToast(PST("toastNothing")); return false; }
+	if (!PSRuns.size && !PSQueue.length) { PSToast(PST("toastNothing")); return false; }
 	PSQueue = [];
 	return PSAbortCore(false, "manual");
 }
@@ -3570,6 +5607,8 @@ function PSTriggerFromText(text, senderNum) {
 	let me = null;
 	if (typeof Player !== "undefined" && Player && typeof Player.MemberNumber === "number") me = Player.MemberNumber;
 	const fromMe = (senderNum === null || senderNum === undefined) ? true : (me !== null && senderNum === me);
+	
+	PSDispatchTriggered({ type: "keyword", char: senderNum, data: { text: String(text || ""), who: fromMe ? "self" : "others" } });
 	for (const sc of PSStore.state.scripts) {
 		if (!sc.keyword) continue;
 		const who = sc.triggerWho;
@@ -3741,6 +5780,21 @@ function PSActEntriesFor(C) {
 			__psLabel: label.slice(0, 64),
 		});
 	}
+	
+	for (const sc of PSStore.state.scripts) {
+		if (sc.enabled === false) continue;
+		for (const en of PSEntriesOf(sc)) {
+			for (const t of (en.triggers || [])) {
+				if (!t || t.type !== "action") continue;
+				const label = String(t.name || sc.name || "").trim();
+				if (!label) continue;
+				if (t.group && t.group !== "any" && PSActBaseGroup(t.group) !== gbase) continue;
+				if (t.target === "self" && !isSelf) continue;
+				if (t.target === "others" && isSelf) continue;
+				out.push({ Activity: { Name: "PlayScriptCustom", MaxProgress: 0 }, Group: gname, __psCustom: true, __psScriptId: sc.id, __psEntryId: en.id || "", __psLabel: label.slice(0, 64) });
+			}
+		}
+	}
 	return out;
 }
 
@@ -3850,6 +5904,7 @@ function PSInstallHooks(mod) {
 			const data = args[0];
 			if (!data || typeof data.Sender !== "number") return;
 			if (typeof Player !== "undefined" && Player && data.Sender === Player.MemberNumber) return;
+			if (data.Type === "Hidden") { PSOnHidden(data); return; }   
 			if (data.Type !== "Chat" && data.Type !== "Whisper" && data.Type !== "Emote") return;
 			const txt = data.Content;
 			if (txt && String(txt).trim()) PSTriggerFromText(String(txt), data.Sender);
@@ -3862,7 +5917,7 @@ function PSInstallHooks(mod) {
 		const res = next(args);
 		safe(() => {
 			
-			if (PSActive) PSAbortCore(PSLeaveNodeActive === true, "noroom");
+			if (PSRuns.size) PSAbortCore(PSLeaveNodeActive === true, "noroom");
 			if (PSQueue.length) PSQueue = [];
 		})();
 		return res;
@@ -3895,6 +5950,7 @@ function PSInstallHooks(mod) {
 					PSLog("动作触发：", sc.name, "目标：", C && C.Name);
 					PSFire(sc.id, {
 						manual: true,
+						entryId: clicked.__psEntryId || "",
 						senderNum: (typeof Player !== "undefined" && Player) ? Player.MemberNumber : null,
 						targetNum: (C && typeof C.MemberNumber === "number") ? C.MemberNumber : null,
 					});
@@ -3991,6 +6047,9 @@ function PSInstallHooks(mod) {
 			const reconnecting = (PSRoomRelogArmed && (PSNow() - PSRoomRelogArmed) < 30000);
 			PSRoomRelogArmed = 0;
 			const me = (typeof Player !== "undefined" && Player && Number.isInteger(Player.MemberNumber)) ? Player.MemberNumber : null;
+			
+			try { PSWatchAll(); PSItemScan(); PSProbeRoom(); } catch (e) {   }
+			PSDispatchTriggered({ type: "room", char: me, data: { reconnect: !!reconnecting } });
 			for (const sc of PSStore.state.scripts) {
 				if (sc.enabled === false) continue;
 				if (sc.roomTrigger) {
@@ -4019,6 +6078,20 @@ function PSInstallHooks(mod) {
 	});
 
 	
+	PSHookWhen(mod, "ChatRoomSyncCharacter", 10, (args, next) => {
+		const res = next(args);
+		safe(() => { PSScheduleItemCheck(PS_ITEM_CHECK_DEBOUNCE_MS); })();
+		return res;
+	});
+
+	
+	PSHookWhen(mod, "ChatRoomCharacterUpdate", 10, (args, next) => {
+		const res = next(args);
+		safe(() => { PSScheduleItemCheck(PS_ITEM_CHECK_DEBOUNCE_MS); })();
+		return res;
+	});
+
+	
 	PSHookWhen(mod, "ChatRoomSyncMemberJoin", 10, (args, next) => {
 		const res = next(args);
 		safe(() => {
@@ -4027,6 +6100,8 @@ function PSInstallHooks(mod) {
 			if (!Number.isInteger(num) || num <= 0 || !PSStore.state) return;
 			const me = (typeof Player !== "undefined" && Player && Number.isInteger(Player.MemberNumber)) ? Player.MemberNumber : null;
 			if (num === me) return;   
+			PSScheduleItemCheck(PS_ITEM_CHECK_DEBOUNCE_MS);   
+			PSDispatchTriggered({ type: "player", char: num, data: { num: num } });
 			for (const sc of PSStore.state.scripts) {
 				if (sc.enabled === false) continue;
 				if (sc.playerTrigger && Array.isArray(sc.playerTargets) && sc.playerTargets.includes(num)) {
@@ -4053,6 +6128,7 @@ function PSInstallHooks(mod) {
 			const me = (typeof Player !== "undefined" && Player && Number.isInteger(Player.MemberNumber)) ? Player.MemberNumber : null;
 			const ruined = (typeof ActivityOrgasmRuined !== "undefined" && ActivityOrgasmRuined);
 			if (!ruined) PSCounterRecordOrgasm();
+			PSDispatchTriggered({ type: ruined ? "orgasm_ruined" : "orgasm", char: me, data: { ruined: !!ruined } });
 			for (const sc of PSStore.state.scripts) {
 				if (sc.enabled === false) continue;
 				if (!ruined && sc.orgasmTrigger) {
@@ -4083,6 +6159,7 @@ function PSInstallHooks(mod) {
 			const group = PSActBaseGroup(String(Z || ""));
 			if (!actName || !group) return;
 			PSCounterRecordInteract(group, actName);
+			PSDispatchTriggered({ type: "interact", char: (S && Number.isInteger(S.MemberNumber)) ? S.MemberNumber : null, data: { action: actName, group: group, from: S && S.MemberNumber } });
 			const me = (typeof Player !== "undefined" && Player && Number.isInteger(Player.MemberNumber)) ? Player.MemberNumber : null;
 			for (const sc of PSStore.state.scripts) {
 				if (sc.enabled === false || !sc.interactTrigger) continue;
@@ -4132,6 +6209,16 @@ function PSMain() {
 			try {
 				PSTimeScanTimer = setInterval(() => { try { PSTimeTriggerScan(); } catch (e) { PSErr(e); } }, 15000);
 			} catch (e) {   }
+			
+			try {
+				if (PSPktTimer) clearInterval(PSPktTimer);
+				PSPktTimer = setInterval(() => { try { PSPktPump(); } catch (e) { PSErr(e); } }, 250);
+			} catch (e) {   }
+			
+			try {
+				if (PSDurationTimer) clearInterval(PSDurationTimer);
+				PSDurationTimer = setInterval(() => { try { PSDurationTick(); } catch (e) { PSErr(e); } }, 5000);
+			} catch (e) {   }
 			if (typeof window !== "undefined") window.PlayScriptInstalled = true;
 			
 			try { PSUIDotBuild(); } catch (e) { PSErr("小圆点按钮构建失败", e); }
@@ -4153,7 +6240,38 @@ const PSText = {
 		scriptsHeader: "剧本",
 		localOnlyBadge: "本地存储",
 		bioStorageBadge: "BIO存储",
+		itemScriptBadge: "道具剧本",
+		clearItemTitle: "清空包含道具剧本",
+		clearItemBody: "当前有 {0} 个道具演出剧本（自定义拘束等）。清空会把它们、全部普通剧本，以及接收来的剧本包一起删除，且无法恢复。确定继续吗？",
+		clearItemConfirm: "确认清空一切",
 		scriptsHint: "点左侧选择剧本",
+newFolder: "新建目录",
+newSubFolder: "新建子目录",
+untitledFolder: "未命名目录",
+renameFolder: "重命名",
+deleteFolder: "删除目录",
+deleteFolderConfirm: "删除这个目录？里面的子目录和剧本会移到上一级。",
+folderNamePh: "目录名",
+moveTo: "移动到…",
+copyTo: "复制到…",
+folderPickTitle: "选择目录",
+folderPickMove: "移动到目录",
+folderPickCopy: "复制到目录",
+folderPickMoveFolder: "移动目录到",
+rootFolder: "未分组",
+folderPickConfirm: "确定",
+cancelBtn: "取消",
+folderScriptCount: "{0} 个剧本",
+folderEmpty: "空目录",
+scriptMenuTitle: "剧本操作",
+folderMenuTitle: "目录操作",
+toastFolderAdded: "已新建目录",
+toastFolderDeleted: "目录已删除（剧本已移到上一级）",
+toastFolderRenamed: "目录已重命名",
+toastMaxFolders: "目录数量已达上限（{0}）",
+toastFolderDepth: "目录最多 {0} 层",
+toastScriptMoved: "剧本已移动",
+toastScriptCopied: "剧本已复制",
 		newScript: "新建剧本",
 		testRun: "手动触发",
 		stop: "停止演出",
@@ -4335,6 +6453,131 @@ const PSText = {
 		connectJudgeBranch: "判定节点（{0}）· {1}",
 		connectStopped: "（已断开，不再继续）",
 		connectWouldLoop: "这样连接会循环演出刷屏，已取消本次连接",
+		scriptKind: "剧本类型",
+kindNormal: "普通演出剧本",
+kindItem: "道具演出剧本（可随自定义拘束传输）",
+itemKindHint: "道具剧本只能使用 RP / 旁白 / Action / 判定 / 服装节点；不能发送普通说话，也不能离开房间。推送时对方只接收这一份。",
+outfitSafetyLabel: "服装安全选项",
+outfitSafetyNormal: "正常应用（不额外限制）",
+outfitSafetyClothes: "只改服装类（不碰道具/身体）",
+outfitSafetyAsk: "先征求同意（穿戴者确认后才应用）",
+outfitSafetyTemp: "临时应用（拘束移除时还原）",
+outfitAskTitle: "是否允许改动外观",
+outfitAskBody: "道具剧本请求改动你的外观（服装 / 道具）。同意后才会应用；不同意则跳过这一句。",
+outfitAskOk: "允许",
+		itemEventLabel: "响应的拘束事件",
+itemEventNone: "不响应（只能手动触发）",
+itemEventMode: "模式切换（mode）",
+itemEventLevel: "档位变化（level）",
+itemEventAction: "一次性动作（action）",
+itemEventCustom: "自定义（custom）",
+itemEventHint: "穿戴者操作拘束时触发。事件数据可以用 {data.键名} 取用，例如 {data.name}、{data.value}。",
+		typeCall: "调用剧本",
+callScriptLabel: "调用的剧本",
+callPickNone: "（未选择）",
+callModeLabel: "调用方式",
+callModeParallel: "并行（立刻继续）",
+callModeWait: "等待结束（按出口分支）",
+callModeTail: "尾部串联（演完直接接下一个）",
+callArgsLabel: "传参 JSON（可选，用 {arg.键名} 取用）",
+callBranchEnd: "（到此结束）",
+callNoExit: "这个剧本没有可识别的出口（可能成环），无法按出口分支。",
+callExitLabel: "出口：{0}",
+		triggersTitle: "多触发条件（任一命中即可）",
+triggersEmpty: "还没有额外触发条件，只有上面的基础触发。",
+triggerAdd: "添加触发条件",
+triggerDelete: "删除",
+triggerType: "类型",
+triggerAsset: "物品（可选）",
+triggerField: "字段（可选，如 window / sensitivity）",
+triggerDirection: "方向",
+triggerDirAny: "任意变化",
+triggerDirUp: "上升",
+triggerDirDown: "下降",
+triggerFrom: "旧值（可选）",
+triggerTo: "新值（可选）",
+triggerMin: "至少（秒，时长触发）",
+triggerScript: "被调用的剧本（script 类型）",
+triggerHint: "物品字段可从她身上实际穿的物品里查：口球 gagLevel / sensitivity，拘束箱 window / legcuffs / armcuffs / device / structure / harness，跳蛋 prop.Intensity。",
+triggerSave: "添加",
+trigItemProp: "物品属性变化",
+trigGagSensitivity: "口球敏感度变化",
+trigGagInflate: "口球自动充气",
+trigGagDeflate: "口球自动放气",
+trigGagModule: "口球手动换档",
+trigWear: "穿上拘束（操作者侧）",
+trigRemove: "脱下拘束（操作者侧）",
+trigDuration: "穿戴时长",
+trigScript: "被其他剧本调用",
+		entryName: "入口 {0}",
+entryAdd: "添加入口（新的平行演出链）",
+entryDelete: "删除入口",
+entryStartFirst: "起点：第一个节点",
+		typeVar: "数据（变量）",
+		judgeVar: "变量比较",
+judgeVarLeft: "变量 / 左值 1",
+judgeVarLeft2: "左值 2（可选，与左值 1 相加）",
+judgeVarRightKind: "右值类型",
+judgeVarRightValue: "数值",
+judgeVarRightVarOpt: "变量",
+judgeVarRightVar: "变量 / 右值",
+judgeVarNoBranch: "（不连接，直接结束）",
+judgeVarGt: "大于 → 分支",
+judgeVarLt: "小于 → 分支",
+judgeVarEq: "等于 → 分支",
+judgeVarGtPh: "大于分支",
+judgeVarLtPh: "小于分支",
+judgeVarEqPh: "等于分支",
+varOpLabel: "操作",
+varOpSet: "设为",
+varOpAdd: "增加",
+varOpSub: "减少",
+varOpRandom: "随机（1 到该值）",
+varOpResetLottery: "重置抽奖奖池",
+varNameLabel: "变量名",
+varValueLabel: "数值",
+varTargetLabel: "重置哪个抽奖节点",
+varScopeLabel: "作用域",
+varScopeRun: "运行变量（本次演出）",
+varScopeScript: "剧本变量",
+varScopeFolder: "目录变量",
+varScopeGlobal: "全局变量",
+		viewList: "列表",
+viewCanvas: "画布",
+autoLayout: "自动排列",
+		extraLinksTitle: "附加连线（执行到本节点时顺带执行）",
+extraLinksEmpty: "这个剧本没有别的节点可连。",
+		undo: "撤销",
+redo: "重做",
+deleteSelected: "删除选中（{0}）",
+wireDeleteHint: "点击删除这条连线",
+		legacyPromptTitle: "旧版剧本兼容",
+legacyPromptBody: "这个剧本用的是旧版触发设置。\n关键词、进房、见到玩家、时间触发会继续按旧方式工作。\n高潮、互动可以迁移成新版触发入口（独立的并行演出链）。",
+legacyPromptNone: "没有可迁移的事件触发，保持旧版即可。",
+legacyPromptMappable: "可迁移事件：{0} 条（高潮 / 毁坏高潮 / 互动）",
+legacyPromptMigrate: "迁移（{0}）",
+legacyPromptKeep: "保持旧版（不再提示）",
+legacyPromptLater: "以后再说",
+legacyEntryName: "旧版事件",
+		trigKeyword: "关键词",
+trigRoom: "进房",
+trigPlayer: "见到玩家",
+trigTime: "时间段",
+trigAction: "动作面板",
+legacyPromptBody: "这个剧本用的是旧版触发设置。\n迁移后，关键词、进房、见到玩家、时间、高潮、互动、动作面板都会变成新版触发入口（独立的并行演出链），旧开关会关闭以避免重复触发。",
+legacyPromptMappable: "可迁移触发：{0} 条（关键词 / 进房 / 见到玩家 / 时间 / 高潮 / 互动 / 动作面板）",
+		trigKeywordText: "关键词（keyword）",
+trigKeywordIds: "",
+trigPlayerIds: "玩家 ID（逗号分隔）",
+trigPlayerIdsPh: "12345, 67890",
+trigTimeRules: "时间段（HH:MM-HH:MM;…）",
+trigTimePh: "08:00-12:00;13:00-18:00",
+triggerMode: "匹配方式",
+keywordContains: "包含",
+keywordExact: "完全一致",
+		trigActionName: "动作名称",
+trigActionGroup: "动作部位（any 或 ItemMouth 等）",
+trigActionTarget: "出现在谁的面板",
 		outfitHint: "粘贴 BCX 服装代码（在 BCX 衣柜里导出的服装/物品代码，LZString 或 JSON 格式，长代码也支持）；演出时应用到目标角色；应用走游戏权限校验",
 		outfitTargetLabel: "应用目标",
 		outfitTargetSelf: "对自己",
@@ -4399,6 +6642,7 @@ const PSText = {
 		selectNodeFirst: "先在中间流程里点一个节点",
 		statusIdle: "待机中：在聊天里说出触发关键词，演出自动开始",
 		statusRunning: "▶ 演出中：「{0}」 第 {1}/{2} 句 · 下一句 {3}s",
+		statusRunningMore: "（并行 {0} 个）",
 		statusQueued: "排队中：还有 {0} 个剧本待演",
 		importTitle: "导入剧本",
 		importHint: "粘贴导出的 JSON 文本，或选择 .txt 文件；与现有剧本合并（同 id 覆盖）",
@@ -4414,6 +6658,28 @@ const PSText = {
 		bioTooBig: "BIO 备份放不下（玩家描述上限 10000 字符）：勾选的剧本太多，请减少勾选「在线备份存储」的剧本",
 		cloudCapLabel: "在线备份上限（KB，0=不限）",
 		cloudCheckBtn: "在线存储空间",
+recvBtn: "接收设置",
+recvTitle: "剧本包接收设置",
+recvMode: "接收模式",
+recvSemi: "半自动：好友 / 白名单 / 主人 / 恋人（含 BC-AFC 扩展）自动接受，其他人询问",
+recvAuto: "全自动：直接接收，不询问",
+recvManual: "手动：每次都询问",
+recvReject: "拒绝：不接收，并回信让对方终止演出",
+recvPassive: "被动：不接收，由对方的 PlayScript 演出",
+recvMaxPack: "单包上限（字符）",
+recvPkgs: "已安装的剧本包",
+recvNoPkg: "暂无已安装的剧本包",
+recvRemove: "移除",
+recvRemoveConfirm: "移除这个剧本包？对方放在你身上的道具演出会随之停止。",
+pkgUntitled: "未命名剧本包",
+pkgFrom: "来自 #{0}",
+pkgScripts: "{0} 个剧本",
+toastPkgInstalled: "已接收剧本包「{0}」",
+askTitle: "收到剧本包",
+askBody: "「{0}」来自 #{1}，包含 {2} 个剧本。是否接收？接收后由你的 PlayScript 演出；选被动则由对方演出。",
+askAccept: "接收",
+askPassive: "被动（对方演）",
+askReject: "拒绝（终止演出）",
 		cloudWinTitle: "在线存储空间",
 		cloudAccountUsed: "账号数据总量",
 		cloudAccountAvailable: "账号可用空间",
@@ -4483,7 +6749,38 @@ const PSText = {
 		scriptsHeader: "Scripts",
 		localOnlyBadge: "Local",
 		bioStorageBadge: "BIO",
+		itemScriptBadge: "Item script",
+		clearItemTitle: "Clear item scripts too?",
+		clearItemBody: "You have {0} item script(s) (custom restraints etc). Clearing will delete them, every normal script, and all received packages. This cannot be undone. Continue?",
+		clearItemConfirm: "Clear everything",
 		scriptsHint: "Select a script on the left",
+newFolder: "New folder",
+newSubFolder: "New subfolder",
+untitledFolder: "Untitled folder",
+renameFolder: "Rename",
+deleteFolder: "Delete folder",
+deleteFolderConfirm: "Delete this folder? Its subfolders and scripts will move up one level.",
+folderNamePh: "Folder name",
+moveTo: "Move to…",
+copyTo: "Copy to…",
+folderPickTitle: "Choose folder",
+folderPickMove: "Move to folder",
+folderPickCopy: "Copy to folder",
+folderPickMoveFolder: "Move folder to",
+rootFolder: "Ungrouped",
+folderPickConfirm: "OK",
+cancelBtn: "Cancel",
+folderScriptCount: "{0} scripts",
+folderEmpty: "Empty",
+scriptMenuTitle: "Script actions",
+folderMenuTitle: "Folder actions",
+toastFolderAdded: "Folder created",
+toastFolderDeleted: "Folder deleted (scripts moved up)",
+toastFolderRenamed: "Folder renamed",
+toastMaxFolders: "Folder limit reached ({0})",
+toastFolderDepth: "Folders can be nested at most {0} levels",
+toastScriptMoved: "Script moved",
+toastScriptCopied: "Script copied",
 		newScript: "New script",
 		testRun: "Manual trigger",
 		stop: "Stop show",
@@ -4665,6 +6962,130 @@ const PSText = {
 		connectJudgeBranch: "Judge ({0}) · {1}",
 		connectStopped: "(disconnected, ends here)",
 		connectWouldLoop: "This connection would loop the show forever; it was cancelled",
+		scriptKind: "Script type",
+kindNormal: "Normal show script",
+kindItem: "Item show script (travels with a custom restraint)",
+itemKindHint: "Item scripts may only use RP / narration / action / judge / outfit nodes; they cannot send chat or leave the room. Only these can be pushed to another player.",
+outfitSafetyLabel: "Outfit safety",
+outfitSafetyNormal: "Normal (no extra limits)",
+outfitSafetyClothes: "Clothes only (no items/body)",
+outfitSafetyAsk: "Ask the wearer first",
+outfitSafetyTemp: "Temporary (restore when the restraint is removed)",
+outfitAskTitle: "Allow appearance change?",
+outfitAskBody: "An item script wants to change your appearance (clothes / items). Accept to apply, decline to skip this line.",
+outfitAskOk: "Allow",
+		itemEventLabel: "Restraint event",
+itemEventNone: "None (manual only)",
+itemEventMode: "Mode change (mode)",
+itemEventLevel: "Level change (level)",
+itemEventAction: "One-shot action (action)",
+itemEventCustom: "Custom (custom)",
+itemEventHint: "Fires when the wearer operates the restraint. Event data is available as {data.key}, e.g. {data.name} or {data.value}.",
+		typeCall: "Call script",
+callScriptLabel: "Target script",
+callPickNone: "(none)",
+callModeLabel: "Call mode",
+callModeParallel: "Parallel (continue now)",
+callModeWait: "Wait for end (branch by exit)",
+callModeTail: "Tail chain (run then follow)",
+callArgsLabel: "Args JSON (optional, use {arg.key})",
+callBranchEnd: "(end here)",
+callNoExit: "This script has no detectable exits (maybe a loop); cannot branch by exit.",
+callExitLabel: "Exit: {0}",
+		triggersTitle: "Extra triggers (any match)",
+triggersEmpty: "No extra triggers yet; only the basic trigger above.",
+triggerAdd: "Add trigger",
+triggerDelete: "Delete",
+triggerType: "Type",
+triggerAsset: "Asset (optional)",
+triggerField: "Field (optional, e.g. window / sensitivity)",
+triggerDirection: "Direction",
+triggerDirAny: "Any change",
+triggerDirUp: "Up",
+triggerDirDown: "Down",
+triggerFrom: "From (optional)",
+triggerTo: "To (optional)",
+triggerMin: "At least (seconds, duration)",
+triggerScript: "Called script (script type)",
+triggerHint: "Item fields: gagLevel / sensitivity for the futuristic gag; window / legcuffs / armcuffs / device / structure / harness for the crate; prop.Intensity for vibrators.",
+triggerSave: "Add",
+trigItemProp: "Item property change",
+trigGagSensitivity: "Gag sensitivity change",
+trigGagInflate: "Gag auto-inflate",
+trigGagDeflate: "Gag auto-deflate",
+trigGagModule: "Gag manual change",
+trigWear: "Restraint put on (operator side)",
+trigRemove: "Restraint taken off (operator side)",
+trigDuration: "Wearing duration",
+trigScript: "Called by another script",
+		entryName: "Entry {0}",
+entryAdd: "Add entry (new parallel chain)",
+entryDelete: "Delete entry",
+entryStartFirst: "Start: first node",
+		typeVar: "Data (variable)",
+		judgeVar: "Variable compare",
+judgeVarLeft: "Variable / left 1",
+judgeVarLeft2: "Left 2 (optional, added)",
+judgeVarRightKind: "Right side",
+judgeVarRightValue: "Number",
+judgeVarRightVarOpt: "Variable",
+judgeVarRightVar: "Variable / right",
+judgeVarNoBranch: "(end here)",
+judgeVarGt: "Greater → branch",
+judgeVarLt: "Less → branch",
+judgeVarEq: "Equal → branch",
+judgeVarGtPh: "Greater branch",
+judgeVarLtPh: "Less branch",
+judgeVarEqPh: "Equal branch",
+varOpLabel: "Operation",
+varOpSet: "Set",
+varOpAdd: "Add",
+varOpSub: "Subtract",
+varOpRandom: "Random (1..value)",
+varOpResetLottery: "Reset lottery pool",
+varNameLabel: "Variable",
+varValueLabel: "Value",
+varTargetLabel: "Lottery node to reset",
+varScopeLabel: "Scope",
+varScopeRun: "Run (this performance)",
+varScopeScript: "Script",
+varScopeFolder: "Folder",
+varScopeGlobal: "Global",
+		viewList: "List",
+viewCanvas: "Canvas",
+autoLayout: "Auto layout",
+		extraLinksTitle: "Extra links (run along with this node)",
+extraLinksEmpty: "No other nodes to link.",
+		undo: "Undo",
+redo: "Redo",
+deleteSelected: "Delete selected ({0})",
+wireDeleteHint: "Click to delete this link",
+		legacyPromptTitle: "Legacy script compatibility",
+legacyPromptBody: "This script uses the old trigger settings.\nKeyword, room-enter, player-seen and time triggers keep working as before.\nOrgasm and interaction triggers can be migrated into new trigger entries (separate parallel chains).",
+legacyPromptNone: "No migratable event triggers; keeping the legacy version is fine.",
+legacyPromptMappable: "Migratable events: {0} (orgasm / ruined orgasm / interaction)",
+legacyPromptMigrate: "Migrate ({0})",
+legacyPromptKeep: "Keep legacy (do not ask again)",
+legacyPromptLater: "Later",
+legacyEntryName: "Legacy events",
+		trigKeyword: "Keyword",
+trigRoom: "Room enter",
+trigPlayer: "Player seen",
+trigTime: "Time range",
+trigAction: "Action panel",
+legacyPromptBody: "This script uses the old trigger settings.\nAfter migrating, keyword, room-enter, player-seen, time, orgasm, interaction and action-panel triggers become new trigger entries (separate parallel chains); the old switches are turned off to avoid double firing.",
+legacyPromptMappable: "Migratable triggers: {0} (keyword / room / player / time / orgasm / interaction / action)",
+		trigKeywordText: "Keyword text",
+trigPlayerIds: "Player IDs (comma separated)",
+trigPlayerIdsPh: "12345, 67890",
+trigTimeRules: "Time ranges (HH:MM-HH:MM;…)",
+trigTimePh: "08:00-12:00;13:00-18:00",
+triggerMode: "Match mode",
+keywordContains: "Contains",
+keywordExact: "Exact",
+		trigActionName: "Action label",
+trigActionGroup: "Body part (any or ItemMouth…)",
+trigActionTarget: "Show on whose panel",
 		outfitHint: "Paste a BCX clothing code (exported from the BCX wardrobe, LZString or JSON format); applied to the target at play time with game permission checks",
 		outfitTargetLabel: "Apply to",
 		outfitTargetSelf: "Self",
@@ -4729,6 +7150,7 @@ const PSText = {
 		selectNodeFirst: "Select a node in the flow first",
 		statusIdle: "Idle: say a trigger keyword in chat to start the show",
 		statusRunning: "▶ Playing: {0} — line {1}/{2}, next in {3}s",
+		statusRunningMore: "(+{0} more)",
 		statusQueued: "Queued: {0} script(s) waiting",
 		importTitle: "Import scripts",
 		importHint: "Paste exported JSON or choose a .txt file; merges with existing scripts (same id = replace)",
@@ -4744,6 +7166,28 @@ const PSText = {
 		bioTooBig: "BIO backup doesn't fit (profile description limit 10000 chars): too many scripts with \"online backup\" checked — uncheck some",
 		cloudCapLabel: "Online backup cap (KB, 0=unlimited)",
 		cloudCheckBtn: "Online storage",
+recvBtn: "Receiving",
+recvTitle: "Script package receiving",
+recvMode: "Receive mode",
+recvSemi: "Semi-auto: friends / whitelist / owner / lover (incl. BC-AFC) accepted automatically, others asked",
+recvAuto: "Auto: accept everything",
+recvManual: "Manual: ask every time",
+recvReject: "Reject: decline and tell the sender to stop the show",
+recvPassive: "Passive: decline; the sender performs it themselves",
+recvMaxPack: "Max package size (chars)",
+recvPkgs: "Installed packages",
+recvNoPkg: "No packages installed",
+recvRemove: "Remove",
+recvRemoveConfirm: "Remove this package? The item show on you will stop with it.",
+pkgUntitled: "Untitled package",
+pkgFrom: "from #{0}",
+pkgScripts: "{0} script(s)",
+toastPkgInstalled: "Package received: {0}",
+askTitle: "Incoming script package",
+askBody: "{0} from #{1} contains {2} script(s). Accept? Accept = your PlayScript performs it; Passive = the sender performs it.",
+askAccept: "Accept",
+askPassive: "Passive (sender performs)",
+askReject: "Reject (stop the show)",
 		cloudWinTitle: "Online storage",
 		cloudAccountUsed: "Account data total",
 		cloudAccountAvailable: "Account available",
@@ -4850,6 +7294,13 @@ const PSUI = {
 	toastEl: null, toastTimer: null,
 	win: { x: null, y: null, w: 1000, h: 640, minimized: false, editorW: 340 },
 	dotPos: null,
+	folderOpen: {},       
+	menuEl: null, menuDocHandler: null,
+	textWin: null, textWinTitle: null, textWinInput: null, textWinCb: null,
+	askWin: null, askBodyEl: null, askQueue: [], askCurrent: null,
+	confirmWin: null, confirmTitleEl: null, confirmBodyEl: null, confirmOkBtn: null, confirmOkCb: null,
+	recvWin: null, recvTitleEl: null, recvBodyEl: null, btnRecv: null,
+	folderPickWin: null, folderPickTitleEl: null, folderPickListEl: null, folderPickInput: null, folderPick: null,
 	selScriptId: null,
 	selNodeId: null,
 	selTrigger: false,   
@@ -5121,7 +7572,10 @@ function PSUIRoot() {
 	PSUI.btnStop = PSBigBtn(PST("stop"), PSStop);
 	PSUI.btnExport = PSBigBtn(PST("exportBtn"), PSUIExport);
 	PSUI.btnImport = PSBigBtn(PST("importBtn"), PSUIImportToggle);
-	const clearBtn = PSBigBtn(PST("clearAll"), () => PSArm("clearall", clearBtn, PST("clearAllConfirm"), () => { PSClearAll(); PSUIRenderAll(); }), { bg: "#7a2c3a" });
+	const clearBtn = PSBigBtn(PST("clearAll"), () => {
+		if (PSItemScriptCount() > 0) { PSUIClearAll(); return; }   
+		PSArm("clearall", clearBtn, PST("clearAllConfirm"), () => { PSClearAll(); PSUIRenderAll(); });
+	}, { bg: "#7a2c3a" });
 	PSUI.btnClear = clearBtn;
 	bar.appendChild(PSUI.btnNew);
 	bar.appendChild(PSUI.btnTest);
@@ -5136,6 +7590,9 @@ function PSUIRoot() {
 		try { console.log("[PlayScript] 在线存储:", JSON.stringify(PSCloudInfo())); } catch (e) {   }
 	});
 	bar.appendChild(PSUI.btnCloud);
+	
+	PSUI.btnRecv = PSBigBtn(PST("recvBtn"), () => { PSUIRecvWinOpen(); });
+	bar.appendChild(PSUI.btnRecv);
 	const capWrap = PSEl("span", { display: "inline-flex", alignItems: "center", gap: "4px", fontSize: "12px", color: PS_TEXT_DIM });
 	capWrap.appendChild(PSEl("span", {}, PSEsc(PST("cloudCapLabel"))));
 	PSUI.cloudCapInp = document.createElement("input");
@@ -5274,59 +7731,366 @@ function PSUIMinimizeToggle() {
 
  
 
+ 
+
+ 
+function PSUIMenuClose() {
+	if (PSUI.menuEl) {
+		try { if (PSUI.menuEl.parentNode) PSUI.menuEl.parentNode.removeChild(PSUI.menuEl); } catch (e) {   }
+	}
+	PSUI.menuEl = null;
+	if (PSUI.menuDocHandler) {
+		try { document.removeEventListener("click", PSUI.menuDocHandler); } catch (e) {   }
+		PSUI.menuDocHandler = null;
+	}
+}
+
+ 
+function PSUIMenuOpen(anchor, items) {
+	PSUIMenuClose();
+	if (!anchor || typeof document === "undefined" || !document.body) return;
+	const menu = PSEl("div", {
+		position: "fixed", zIndex: "2147483600", minWidth: "150px",
+		background: "#20263a", border: "1px solid " + PS_BORDER, borderRadius: "8px",
+		boxShadow: "0 6px 24px rgba(0,0,0,.55)", padding: "4px", fontSize: "13px",
+	});
+	const rect = (anchor.getBoundingClientRect && anchor.getBoundingClientRect()) || { left: 4, bottom: 40 };
+	const vw = (typeof window !== "undefined" && window.innerWidth) ? window.innerWidth : 1280;
+	const vh = (typeof window !== "undefined" && window.innerHeight) ? window.innerHeight : 800;
+	const left = PSClamp(Number(rect.left) || 4, 4, Math.max(4, vw - 180));
+	const top = PSClamp((Number(rect.bottom) || 0) + 2, 4, Math.max(4, vh - 140));
+	PSStyle(menu, { left: left + "px", top: top + "px" });
+	for (const it of items) {
+		if (!it) continue;
+		const row = PSEl("div", { padding: "7px 10px", borderRadius: "6px", cursor: "pointer", whiteSpace: "nowrap" });
+		row.textContent = it.label;
+		if (it.danger) row.style.color = "#ff9d9d";
+		row.addEventListener("mouseenter", () => { row.style.background = "#2c3452"; });
+		row.addEventListener("mouseleave", () => { row.style.background = "transparent"; });
+		row.addEventListener("click", (ev) => {
+			if (ev && ev.stopPropagation) ev.stopPropagation();
+			PSUIMenuClose();
+			try { it.onClick(); } catch (e) { PSErr(e); }
+		});
+		menu.appendChild(row);
+	}
+	document.body.appendChild(menu);
+	PSUI.menuEl = menu;
+	PSUI.menuDocHandler = () => PSUIMenuClose();
+	
+	try {
+		setTimeout(() => {
+			if (!PSUI.menuDocHandler) return;
+			try { document.addEventListener("click", PSUI.menuDocHandler); } catch (e) {   }
+		}, 0);
+	} catch (e) {   }
+}
+
+ 
+function PSUIMoreBtn(title, onClick) {
+	const b = PSEl("button", {
+		padding: "2px 7px", fontSize: "14px", lineHeight: "1", borderRadius: "6px",
+		background: "transparent", color: PS_TEXT_DIM, border: "1px solid transparent",
+		cursor: "pointer", fontFamily: "sans-serif",
+	}, "⋯");
+	if (title) b.title = title;
+	b.addEventListener("click", (ev) => {
+		if (ev && ev.stopPropagation) ev.stopPropagation();
+		onClick(b);
+	});
+	return b;
+}
+
+ 
+
+function PSUITextDialogBuild() {
+	if (PSUI.textWin || typeof document === "undefined" || !document.body) return;
+	const win = document.createElement("div");
+	win.id = "ps-textwin";
+	PSStyle(win, {
+		position: "fixed", left: "50%", top: "50%", transform: "translate(-50%, -50%)",
+		width: "340px", zIndex: "2147483620", background: PS_BG, border: "2px solid #ffffff",
+		borderRadius: "10px", boxShadow: "0 8px 40px rgba(0,0,0,.7)", display: "none",
+		color: PS_TEXT, fontFamily: "sans-serif", fontSize: "14px", overflow: "hidden",
+	});
+	const title = PSEl("div", { display: "flex", alignItems: "center", gap: "8px", padding: "8px 12px", background: "#141826", borderBottom: "1px solid " + PS_BORDER });
+	title.appendChild(PSEl("span", { color: PS_ACCENT, fontSize: "16px" }, "▶"));
+	PSUI.textWinTitle = PSEl("span", { fontWeight: "700", fontSize: "14px", flex: "1" });
+	title.appendChild(PSUI.textWinTitle);
+	title.appendChild(PSSmallBtn("✕", () => PSUITextDialogClose(), { title: PST("closeTitle") }));
+	win.appendChild(title);
+	const body = PSEl("div", { padding: "12px" });
+	PSUI.textWinInput = document.createElement("input");
+	PSUI.textWinInput.type = "text";
+	PSUI.textWinInput.maxLength = 64;
+	PSUI.textWinInput.placeholder = PST("folderNamePh");
+	PSStyle(PSUI.textWinInput, { width: "100%", boxSizing: "border-box", padding: "8px 10px", fontSize: "14px", borderRadius: "6px", background: "#10141f", color: PS_TEXT, border: "1px solid " + PS_BORDER, fontFamily: "sans-serif" });
+	body.appendChild(PSUI.textWinInput);
+	const bar = PSEl("div", { display: "flex", justifyContent: "flex-end", gap: "8px", marginTop: "12px" });
+	const ok = () => {
+		const v = String((PSUI.textWinInput && PSUI.textWinInput.value) || "").trim();
+		const cb = PSUI.textWinCb;
+		PSUITextDialogClose();
+		if (cb && v) { try { cb(v); } catch (e) { PSErr(e); } }
+	};
+	bar.appendChild(PSBigBtn(PST("cancelBtn"), () => PSUITextDialogClose()));
+	bar.appendChild(PSBigBtn(PST("folderPickConfirm"), ok, { bg: "#2c7a70" }));
+	body.appendChild(bar);
+	win.appendChild(body);
+	document.body.appendChild(win);
+	PSUI.textWin = win;
+}
+
+function PSUITextDialogOpen(title, value, onOk) {
+	PSUITextDialogBuild();
+	if (!PSUI.textWin) return;
+	PSUI.textWinCb = onOk || null;
+	if (PSUI.textWinTitle) PSUI.textWinTitle.textContent = title || "";
+	if (PSUI.textWinInput) {
+		PSUI.textWinInput.value = (value == null) ? "" : String(value);
+		try { PSUI.textWinInput.focus(); } catch (e) {   }
+	}
+	PSUI.textWin.style.display = "block";
+}
+
+function PSUITextDialogClose() {
+	if (PSUI.textWin) PSUI.textWin.style.display = "none";
+	PSUI.textWinCb = null;
+}
+
+ 
+
+function PSUIFolderPickBuild() {
+	if (PSUI.folderPickWin || typeof document === "undefined" || !document.body) return;
+	const win = document.createElement("div");
+	win.id = "ps-folderpickwin";
+	PSStyle(win, {
+		position: "fixed", left: "50%", top: "50%", transform: "translate(-50%, -50%)",
+		width: "380px", maxHeight: "72vh", zIndex: "2147483610", background: PS_BG,
+		border: "2px solid #ffffff", borderRadius: "10px", boxShadow: "0 8px 40px rgba(0,0,0,.7)",
+		display: "none", color: PS_TEXT, fontFamily: "sans-serif", fontSize: "14px", overflow: "hidden",
+	});
+	const title = PSEl("div", { display: "flex", alignItems: "center", gap: "8px", padding: "8px 12px", background: "#141826", borderBottom: "1px solid " + PS_BORDER });
+	title.appendChild(PSEl("span", { color: PS_ACCENT, fontSize: "16px" }, "▶"));
+	PSUI.folderPickTitleEl = PSEl("span", { fontWeight: "700", fontSize: "14px", flex: "1" });
+	title.appendChild(PSUI.folderPickTitleEl);
+	title.appendChild(PSSmallBtn("✕", () => { PSUIFolderPickClose(); }, { title: PST("closeTitle") }));
+	win.appendChild(title);
+
+	const bar = PSEl("div", { display: "flex", gap: "6px", padding: "8px 10px 4px" });
+	PSUI.folderPickInput = document.createElement("input");
+	PSUI.folderPickInput.type = "text";
+	PSUI.folderPickInput.maxLength = 64;
+	PSUI.folderPickInput.placeholder = PST("folderNamePh");
+	PSStyle(PSUI.folderPickInput, { flex: "1", minWidth: "0", padding: "6px 8px", fontSize: "13px", borderRadius: "6px", background: "#10141f", color: PS_TEXT, border: "1px solid " + PS_BORDER, fontFamily: "sans-serif" });
+	bar.appendChild(PSUI.folderPickInput);
+	bar.appendChild(PSSmallBtn("＋ " + PST("newFolder"), () => {
+		const nm = String((PSUI.folderPickInput && PSUI.folderPickInput.value) || "").trim();
+		if (!nm) return;
+		const f = PSFolderAdd(PSUI.folderPick ? PSUI.folderPick.sel : null, nm);
+		if (PSUI.folderPickInput) PSUI.folderPickInput.value = "";
+		if (f) { if (PSUI.folderPick) PSUI.folderPick.sel = f.id; PSUIFolderPickRender(); }
+	}));
+	win.appendChild(bar);
+
+	PSUI.folderPickListEl = PSEl("div", { overflowY: "auto", maxHeight: "calc(72vh - 120px)", padding: "4px 10px 8px" });
+	win.appendChild(PSUI.folderPickListEl);
+
+	const foot = PSEl("div", { display: "flex", justifyContent: "flex-end", gap: "8px", padding: "8px 10px 10px", borderTop: "1px solid " + PS_BORDER });
+	foot.appendChild(PSBigBtn(PST("cancelBtn"), () => { PSUIFolderPickClose(); }));
+	foot.appendChild(PSBigBtn(PST("folderPickConfirm"), () => { PSUIFolderPickConfirm(); }, { bg: "#2c7a70" }));
+	win.appendChild(foot);
+
+	document.body.appendChild(win);
+	PSUI.folderPickWin = win;
+}
+
+function PSUIFolderPickOpen(mode, opts) {
+	PSUIFolderPickBuild();
+	if (!PSUI.folderPickWin) return;
+	opts = opts || {};
+	PSUI.folderPick = { mode: mode || "move", scriptId: opts.scriptId || null, folderId: opts.folderId || null, sel: null };
+	if (PSUI.folderPickTitleEl) {
+		PSUI.folderPickTitleEl.textContent = mode === "copy" ? PST("folderPickCopy")
+			: (mode === "folder" ? PST("folderPickMoveFolder") : PST("folderPickMove"));
+	}
+	PSUI.folderPickWin.style.display = "block";
+	PSUIFolderPickRender();
+}
+
+function PSUIFolderPickClose() {
+	if (PSUI.folderPickWin) PSUI.folderPickWin.style.display = "none";
+}
+
+function PSUIFolderPickRender() {
+	const listEl = PSUI.folderPickListEl;
+	const st = PSUI.folderPick;
+	if (!listEl || !st) return;
+	listEl.innerHTML = "";
+	const addRow = (label, id, depth, disabled) => {
+		const selected = (st.sel || null) === id;
+		const row = PSEl("div", {
+			display: "flex", alignItems: "center", gap: "6px", padding: "7px 8px",
+			marginLeft: (depth * 12) + "px", marginBottom: "4px", borderRadius: "7px",
+			background: selected ? "#2c3452" : "#20263a",
+			border: "1px solid " + (selected ? PS_ACCENT : PS_BORDER),
+			cursor: disabled ? "default" : "pointer", opacity: disabled ? "0.4" : "1",
+		});
+		row.appendChild(PSEl("span", { color: PS_ACCENT, fontSize: "12px" }, id ? "▶" : "·"));
+		row.appendChild(PSEl("div", { flex: "1", minWidth: "0", fontSize: "13px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }, PSEsc(label)));
+		if (id) row.appendChild(PSEl("span", { color: PS_TEXT_DIM, fontSize: "11px" }, String(PSFolderScripts(id, true).length)));
+		if (!disabled) row.addEventListener("click", () => { st.sel = id; PSUIFolderPickRender(); });
+		listEl.appendChild(row);
+	};
+	addRow(PST("rootFolder"), null, 0, false);
+	const blocked = (st.mode === "folder" && st.folderId) ? new Set(PSFolderSubtreeIds(st.folderId)) : null;
+	const walk = (parentId, depth) => {
+		for (const f of PSFolderChildren(parentId)) {
+			if (f.kind === "hidden") continue;   
+			addRow(f.name, f.id, depth, !!(blocked && blocked.has(f.id)));
+			walk(f.id, depth + 1);
+		}
+	};
+	walk(null, 1);
+}
+
+function PSUIFolderPickConfirm() {
+	const st = PSUI.folderPick;
+	if (!st) return;
+	const target = st.sel || null;
+	if (st.mode === "move" && st.scriptId) PSMoveScriptTo(st.scriptId, target);
+	else if (st.mode === "copy" && st.scriptId) {
+		const c = PSCopyScriptTo(st.scriptId, target);
+		if (c) { PSUI.selScriptId = c.id; PSUI.selNodeId = null; PSUI.selTrigger = false; }
+	} else if (st.mode === "folder" && st.folderId) PSFolderMove(st.folderId, target);
+	PSUIFolderPickClose();
+	PSUIRenderAll();
+}
+
+ 
+
+function PSUIScriptRow(sc, depth) {
+	const selected = sc.id === PSUI.selScriptId;
+	const running = !!PSRunOfScript(sc.id);
+	const storage = PSScriptStorage(sc);
+	const row = PSEl("div", {
+		display: "flex", alignItems: "center", gap: "6px",
+		padding: "8px 8px", marginBottom: "6px", borderRadius: "8px",
+		marginLeft: (depth * 10) + "px",
+		background: selected ? "#2c3452" : "#20263a",
+		border: selected ? "1px solid " + PS_ACCENT : "1px solid " + PS_BORDER,
+		cursor: "pointer",
+	});
+	row.title = sc.name;
+	const cb = document.createElement("input");
+	cb.type = "checkbox";
+	cb.checked = sc.enabled !== false;
+	cb.addEventListener("change", () => { PSUpdateScript(sc.id, { enabled: cb.checked }); PSUIRenderAll(); });
+	cb.addEventListener("click", (ev) => { if (ev && ev.stopPropagation) ev.stopPropagation(); });
+	row.appendChild(cb);
+	if (running) row.appendChild(PSEl("span", { color: PS_ACCENT, fontSize: "12px" }, "▶"));
+	const mid = PSEl("div", { flex: "1", minWidth: "0" });
+	const nameEl = PSEl("div", { fontWeight: "600", fontSize: "13px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }, PSEsc(sc.name));
+	const kwEl = PSEl("div", { color: PS_TEXT_DIM, fontSize: "12px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }, PSEsc((sc.keyword || "")));
+	mid.appendChild(nameEl);
+	mid.appendChild(kwEl);
+	if (storage === "local") {
+		mid.appendChild(PSEl("span", { display: "inline-block", marginTop: "3px", padding: "1px 6px", borderRadius: "6px", fontSize: "10px", background: "#5a2c3a", color: "#ffd9d9", border: "1px solid #b05252" }, PSEsc(PST("localOnlyBadge"))));
+	} else if (storage === "bio") {
+		mid.appendChild(PSEl("span", { display: "inline-block", marginTop: "3px", padding: "1px 6px", borderRadius: "6px", fontSize: "10px", background: "#c76d07", color: "#fff7e6", border: "1px solid #e8a64a" }, PSEsc(PST("bioStorageBadge"))));
+	}
+	
+	if (sc.kind === "item") {
+		mid.appendChild(PSEl("span", { display: "inline-block", marginTop: "3px", marginLeft: "4px", padding: "1px 6px", borderRadius: "6px", fontSize: "10px", background: "#2b3a5a", color: "#cfe0ff", border: "1px solid #4f6a9c" }, PSEsc(PST("itemScriptBadge"))));
+	}
+	row.appendChild(mid);
+	row.appendChild(PSEl("span", { color: PS_TEXT_DIM, fontSize: "11px" }, String(sc.nodes.length)));
+	row.appendChild(PSUIMoreBtn(PST("scriptMenuTitle"), (btn) => {
+		PSUIMenuOpen(btn, [
+			{ label: PST("moveTo"), onClick: () => PSUIFolderPickOpen("move", { scriptId: sc.id }) },
+			{ label: PST("copyTo"), onClick: () => PSUIFolderPickOpen("copy", { scriptId: sc.id }) },
+		]);
+	}));
+	row.addEventListener("click", () => {
+		PSUI.selScriptId = sc.id;
+		PSUI.selNodeId = null;
+		PSUI.selTrigger = false;
+		PSUIRenderAll();
+	});
+	return row;
+}
+
+function PSUIFolderRow(f, depth) {
+	const wrap = PSEl("div", { marginBottom: "4px" });
+	const open = PSUI.folderOpen[f.id] !== false;
+	const agg = PSFolderAggState(f.id);
+	const row = PSEl("div", {
+		display: "flex", alignItems: "center", gap: "6px",
+		padding: "7px 6px", borderRadius: "8px", background: "#1e2334",
+		border: "1px solid " + PS_BORDER, marginLeft: (depth * 10) + "px",
+	});
+	const cb = document.createElement("input");
+	cb.type = "checkbox";
+	cb.checked = agg === "all";
+	if (agg === "partial") cb.indeterminate = true;
+	cb.title = PST("folderMenuTitle");
+	cb.addEventListener("click", (ev) => {
+		if (ev && ev.stopPropagation) ev.stopPropagation();
+		if (ev && ev.preventDefault) ev.preventDefault();
+		const cur = PSFolderAggState(f.id);
+		PSFolderSetEnabled(f.id, cur !== "all");
+		PSUIRenderAll();
+	});
+	row.appendChild(cb);
+	const arrow = PSEl("span", { width: "14px", textAlign: "center", fontSize: "11px", color: PS_TEXT_DIM, cursor: "pointer", userSelect: "none" }, open ? "▾" : "▸");
+	const toggle = () => { PSUI.folderOpen[f.id] = !open; PSUIListBuild(); };
+	arrow.addEventListener("click", (ev) => { if (ev && ev.stopPropagation) ev.stopPropagation(); toggle(); });
+	row.appendChild(arrow);
+	const nameEl = PSEl("div", { flex: "1", minWidth: "0", fontWeight: "700", fontSize: "13px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }, PSEsc(f.name));
+	nameEl.addEventListener("click", toggle);
+	row.appendChild(nameEl);
+	const total = PSFolderScripts(f.id, true).length;
+	row.appendChild(PSEl("span", { color: PS_TEXT_DIM, fontSize: "11px" }, total ? String(total) : PSEsc(PST("folderEmpty"))));
+	row.appendChild(PSUIMoreBtn(PST("folderMenuTitle"), (btn) => {
+		PSUIMenuOpen(btn, [
+			{ label: PST("newSubFolder"), onClick: () => PSUITextDialogOpen(PST("newSubFolder"), "", (v) => { const nf = PSFolderAdd(f.id, v); if (nf) { PSUI.folderOpen[f.id] = true; PSUIListBuild(); } }) },
+			{ label: PST("renameFolder"), onClick: () => PSUITextDialogOpen(PST("renameFolder"), f.name, (v) => { PSFolderRename(f.id, v); PSUIRenderAll(); }) },
+			{ label: PST("moveTo"), onClick: () => PSUIFolderPickOpen("folder", { folderId: f.id }) },
+			{ label: PST("deleteFolder"), danger: true, onClick: () => { if (confirm(PST("deleteFolderConfirm"))) { PSFolderDelete(f.id); PSUIRenderAll(); } } },
+		]);
+	}));
+	wrap.appendChild(row);
+	if (open) {
+		for (const c of PSFolderChildren(f.id)) wrap.appendChild(PSUIFolderRow(c, depth + 1));
+		for (const sc of PSStore.state.scripts) if (sc.folderId === f.id) wrap.appendChild(PSUIScriptRow(sc, depth + 1));
+	}
+	return wrap;
+}
+
 function PSUIListBuild() {
 	const box = PSUI.listEl;
 	if (!box) return;
 	box.innerHTML = "";
 	const head = PSEl("div", { display: "flex", alignItems: "center", justifyContent: "space-between", padding: "4px 4px 8px", borderBottom: "1px solid " + PS_BORDER, marginBottom: "8px" });
 	head.appendChild(PSEl("span", { fontWeight: "700", fontSize: "15px" }, PSEsc(PST("scriptsHeader"))));
-	head.appendChild(PSEl("span", { color: PS_TEXT_DIM, fontSize: "12px" }, String(PSStore.state.scripts.length)));
+	const right = PSEl("div", { display: "flex", alignItems: "center", gap: "6px" });
+	right.appendChild(PSEl("span", { color: PS_TEXT_DIM, fontSize: "12px" }, String(PSStore.state.scripts.length)));
+	right.appendChild(PSSmallBtn("＋ " + PST("newFolder"), () => {
+		PSUITextDialogOpen(PST("newFolder"), "", (v) => { PSFolderAdd(null, v); PSUIRenderAll(); });
+	}));
+	head.appendChild(right);
 	box.appendChild(head);
 
-	if (!PSStore.state.scripts.length) {
+	const scripts = PSStore.state.scripts;
+	const folders = PSFolders();
+	if (!scripts.length && !folders.length) {
 		box.appendChild(PSEl("div", { color: PS_TEXT_DIM, padding: "12px 6px" }, PSEsc(PST("noScript"))));
 		return;
 	}
 	PSStore.refreshCloudInfo();
-	for (const sc of PSStore.state.scripts) {
-		const selected = sc.id === PSUI.selScriptId;
-		const running = PSActive && PSActive.scriptId === sc.id;
-		const storage = PSScriptStorage(sc);
-		const row = PSEl("div", {
-			display: "flex", alignItems: "center", gap: "6px",
-			padding: "8px 8px", marginBottom: "6px", borderRadius: "8px",
-			background: selected ? "#2c3452" : "#20263a",
-			border: selected ? "1px solid " + PS_ACCENT : "1px solid " + PS_BORDER,
-			cursor: "pointer",
-		});
-		row.title = PSEsc(sc.name);
-		const cb = document.createElement("input");
-		cb.type = "checkbox";
-		cb.checked = sc.enabled !== false;
-		cb.addEventListener("change", () => { PSUpdateScript(sc.id, { enabled: cb.checked }); PSUIRenderAll(); });
-		cb.addEventListener("click", (ev) => { if (ev && ev.stopPropagation) ev.stopPropagation(); });
-		row.appendChild(cb);
-		if (running) row.appendChild(PSEl("span", { color: PS_ACCENT, fontSize: "12px" }, "▶"));
-		const mid = PSEl("div", { flex: "1", minWidth: "0" });
-		const nameEl = PSEl("div", { fontWeight: "600", fontSize: "13px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }, PSEsc(sc.name));
-		const kwEl = PSEl("div", { color: PS_TEXT_DIM, fontSize: "12px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }, PSEsc((sc.keyword || "")));
-		mid.appendChild(nameEl);
-		mid.appendChild(kwEl);
-		if (storage === "local") {
-			mid.appendChild(PSEl("span", { display: "inline-block", marginTop: "3px", padding: "1px 6px", borderRadius: "6px", fontSize: "10px", background: "#5a2c3a", color: "#ffd9d9", border: "1px solid #b05252" }, PSEsc(PST("localOnlyBadge"))));
-		} else if (storage === "bio") {
-			mid.appendChild(PSEl("span", { display: "inline-block", marginTop: "3px", padding: "1px 6px", borderRadius: "6px", fontSize: "10px", background: "#c76d07", color: "#fff7e6", border: "1px solid #e8a64a" }, PSEsc(PST("bioStorageBadge"))));
-		}
-		row.appendChild(mid);
-		row.appendChild(PSEl("span", { color: PS_TEXT_DIM, fontSize: "11px" }, String(sc.nodes.length)));
-		row.addEventListener("click", () => {
-			PSUI.selScriptId = sc.id;
-			PSUI.selNodeId = null;
-			PSUI.selTrigger = false;
-			PSUIRenderAll();
-		});
-		box.appendChild(row);
-	}
+	
+	for (const sc of scripts) if (!sc.folderId || !PSFolderById(sc.folderId)) box.appendChild(PSUIScriptRow(sc, 0));
+	for (const f of PSFolderChildren(null)) if (f.kind !== "hidden") box.appendChild(PSUIFolderRow(f, 0));
 }
 
  
@@ -5341,8 +8105,270 @@ function PSUINodeColor(type) {
 	return m.color;
 }
 
+ 
+
+function PSEntryAdd(sc) {
+	if (!sc) return null;
+	const list = Array.isArray(sc.entries) ? sc.entries.slice() : [];
+	if (!list.length) {
+		
+		list.push({
+			id: PSUid("e"), name: PST("entryName", 1),
+			startNodeId: (sc.nodes[0] && sc.nodes[0].id) ? sc.nodes[0].id : null,
+			triggers: Array.isArray(sc.triggers) ? sc.triggers.slice() : [],
+		});
+	}
+	list.push({ id: PSUid("e"), name: PST("entryName", list.length + 1), startNodeId: null, triggers: [] });
+	PSUpdateScript(sc.id, { entries: list.slice(0, 12), triggers: [] });
+	return list[list.length - 1];
+}
+
+function PSEntryUpdate(sc, entryId, patch) {
+	if (!sc) return;
+	if (!entryId) return;   
+	const list = (Array.isArray(sc.entries) ? sc.entries : []).map((e) => (e.id === entryId ? Object.assign({}, e, patch) : e));
+	PSUpdateScript(sc.id, { entries: list });
+}
+
+function PSEntrySetTriggers(sc, entryId, triggers) {
+	if (!sc) return;
+	if (!entryId) { PSUpdateScript(sc.id, { triggers: triggers }); return; }
+	const list = (Array.isArray(sc.entries) ? sc.entries : []).map((e) => (e.id === entryId ? Object.assign({}, e, { triggers: triggers }) : e));
+	PSUpdateScript(sc.id, { entries: list });
+}
+
+ 
+
+function PSLegacyTriggerInfo(sc) {
+	const mappable = [];
+	if (!sc) return { mappable: mappable, hasLegacy: false };
+	if (sc.keyword) mappable.push({ type: "keyword", text: sc.keyword, mode: sc.matchMode === "exact" ? "exact" : "contains", case: !!sc.caseSensitive, who: sc.triggerWho || "self" });
+	if (sc.roomTrigger) mappable.push({ type: "room" });
+	if (sc.playerTrigger) mappable.push({ type: "player", ids: (Array.isArray(sc.playerTargets) ? sc.playerTargets : []).slice(0, 50) });
+	if (sc.timeTrigger) mappable.push({ type: "time", rules: (Array.isArray(sc.timeRules) ? sc.timeRules : []).map((r) => ({ from: r.from, to: r.to, tz: r.tz || "" })) });
+	if (sc.orgasmTrigger) mappable.push({ type: "orgasm" });
+	if (sc.orgasmDenyTrigger) mappable.push({ type: "orgasm_ruined" });
+	if (sc.interactTrigger) mappable.push({ type: "interact" });
+	if (sc.actionEnabled && String(sc.actionName || "").trim()) mappable.push({ type: "action", name: String(sc.actionName).trim(), group: sc.actionGroup || "any", target: sc.actionTarget || "others" });
+	const hasLegacy = mappable.length > 0 || !!sc.actionEnabled;
+	return { mappable: mappable, hasLegacy: hasLegacy };
+}
+
+ 
+function PSMigrateLegacyTriggers(sc) {
+	if (!sc) return 0;
+	const info = PSLegacyTriggerInfo(sc);
+	if (!info.mappable.length) {
+		PSUpdateScript(sc.id, { legacyPromptDone: true });
+		return 0;
+	}
+	const start = (Array.isArray(sc.nodes) && sc.nodes.length) ? sc.nodes[0].id : null;
+	const entry = { id: PSUid("e"), name: PST("legacyEntryName"), startNodeId: start, triggers: info.mappable };
+	const list = (Array.isArray(sc.entries) ? sc.entries.slice() : []).concat([entry]);
+	PSUpdateScript(sc.id, {
+		entries: list,
+		keyword: "", roomTrigger: false, playerTrigger: false, timeTrigger: false, actionEnabled: false,
+		orgasmTrigger: false, orgasmDenyTrigger: false, interactTrigger: false,
+		legacyPromptDone: true,
+	});
+	return info.mappable.length;
+}
+
+ 
+function PSUILegacyMaybePrompt(sc) {
+	if (!sc || sc.legacyPromptDone) return;
+	if (Array.isArray(sc.entries) && sc.entries.length) return;
+	const info = PSLegacyTriggerInfo(sc);
+	if (!info.hasLegacy) return;
+	PSUI.promptedLegacy = PSUI.promptedLegacy || new Set();
+	if (PSUI.promptedLegacy.has(sc.id)) return;
+	PSUI.promptedLegacy.add(sc.id);
+	PSUILegacyPromptOpen(sc, info);
+}
+
+function PSUILegacyPromptOpen(sc, info) {
+	if (!sc || typeof document === "undefined" || !document.body) return;
+	const overlay = PSEl("div", {
+		position: "fixed", inset: "0", background: "rgba(0,0,0,0.6)", zIndex: "100001",
+		display: "flex", alignItems: "center", justifyContent: "center",
+	});
+	const box = PSEl("div", {
+		background: "#20263a", border: "1px solid " + PS_BORDER, borderRadius: "10px",
+		padding: "14px", width: "min(92vw, 460px)", color: "#ffffff", fontFamily: "sans-serif",
+		boxShadow: "0 8px 30px rgba(0,0,0,0.5)", lineHeight: "1.6",
+	});
+	const close = () => { try { document.body.removeChild(overlay); } catch (e) {   } };
+	box.appendChild(PSEl("div", { fontSize: "16px", fontWeight: "700", marginBottom: "8px" }, PSEsc(PST("legacyPromptTitle"))));
+	box.appendChild(PSEl("div", { fontSize: "13px", color: "#d8dcf0", whiteSpace: "pre-line", marginBottom: "10px" }, PSEsc(PST("legacyPromptBody"))));
+	if (!info.mappable.length) {
+		box.appendChild(PSEl("div", { fontSize: "12px", color: PS_TEXT_DIM, marginBottom: "10px" }, PSEsc(PST("legacyPromptNone"))));
+	} else {
+		box.appendChild(PSEl("div", { fontSize: "12px", color: "#9fd8a0", marginBottom: "10px" }, PSEsc(PST("legacyPromptMappable", info.mappable.length))));
+	}
+	const btns = PSEl("div", { display: "flex", gap: "8px", justifyContent: "flex-end" });
+	const later = PSEl("button", { padding: "8px 12px", background: "#3a4257", color: "#fff", border: "0", borderRadius: "8px", cursor: "pointer", fontSize: "13px" }, PSEsc(PST("legacyPromptLater")));
+	later.addEventListener("click", close);
+	const keep = PSEl("button", { padding: "8px 12px", background: "#4a5568", color: "#fff", border: "0", borderRadius: "8px", cursor: "pointer", fontSize: "13px" }, PSEsc(PST("legacyPromptKeep")));
+	keep.addEventListener("click", () => { PSUpdateScript(sc.id, { legacyPromptDone: true }); close(); PSUIRenderAll(); });
+	btns.appendChild(later);
+	btns.appendChild(keep);
+	if (info.mappable.length) {
+		const mig = PSEl("button", { padding: "8px 12px", background: "#4ea1ff", color: "#10141f", border: "0", borderRadius: "8px", cursor: "pointer", fontSize: "13px", fontWeight: "700" }, PSEsc(PST("legacyPromptMigrate", info.mappable.length)));
+		mig.addEventListener("click", () => { PSMigrateLegacyTriggers(sc); close(); PSUIRenderAll(); });
+		btns.appendChild(mig);
+	}
+	box.appendChild(btns);
+	overlay.appendChild(box);
+	overlay.addEventListener("click", (ev) => { if (ev && ev.target === overlay) close(); });
+	try { document.body.appendChild(overlay); } catch (e) {   }
+}
+
+ 
+function PSTriggerLabel(t) {
+	if (!t || typeof t !== "object") return "";
+	const names = {
+		item_prop: PST("trigItemProp"), gag_sensitivity: PST("trigGagSensitivity"),
+		gag_inflate: PST("trigGagInflate"), gag_deflate: PST("trigGagDeflate"), gag_module: PST("trigGagModule"),
+		wear: PST("trigWear"), remove: PST("trigRemove"), duration: PST("trigDuration"), script: PST("trigScript"),
+		keyword: PST("trigKeyword"), room: PST("trigRoom"), player: PST("trigPlayer"), time: PST("trigTime"), action: PST("trigAction"),
+	};
+	let s = names[t.type] || String(t.type || "");
+	const parts = [];
+	if (t.asset) parts.push(t.asset);
+	if (t.field) parts.push(t.field);
+	if (t.direction === "up") parts.push("↑");
+	else if (t.direction === "down") parts.push("↓");
+	if (t.from !== undefined) parts.push(String(t.from) + "→");
+	if (t.to !== undefined) parts.push("→" + String(t.to));
+	if (t.min !== undefined) parts.push("≥" + String(t.min) + "s");
+	if (t.scriptId) {
+		const ts = PSFindScript(t.scriptId);
+		parts.push(ts ? ts.name : t.scriptId);
+	}
+	if (t.type === "keyword" && t.text) parts.push(String(t.text));
+	if (t.type === "player" && Array.isArray(t.ids) && t.ids.length) parts.push(t.ids.join("/"));
+	if (t.type === "time" && Array.isArray(t.rules)) parts.push(t.rules.map((r) => String(r.from) + "-" + String(r.to)).join(", "));
+	if (t.type === "action" && t.name) parts.push(String(t.name));
+	return s + (parts.length ? "：" + parts.join(" ") : "");
+}
+
+ 
+function PSUITriggerDialog(sc, entryId) {
+	if (!sc) return;
+	const en = entryId ? (Array.isArray(sc.entries) ? sc.entries.find((e) => e.id === entryId) : null) : null;
+	const enTriggers = en ? en.triggers : (Array.isArray(sc.triggers) ? sc.triggers : []);
+	const overlay = PSEl("div", {
+		position: "fixed", inset: "0", background: "rgba(0,0,0,0.6)", zIndex: "100000",
+		display: "flex", alignItems: "center", justifyContent: "center",
+	});
+	const box = PSEl("div", {
+		background: "#20263a", border: "1px solid " + PS_BORDER, borderRadius: "10px",
+		padding: "14px", width: "min(92vw, 460px)", maxHeight: "86vh", overflowY: "auto",
+		color: "#ffffff", fontFamily: "sans-serif", boxShadow: "0 8px 30px rgba(0,0,0,0.5)",
+	});
+	box.appendChild(PSEl("div", { fontSize: "16px", fontWeight: "700", marginBottom: "10px" }, PSEsc(PST("triggerAdd"))));
+	const close = () => { try { document.body.removeChild(overlay); } catch (e) {   } };
+
+	const typeSel = PSUISelect("item_prop", [
+		'<option value="item_prop">' + PSEsc(PST("trigItemProp")) + "</option>",
+		'<option value="gag_sensitivity">' + PSEsc(PST("trigGagSensitivity")) + "</option>",
+		'<option value="gag_inflate">' + PSEsc(PST("trigGagInflate")) + "</option>",
+		'<option value="gag_deflate">' + PSEsc(PST("trigGagDeflate")) + "</option>",
+		'<option value="gag_module">' + PSEsc(PST("trigGagModule")) + "</option>",
+		'<option value="wear">' + PSEsc(PST("trigWear")) + "</option>",
+		'<option value="remove">' + PSEsc(PST("trigRemove")) + "</option>",
+		'<option value="duration">' + PSEsc(PST("trigDuration")) + "</option>",
+		'<option value="script">' + PSEsc(PST("trigScript")) + "</option>",
+		'<option value="keyword">' + PSEsc(PST("trigKeyword")) + "</option>",
+		'<option value="room">' + PSEsc(PST("trigRoom")) + "</option>",
+		'<option value="player">' + PSEsc(PST("trigPlayer")) + "</option>",
+		'<option value="time">' + PSEsc(PST("trigTime")) + "</option>",
+		'<option value="action">' + PSEsc(PST("trigAction")) + "</option>",
+	].join(""), () => {});
+	box.appendChild(PSUIEditorRow(PST("triggerType"), typeSel));
+
+	const assetInp = PSUIInput("", () => {});
+	box.appendChild(PSUIEditorRow(PST("triggerAsset"), assetInp));
+	const fieldInp = PSUIInput("", () => {});
+	box.appendChild(PSUIEditorRow(PST("triggerField"), fieldInp));
+	const kwInp = PSUIInput("", () => {}, { placeholder: PST("trigKeyword") });
+	box.appendChild(PSUIEditorRow(PST("trigKeywordText"), kwInp));
+	const kwModeSel = PSUISelect("contains", [
+		'<option value="contains">' + PSEsc(PST("keywordContains")) + "</option>",
+		'<option value="exact">' + PSEsc(PST("keywordExact")) + "</option>",
+	].join(""), () => {});
+	box.appendChild(PSUIEditorRow(PST("triggerMode"), kwModeSel));
+	const idsInp = PSUIInput("", () => {}, { placeholder: PST("trigPlayerIdsPh") });
+	box.appendChild(PSUIEditorRow(PST("trigPlayerIds"), idsInp));
+	const timeInp = PSUIInput("", () => {}, { placeholder: PST("trigTimePh") });
+	box.appendChild(PSUIEditorRow(PST("trigTimeRules"), timeInp));
+	const actNameInp = PSUIInput("", () => {}, { placeholder: PST("trigAction") });
+	box.appendChild(PSUIEditorRow(PST("trigActionName"), actNameInp));
+	const actGroupInp = PSUIInput("any", () => {}, { placeholder: "any" });
+	box.appendChild(PSUIEditorRow(PST("trigActionGroup"), actGroupInp));
+	const actTargetSel = PSUISelect("others", [
+		'<option value="others">' + PSEsc(PST("whoOthers")) + "</option>",
+		'<option value="self">' + PSEsc(PST("whoSelf")) + "</option>",
+	].join(""), () => {});
+	box.appendChild(PSUIEditorRow(PST("trigActionTarget"), actTargetSel));
+	const dirSel = PSUISelect("", [
+		'<option value="">' + PSEsc(PST("triggerDirAny")) + "</option>",
+		'<option value="up">' + PSEsc(PST("triggerDirUp")) + "</option>",
+		'<option value="down">' + PSEsc(PST("triggerDirDown")) + "</option>",
+	].join(""), () => {});
+	box.appendChild(PSUIEditorRow(PST("triggerDirection"), dirSel));
+	const fromInp = PSUIInput("", () => {}, { type: "number" });
+	box.appendChild(PSUIEditorRow(PST("triggerFrom"), fromInp));
+	const toInp = PSUIInput("", () => {}, { type: "number" });
+	box.appendChild(PSUIEditorRow(PST("triggerTo"), toInp));
+	const minInp = PSUIInput("", () => {}, { type: "number" });
+	box.appendChild(PSUIEditorRow(PST("triggerMin"), minInp));
+	const others = (PSStore.state.scripts || []).filter((s) => s.id !== sc.id);
+	const scriptSel = PSUISelect("", ['<option value="">' + PSEsc(PST("callPickNone")) + "</option>"].concat(
+		others.map((s) => '<option value="' + PSEsc(s.id) + '">' + PSEsc(s.name) + "</option>")
+	).join(""), () => {});
+	box.appendChild(PSUIEditorRow(PST("triggerScript"), scriptSel));
+	box.appendChild(PSEl("div", { fontSize: "12px", color: PS_TEXT_DIM, lineHeight: "1.5", margin: "4px 0 8px" }, PSEsc(PST("triggerHint"))));
+
+	const btns = PSEl("div", { display: "flex", gap: "8px", justifyContent: "flex-end" });
+	const cancel = PSEl("button", { padding: "8px 12px", background: "#3a4257", color: "#fff", border: "0", borderRadius: "8px", cursor: "pointer", fontSize: "13px" }, PSEsc(PST("cancelBtn")));
+	cancel.addEventListener("click", close);
+	const ok = PSEl("button", { padding: "8px 12px", background: "#4ea1ff", color: "#10141f", border: "0", borderRadius: "8px", cursor: "pointer", fontSize: "13px", fontWeight: "700" }, PSEsc(PST("triggerSave")));
+	ok.addEventListener("click", () => {
+		const t = { type: typeSel.value };
+		const asset = String(assetInp.value || "").trim();
+		const field = String(fieldInp.value || "").trim();
+		if (asset) t.asset = asset;
+		if (field) t.field = field;
+		if (dirSel.value) t.direction = dirSel.value;
+		if (String(fromInp.value || "") !== "") t.from = Number(fromInp.value) || 0;
+		if (String(toInp.value || "") !== "") t.to = Number(toInp.value) || 0;
+		if (typeSel.value === "duration") t.min = Math.max(0, Math.floor(Number(minInp.value) || 0));
+		if (typeSel.value === "script" && scriptSel.value) t.scriptId = scriptSel.value;
+		if (typeSel.value === "keyword") { t.text = String(kwInp.value || "").slice(0, 32); t.mode = kwModeSel.value === "exact" ? "exact" : "contains"; t.who = "self"; }
+		if (typeSel.value === "action") { t.name = String(actNameInp.value || "").slice(0, 64); t.group = String(actGroupInp.value || "any").slice(0, 64); t.target = actTargetSel.value === "self" ? "self" : "others"; }
+		if (typeSel.value === "player") { t.ids = String(idsInp.value || "").split(/[^0-9]+/).map((x) => parseInt(x, 10)).filter((n) => Number.isInteger(n) && n > 0).slice(0, 50); }
+		if (typeSel.value === "time") {
+			t.rules = String(timeInp.value || "").split(";").map((s) => s.trim()).filter(Boolean).map((s) => {
+				const m = s.split("-");
+				return { from: (m[0] || "").trim(), to: (m[1] || "").trim(), tz: "" };
+			}).filter((r) => r.from && r.to);
+		}
+		const list = (Array.isArray(enTriggers) ? enTriggers : []).concat([t]);
+		PSEntrySetTriggers(sc, entryId || "", list);
+		close();
+		PSUIRenderAll();
+	});
+	btns.appendChild(cancel);
+	btns.appendChild(ok);
+	box.appendChild(btns);
+	overlay.appendChild(box);
+	overlay.addEventListener("click", (ev) => { if (ev && ev.target === overlay) close(); });
+	try { document.body.appendChild(overlay); } catch (e) {   }
+}
+
 function PSUITypeLabel(type) {
-	return PST({ chat: "typeChat", rp: "typeRp", narr: "typeNarr", action: "typeAction", leave: "typeLeave", outfit: "typeOutfit", judge: "typeJudge" }[type] || "typeChat");
+	return PST({ chat: "typeChat", rp: "typeRp", narr: "typeNarr", action: "typeAction", leave: "typeLeave", outfit: "typeOutfit", judge: "typeJudge", call: "typeCall", var: "typeVar" }[type] || "typeChat");
 }
 
 function PSUIDelayText(delay) {
@@ -5367,6 +8393,449 @@ function PSUIOutgoingLine(sc, n, port) {
 	return el;
 }
 
+ 
+
+ 
+
+const PS_CARD_W = 200;
+const PS_CARD_H = 56;
+const PS_ENTRY_W = 150;
+const PS_ENTRY_H = 50;
+
+function PSUINodeXY(n, idx) {
+	if (Number.isFinite(Number(n.nx)) && Number.isFinite(Number(n.ny))) return { x: Number(n.nx), y: Number(n.ny) };
+	return { x: 260 + (idx % 3) * 240, y: 40 + Math.floor(idx / 3) * 150 };
+}
+
+function PSUIEntryXY(en, idx) {
+	if (Number.isFinite(Number(en.ex)) && Number.isFinite(Number(en.ey))) return { x: Number(en.ex), y: Number(en.ey) };
+	return { x: 20, y: 40 + idx * 130 };
+}
+
+function PSUIAutoLayout() {
+	const sc = PSFindScript(PSUI.selScriptId);
+	if (!sc) return;
+	sc.nodes.forEach((n, i) => {
+		n.nx = 260 + (i % 3) * 240;
+		n.ny = 40 + Math.floor(i / 3) * 150;
+	});
+	(sc.entries || []).forEach((e, i) => { e.ex = 20; e.ey = 40 + i * 130; });
+	PSStore.requestSave();
+}
+
+function PSUIWire(inner, x1, y1, x2, y2, color, dashed, title, onClick) {
+	const dx = x2 - x1;
+	const dy = y2 - y1;
+	const len = Math.max(1, Math.sqrt(dx * dx + dy * dy));
+	const ang = Math.atan2(dy, dx) * 180 / Math.PI;
+	const line = PSEl("div", {
+		position: "absolute", left: x1 + "px", top: y1 + "px", width: len + "px", height: "3px",
+		background: color, transformOrigin: "0 0", transform: "rotate(" + ang + "deg)",
+		opacity: dashed ? "0.55" : "0.9", cursor: onClick ? "pointer" : "default", zIndex: "1",
+	});
+	if (dashed) line.style.backgroundImage = "linear-gradient(90deg, " + color + " 50%, transparent 50%)";
+	if (title) line.title = title;
+	if (onClick) line.addEventListener("click", onClick);
+	inner.appendChild(line);
+	return line;
+}
+
+function PSUIHistoryPush(sc) {
+	if (!sc) return;
+	PSUI.undoStack = PSUI.undoStack || [];
+	PSUI.redoStack = PSUI.redoStack || [];
+	PSUI.undoStack.push(JSON.stringify({ nodes: sc.nodes, entries: sc.entries || [] }));
+	if (PSUI.undoStack.length > 50) PSUI.undoStack.shift();
+	PSUI.redoStack.length = 0;
+}
+
+function PSUIHistoryStep(sc, redo) {
+	const from = redo ? PSUI.redoStack : PSUI.undoStack;
+	const to = redo ? PSUI.undoStack : PSUI.redoStack;
+	if (!sc || !from || !from.length) return false;
+	to.push(JSON.stringify({ nodes: sc.nodes, entries: sc.entries || [] }));
+	const snap = JSON.parse(from.pop());
+	sc.nodes = snap.nodes;
+	sc.entries = snap.entries;
+	PSStore.requestSave();
+	return true;
+}
+
+ 
+function PSUIFindCard(ev) {
+	let el = ev && ev.target;
+	while (el && el.getAttribute) {
+		const nid = el.getAttribute("data-node-id");
+		if (nid) return { type: "node", id: nid };
+		const eid = el.getAttribute("data-entry-id");
+		if (eid !== null && eid !== undefined && el.getAttribute("data-entry-id") !== "") return { type: "entry", id: eid };
+		el = el.parentElement;
+	}
+	return null;
+}
+
+function PSUIConnect(sc, kind, fromId, toId) {
+	if (!sc || !fromId || !toId || fromId === toId) return false;
+	PSUIHistoryPush(sc);
+	if (kind === "entry") {
+		const list = (sc.entries || []).map((e) => (e.id === fromId ? Object.assign({}, e, { startNodeId: toId }) : e));
+		PSUpdateScript(sc.id, { entries: list });
+		return true;
+	}
+	if (kind === "extra") {
+		const n = sc.nodes.find((x) => x.id === fromId);
+		if (!n) return false;
+		const cur = (Array.isArray(n.extraIds) ? n.extraIds : []).filter((x) => x !== toId);
+		cur.push(toId);
+		PSUpdateNode(sc.id, fromId, { extraIds: cur.slice(0, 8) });
+		return true;
+	}
+	const field = ({ out: "nextId", yes: "yesId", no: "noId", else: "elseId", gt: "varGtId", lt: "varLtId", eq: "varEqId" })[kind];
+	if (!field) return false;
+	const patch = {};
+	patch[field] = toId;
+	PSUpdateNode(sc.id, fromId, patch);
+	return true;
+}
+
+function PSUIDisconnect(sc, kind, fromId, extraId) {
+	if (!sc) return false;
+	PSUIHistoryPush(sc);
+	if (kind === "extra") {
+		const n = sc.nodes.find((x) => x.id === fromId);
+		if (!n) return false;
+		PSUpdateNode(sc.id, fromId, { extraIds: (n.extraIds || []).filter((x) => x !== extraId) });
+		return true;
+	}
+	const field = ({ out: "nextId", yes: "yesId", no: "noId", else: "elseId", gt: "varGtId", lt: "varLtId", eq: "varEqId" })[kind];
+	if (!field) return false;
+	const patch = {};
+	patch[field] = null;
+	PSUpdateNode(sc.id, fromId, patch);
+	return true;
+}
+
+function PSUICanvasBuild(box, sc) {
+	const view = PSUI.canvasView || (PSUI.canvasView = { px: 0, py: 0, scale: 1 });
+	if (!PSUI.selSet) PSUI.selSet = new Set();
+	const wrap = PSEl("div", {
+		position: "relative", width: "100%", height: "560px", overflow: "hidden",
+		background: "#10141f", border: "1px solid " + PS_BORDER, borderRadius: "8px",
+	});
+	const inner = PSEl("div", {
+		position: "relative", width: "1600px", height: "1100px",
+		transform: "translate(" + view.px + "px," + view.py + "px) scale(" + view.scale + ")", transformOrigin: "0 0",
+	});
+	wrap.appendChild(inner);
+
+	
+	const bar = PSEl("div", { position: "absolute", top: "6px", right: "6px", display: "flex", gap: "6px", zIndex: "20" });
+	const mkBtn = (label, fn) => {
+		const b = PSEl("button", { padding: "4px 8px", fontSize: "12px", fontFamily: "sans-serif", background: "#2c3350", color: "#fff", border: "1px solid " + PS_BORDER, borderRadius: "6px", cursor: "pointer" }, label);
+		b.addEventListener("click", fn);
+		return b;
+	};
+	bar.appendChild(mkBtn(PST("undo"), () => { if (PSUIHistoryStep(sc, false)) PSUIRenderAll(); }));
+	bar.appendChild(mkBtn(PST("redo"), () => { if (PSUIHistoryStep(sc, true)) PSUIRenderAll(); }));
+	if (PSUI.selSet.size) bar.appendChild(mkBtn(PST("deleteSelected", PSUI.selSet.size), () => {
+		for (const id of Array.from(PSUI.selSet)) PSDeleteNode(sc.id, id);
+		PSUI.selSet.clear();
+		PSUIRenderAll();
+	}));
+	wrap.appendChild(bar);
+
+	const byId = new Map(sc.nodes.map((n) => [n.id, n]));
+	const pos = new Map();
+	sc.nodes.forEach((n, i) => pos.set(n.id, PSUINodeXY(n, i)));
+
+	
+	const entries = PSEntriesOf(sc);
+	const entryPos = new Map();
+	entries.forEach((en, i) => entryPos.set(en.id || ("@default" + i), PSUIEntryXY(en, i)));
+
+	
+	sc.nodes.forEach((n) => {
+		const a = pos.get(n.id);
+		const link = (id, field, color, dashed) => {
+			const t = id ? byId.get(id) : null;
+			if (!t) return;
+			const b = pos.get(t.id);
+			PSUIWire(inner, a.x + PS_CARD_W / 2, a.y + PS_CARD_H, b.x + PS_CARD_W / 2, b.y, color, dashed,
+				PST("wireDeleteHint"), () => { PSUIDisconnect(sc, field, n.id); PSUIRenderAll(); });
+		};
+		link(n.nextId, "out", "#4ea1ff", false);
+		link(n.yesId, "yes", "#7ee0c8", false);
+		link(n.noId, "no", "#f08080", false);
+		link(n.elseId, "else", "#f0b3ff", false);
+		link(n.varGtId, "gt", "#7ee0c8", false);
+		link(n.varLtId, "lt", "#f08080", false);
+		link(n.varEqId, "eq", "#f0b3ff", false);
+		if (Array.isArray(n.extraIds)) for (const id of n.extraIds) {
+			const t = byId.get(id);
+			if (!t) continue;
+			const b = pos.get(t.id);
+			PSUIWire(inner, a.x + PS_CARD_W, a.y + PS_CARD_H - 16, b.x, b.y + PS_CARD_H / 2, "#8fd3ff", true,
+				PST("wireDeleteHint"), () => { PSUIDisconnect(sc, "extra", n.id, id); PSUIRenderAll(); });
+		}
+	});
+	entries.forEach((en) => {
+		const key = en.id || ("@default");
+		const a = entryPos.get(key) || entryPos.get("@default0");
+		const startId = en.startNodeId || (sc.nodes[0] && sc.nodes[0].id) || null;
+		const t = startId ? byId.get(startId) : null;
+		if (!t) return;
+		const b = pos.get(t.id);
+		PSUIWire(inner, a.x + PS_ENTRY_W, a.y + PS_ENTRY_H / 2, b.x, b.y + PS_CARD_H / 2, "#3f8f86", false, "", null);
+	});
+
+	
+	entries.forEach((en, i) => {
+		const key = en.id || "@default";
+		const p = entryPos.get(key) || entryPos.get("@default0");
+		const isDefault = !en.id;
+		const card = PSEl("div", {
+			position: "absolute", left: p.x + "px", top: p.y + "px", width: PS_ENTRY_W + "px", height: PS_ENTRY_H + "px",
+			padding: "6px 8px", boxSizing: "border-box", background: "#17302e",
+			border: "1px solid #3f8f86", borderRadius: "8px", color: "#d9f5ef", fontFamily: "sans-serif",
+			fontSize: "12px", cursor: "pointer", zIndex: "3",
+		});
+		card.setAttribute("data-entry-id", en.id || "@default");
+		card.appendChild(PSEl("div", { fontSize: "12px", whiteSpace: "nowrap" }, PSEsc("▶ " + (en.name || PST("entryName", i + 1)) + (isDefault ? "（默认）" : "") + " · " + (en.triggers || []).length)));
+		card.addEventListener("click", () => { PSUI.selTrigger = true; PSUI.selNodeId = null; PSUIRenderAll(); });
+		if (!isDefault) {
+			const port = PSEl("div", {
+				position: "absolute", right: "-6px", top: (PS_ENTRY_H / 2 - 6) + "px", width: "12px", height: "12px",
+				borderRadius: "50%", background: "#3f8f86", border: "1px solid #0b0e14", cursor: "crosshair", zIndex: "6",
+			});
+			port.addEventListener("mousedown", (ev) => PSUIBeginLink(ev, "entry", en.id, p.x + PS_ENTRY_W, p.y + PS_ENTRY_H / 2, "#3f8f86", inner, view));
+			card.appendChild(port);
+		}
+		inner.appendChild(card);
+	});
+
+	
+	sc.nodes.forEach((n, i) => {
+		const p = pos.get(n.id);
+		const selected = n.id === PSUI.selNodeId || (PSUI.selSet && PSUI.selSet.has(n.id));
+		const card = PSEl("div", {
+			position: "absolute", left: p.x + "px", top: p.y + "px", width: PS_CARD_W + "px",
+			minHeight: PS_CARD_H + "px", padding: "6px 8px", boxSizing: "border-box",
+			background: selected ? "#2c3452" : "#1a2134",
+			border: "1px solid " + (selected ? PS_ACCENT : PS_BORDER), borderRadius: "8px",
+			color: "#fff", fontFamily: "sans-serif", cursor: "move", userSelect: "none", zIndex: "2",
+		});
+		card.setAttribute("data-node-id", n.id);
+		card.appendChild(PSEl("div", { fontSize: "11px", color: PSUINodeColor(n.type), marginBottom: "2px" }, PSEsc(PSUITypeLabel(n.type))));
+		let body = "";
+		if (n.type === "var") {
+			const cur = PSVarGet(n.varName, null, sc, n.varScope || "script");
+			body = (n.varOp || "set") + " " + (n.varName || "?") + " = " + cur;
+		} else if (n.type === "call") {
+			const t = n.callScriptId ? PSFindScript(n.callScriptId) : null;
+			body = (n.callMode || "parallel") + " → " + (t ? t.name : "?");
+		} else {
+			body = String(n.text || "").slice(0, 24) || "（空）";
+		}
+		card.appendChild(PSEl("div", { fontSize: "12px", lineHeight: "1.4", wordBreak: "break-all" }, PSEsc(body)));
+
+		
+		const out = PSEl("div", {
+			position: "absolute", left: (PS_CARD_W / 2 - 6) + "px", bottom: "-6px", width: "12px", height: "12px",
+			borderRadius: "50%", background: "#4ea1ff", border: "1px solid #0b0e14", cursor: "crosshair", zIndex: "6",
+		});
+		out.addEventListener("mousedown", (ev) => PSUIBeginLink(ev, "out", n.id, p.x + PS_CARD_W / 2, p.y + PS_CARD_H, "#4ea1ff", inner, view));
+		card.appendChild(out);
+		
+		const ex = PSEl("div", {
+			position: "absolute", right: "-6px", bottom: "6px", width: "12px", height: "12px",
+			borderRadius: "50%", background: "#8fd3ff", border: "1px solid #0b0e14", cursor: "crosshair", zIndex: "6",
+		});
+		ex.addEventListener("mousedown", (ev) => PSUIBeginLink(ev, "extra", n.id, p.x + PS_CARD_W, p.y + PS_CARD_H - 16, "#8fd3ff", inner, view));
+		card.appendChild(ex);
+		
+		const branches = [];
+		if (n.type === "judge") {
+			branches.push(["yes", n.yesId, "#7ee0c8"], ["no", n.noId, "#f08080"], ["else", n.elseId, "#f0b3ff"]);
+			if (n.judgeType === "var") branches.push(["gt", n.varGtId, "#7ee0c8"], ["lt", n.varLtId, "#f08080"], ["eq", n.varEqId, "#f0b3ff"]);
+		}
+		branches.forEach((b, bi) => {
+			const dot = PSEl("div", {
+				position: "absolute", right: "-6px", top: (10 + bi * 14) + "px", width: "12px", height: "12px",
+				borderRadius: "50%", background: b[2], border: "1px solid #0b0e14", cursor: "crosshair", zIndex: "6",
+			});
+			dot.addEventListener("mousedown", (ev) => PSUIBeginLink(ev, b[0], n.id, p.x + PS_CARD_W, p.y + 16 + bi * 14, b[2], inner, view));
+			card.appendChild(dot);
+		});
+
+		
+		let drag = null;
+		card.addEventListener("mousedown", (ev) => {
+			if (!ev || ev.button === 2) return;
+			drag = { sx: ev.clientX || 0, sy: ev.clientY || 0, ox: p.x, oy: p.y };
+			if (ev.preventDefault) ev.preventDefault();
+		});
+		const onMove = (ev) => {
+			if (!drag) return;
+			const nx = Math.max(0, drag.ox + ((ev.clientX || 0) - drag.sx) / view.scale);
+			const ny = Math.max(0, drag.oy + ((ev.clientY || 0) - drag.sy) / view.scale);
+			card.style.left = nx + "px";
+			card.style.top = ny + "px";
+			drag.nx = nx; drag.ny = ny;
+		};
+		const onUp = () => {
+			if (!drag) return;
+			if (drag.nx !== undefined) {
+				PSUIHistoryPush(sc);
+				PSUpdateNode(sc.id, n.id, { nx: Math.round(drag.nx), ny: Math.round(drag.ny) });
+			}
+			drag = null;
+			PSUIRenderAll();
+		};
+		if (typeof document !== "undefined") {
+			document.addEventListener("mousemove", onMove);
+			document.addEventListener("mouseup", onUp);
+		}
+		card.addEventListener("click", (ev) => {
+			if (drag && drag.nx !== undefined) return;
+			PSUI.selNodeId = n.id;
+			PSUI.selTrigger = false;
+			PSUIRenderAll();
+		});
+		inner.appendChild(card);
+	});
+
+	
+	let pan = null;
+	let boxSel = null;
+	wrap.addEventListener("mousedown", (ev) => {
+		if (!ev) return;
+		const blank = ev.target === wrap || ev.target === inner;
+		if (!blank) return;
+		if (ev.shiftKey) {
+			boxSel = { sx: ev.clientX || 0, sy: ev.clientY || 0, rect: null };
+		} else {
+			pan = { sx: ev.clientX || 0, sy: ev.clientY || 0, ox: view.px, oy: view.py };
+		}
+	});
+	if (typeof document !== "undefined") {
+		document.addEventListener("mousemove", (ev) => {
+			if (pan) {
+				view.px = pan.ox + ((ev.clientX || 0) - pan.sx);
+				view.py = pan.oy + ((ev.clientY || 0) - pan.sy);
+				inner.style.transform = "translate(" + view.px + "px," + view.py + "px) scale(" + view.scale + ")";
+			}
+			if (boxSel) {
+				const dx = (ev.clientX || 0) - boxSel.sx;
+				const dy = (ev.clientY || 0) - boxSel.sy;
+				if (!boxSel.rect) {
+					boxSel.rect = PSEl("div", { position: "fixed", border: "1px dashed #4ea1ff", background: "rgba(78,161,255,0.12)", zIndex: "50", pointerEvents: "none" });
+					if (document.body) document.body.appendChild(boxSel.rect);
+				}
+				const r = boxSel.rect;
+				r.style.left = Math.min(boxSel.sx, ev.clientX || 0) + "px";
+				r.style.top = Math.min(boxSel.sy, ev.clientY || 0) + "px";
+				r.style.width = Math.abs(dx) + "px";
+				r.style.height = Math.abs(dy) + "px";
+				boxSel.rectX2 = ev.clientX || 0;
+				boxSel.rectY2 = ev.clientY || 0;
+			}
+		});
+		document.addEventListener("mouseup", (ev) => {
+			pan = null;
+			if (boxSel && boxSel.rect) {
+				const x1 = Math.min(boxSel.sx, boxSel.rectX2 || boxSel.sx);
+				const y1 = Math.min(boxSel.sy, boxSel.rectY2 || boxSel.sy);
+				const x2 = Math.max(boxSel.sx, boxSel.rectX2 || boxSel.sx);
+				const y2 = Math.max(boxSel.sy, boxSel.rectY2 || boxSel.sy);
+				try { if (document.body && boxSel.rect.parentElement) document.body.removeChild(boxSel.rect); } catch (e) {   }
+				const wx1 = (x1 - view.px) / view.scale;
+				const wy1 = (y1 - view.py) / view.scale;
+				const wx2 = (x2 - view.px) / view.scale;
+				const wy2 = (y2 - view.py) / view.scale;
+				PSUI.selSet = new Set();
+				for (const n of sc.nodes) {
+					const np = pos.get(n.id);
+					if (np.x + PS_CARD_W >= wx1 && np.x <= wx2 && np.y + PS_CARD_H >= wy1 && np.y <= wy2) PSUI.selSet.add(n.id);
+				}
+				PSUIRenderAll();
+			}
+			boxSel = null;
+		});
+	}
+	wrap.addEventListener("wheel", (ev) => {
+		if (!ev || !ev.deltaY) return;
+		view.scale = Math.max(0.4, Math.min(2, view.scale + (ev.deltaY > 0 ? -0.1 : 0.1)));
+		inner.style.transform = "translate(" + view.px + "px," + view.py + "px) scale(" + view.scale + ")";
+		if (ev.preventDefault) ev.preventDefault();
+	});
+
+	
+	const mini = PSEl("div", {
+		position: "absolute", right: "8px", bottom: "8px", width: "150px", height: "100px",
+		background: "rgba(16,20,31,0.85)", border: "1px solid " + PS_BORDER, borderRadius: "6px", zIndex: "10", overflow: "hidden",
+	});
+	let maxX = 800, maxY = 600;
+	for (const p of pos.values()) { maxX = Math.max(maxX, p.x + PS_CARD_W + 40); maxY = Math.max(maxY, p.y + PS_CARD_H + 40); }
+	for (const [id, p] of pos) {
+		const dot = PSEl("div", {
+			position: "absolute", left: Math.round(p.x / maxX * 150) + "px", top: Math.round(p.y / maxY * 100) + "px",
+			width: "4px", height: "3px", background: "#4ea1ff",
+		});
+		if (PSUI.selNodeId === id) dot.style.background = "#ffffff";
+		mini.appendChild(dot);
+	}
+	wrap.appendChild(mini);
+	box.appendChild(wrap);
+}
+
+ 
+function PSUIBeginLink(ev, kind, fromId, x1, y1, color, inner, view) {
+	if (!ev) return;
+	if (ev.stopPropagation) ev.stopPropagation();
+	if (ev.preventDefault) ev.preventDefault();
+	PSUI.linkDrag = { kind: kind, fromId: fromId, x1: x1, y1: y1, sx: ev.clientX || 0, sy: ev.clientY || 0, color: color };
+	const line = PSEl("div", {
+		position: "absolute", left: x1 + "px", top: y1 + "px", height: "2px", width: "1px",
+		background: color, opacity: "0.9", pointerEvents: "none", zIndex: "40", transformOrigin: "0 0",
+	});
+	PSUI.linkDrag.line = line;
+	inner.appendChild(line);
+	const onMove = (e) => {
+		const d = PSUI.linkDrag;
+		if (!d || !d.line) return;
+		const x2 = d.x1 + ((e.clientX || 0) - d.sx) / (view ? view.scale : 1);
+		const y2 = d.y1 + ((e.clientY || 0) - d.sy) / (view ? view.scale : 1);
+		const dx = x2 - d.x1;
+		const dy = y2 - d.y1;
+		d.line.style.width = Math.max(1, Math.sqrt(dx * dx + dy * dy)) + "px";
+		d.line.style.transform = "rotate(" + (Math.atan2(dy, dx) * 180 / Math.PI) + "deg)";
+	};
+	const onUp = (e) => {
+		const d = PSUI.linkDrag;
+		PSUI.linkDrag = null;
+		try { if (d && d.line && d.line.parentElement) d.line.parentElement.removeChild(d.line); } catch (err) {   }
+		if (typeof document !== "undefined") {
+			document.removeEventListener("mousemove", onMove);
+			document.removeEventListener("mouseup", onUp);
+		}
+		const t = PSUIFindCard(e);
+		if (!d || !t) return;
+		const sc = PSFindScript(PSUI.selScriptId);
+		if (!sc) return;
+		if (d.kind === "entry") {
+			if (t.type === "node") { PSUIConnect(sc, "entry", d.fromId, t.id); PSUIRenderAll(); }
+			return;
+		}
+		if (t.type === "node") {
+			if (PSUIConnect(sc, d.kind, d.fromId, t.id)) PSUIRenderAll();
+		}
+	};
+	if (typeof document !== "undefined") {
+		document.addEventListener("mousemove", onMove);
+		document.addEventListener("mouseup", onUp);
+	}
+}
+
 function PSUIFlowBuild() {
 	const box = PSUI.flowEl;
 	if (!box) return;
@@ -5377,6 +8846,22 @@ function PSUIFlowBuild() {
 		box.appendChild(PSEl("div", { color: PS_TEXT_DIM, padding: "24px 10px", textAlign: "center" }, PSEsc(PST("noScript") + " / " + PST("scriptsHint"))));
 		return;
 	}
+
+	 
+	const viewBar = PSEl("div", { display: "flex", gap: "6px", marginBottom: "8px", alignItems: "center" });
+	const mkViewBtn = (label, on) => PSEl("button", {
+		padding: "5px 10px", fontSize: "12px", fontFamily: "sans-serif", borderRadius: "6px", cursor: "pointer",
+		background: on ? PS_ACCENT : "#2c3350", color: on ? "#10141f" : "#ffffff", border: "1px solid " + PS_BORDER,
+		}, label);
+	viewBar.appendChild(mkViewBtn(PST("viewList"), !PSUI.canvasMode));
+	viewBar.appendChild(mkViewBtn(PST("viewCanvas"), !!PSUI.canvasMode));
+	const autoBtn = mkViewBtn(PST("autoLayout"), false);
+	autoBtn.addEventListener("click", () => { PSUIAutoLayout(); PSUIRenderAll(); });
+	viewBar.appendChild(autoBtn);
+	box.appendChild(viewBar);
+	viewBar.children[0].addEventListener("click", () => { PSUI.canvasMode = false; PSUIRenderAll(); });
+	viewBar.children[1].addEventListener("click", () => { PSUI.canvasMode = true; PSUIRenderAll(); });
+	if (PSUI.canvasMode) { PSUICanvasBuild(box, sc); return; }
 
 	 
 	const trigSelected = !PSUI.selNodeId && PSUI.selTrigger;
@@ -6480,10 +9965,32 @@ function PSUIEditorBuild() {
 	}
 
 	 
+	PSUILegacyMaybePrompt(sc);
 	const sec1 = PSEl("div", { padding: "10px", borderRadius: "8px", background: PS_PANEL, marginBottom: "10px" });
 	sec1.appendChild(PSEl("div", { fontWeight: "700", marginBottom: "8px", color: PS_ACCENT }, PSEsc(PST("scriptSettings"))));
 	const nameInp = PSUIInput(sc.name, (v) => { PSUpdateScript(sc.id, { name: v }); PSUIRenderAll(); });
 	sec1.appendChild(PSUIEditorRow(PST("scriptName"), nameInp));
+	
+	if (PSItemScriptsEnabled || sc.kind === "item") {
+		const kindSel = PSUISelect(sc.kind === "item" ? "item" : "normal", [
+			'<option value="normal">' + PSEsc(PST("kindNormal")) + "</option>",
+			'<option value="item">' + PSEsc(PST("kindItem")) + "</option>",
+		].join(""), (v) => { PSUpdateScript(sc.id, { kind: v }); PSUIRenderAll(); });
+		sec1.appendChild(PSUIEditorRow(PST("scriptKind"), kindSel));
+		if (sc.kind === "item") {
+			sec1.appendChild(PSEl("div", { fontSize: "12px", color: PS_TEXT_DIM, lineHeight: "1.6", marginBottom: "8px" }, PSEsc(PST("itemKindHint"))));
+			
+			const evSel = PSUISelect(sc.itemEvent || "", [
+				'<option value="">' + PSEsc(PST("itemEventNone")) + "</option>",
+				'<option value="mode">' + PSEsc(PST("itemEventMode")) + "</option>",
+				'<option value="level">' + PSEsc(PST("itemEventLevel")) + "</option>",
+				'<option value="action">' + PSEsc(PST("itemEventAction")) + "</option>",
+				'<option value="custom">' + PSEsc(PST("itemEventCustom")) + "</option>",
+			].join(""), (v) => { PSUpdateScript(sc.id, { itemEvent: v }); PSUIRenderAll(); });
+			sec1.appendChild(PSUIEditorRow(PST("itemEventLabel"), evSel));
+			sec1.appendChild(PSEl("div", { fontSize: "12px", color: PS_TEXT_DIM, lineHeight: "1.6", marginBottom: "8px" }, PSEsc(PST("itemEventHint"))));
+		}
+	}
 	
 	const bioRow = PSEl("div", { display: "flex", alignItems: "center", gap: "8px", marginBottom: "8px" });
 	const bioLab = PSEl("label", { width: "110px", minWidth: "110px", fontSize: "13px", color: PS_TEXT_DIM });
@@ -6551,6 +10058,40 @@ function PSUITriggerSection(box, sc) {
 		'<option value="queue">' + PSEsc(PST("retryQueue")) + "</option>",
 	].join(""), (v) => { PSUpdateScript(sc.id, { onRetrigger: v }); PSUIRenderAll(); });
 	sec1.appendChild(PSUIEditorRow(PST("onRetrigger"), retrySel));
+
+	 
+	const entries = PSEntriesOf(sc);
+	const realEntries = Array.isArray(sc.entries) && sc.entries.length > 0;
+	entries.forEach((en, idx) => {
+		const enBox = PSEl("div", { border: "1px solid " + PS_BORDER, borderRadius: "6px", padding: "8px", marginBottom: "8px", background: "#171d2e" });
+		const head = PSEl("div", { display: "flex", gap: "6px", alignItems: "center", marginBottom: "6px" });
+		head.appendChild(PSEl("div", { flex: "1", fontWeight: "600", fontSize: "13px", color: "#ffffff" }, PSEsc(en.name || PST("entryName", idx + 1))));
+		if (realEntries) {
+			const startOpts = ['<option value="">' + PSEsc(PST("entryStartFirst")) + "</option>"].concat(sc.nodes.map((n, i) => '<option value="' + PSEsc(n.id) + '">' + PSEsc("#" + (i + 1) + " " + String(n.text || "").slice(0, 14)) + "</option>")).join("");
+			head.appendChild(PSUISelect(en.startNodeId || "", startOpts, (v) => { PSEntryUpdate(sc, en.id, { startNodeId: v || null }); PSUIRenderAll(); }));
+			const del = PSEl("button", { padding: "2px 8px", fontSize: "12px", background: "#7a3d4a", color: "#ffffff", border: "0", borderRadius: "6px", cursor: "pointer" }, PSEsc(PST("entryDelete")));
+			del.addEventListener("click", () => { PSUpdateScript(sc.id, { entries: sc.entries.filter((e) => e.id !== en.id) }); PSUIRenderAll(); });
+			head.appendChild(del);
+		}
+		enBox.appendChild(head);
+		const list = Array.isArray(en.triggers) ? en.triggers : [];
+		if (!list.length) enBox.appendChild(PSEl("div", { fontSize: "12px", color: PS_TEXT_DIM, marginBottom: "6px" }, PSEsc(PST("triggersEmpty"))));
+		list.forEach((t, i) => {
+			const row = PSEl("div", { display: "flex", alignItems: "center", gap: "8px", marginBottom: "4px" });
+			row.appendChild(PSEl("div", { flex: "1", fontSize: "13px", lineHeight: "1.4" }, PSEsc(PSTriggerLabel(t))));
+			const del2 = PSEl("button", { padding: "2px 8px", fontSize: "12px", background: "#7a3d4a", color: "#ffffff", border: "0", borderRadius: "6px", cursor: "pointer" }, PSEsc(PST("triggerDelete")));
+			del2.addEventListener("click", () => { const l2 = list.slice(); l2.splice(i, 1); PSEntrySetTriggers(sc, en.id, l2); PSUIRenderAll(); });
+			row.appendChild(del2);
+			enBox.appendChild(row);
+		});
+		const addT = PSEl("button", { padding: "4px 8px", fontSize: "12px", background: "#3a4a6a", color: "#ffffff", border: "1px solid " + PS_BORDER, borderRadius: "6px", cursor: "pointer" }, PSEsc(PST("triggerAdd")));
+		addT.addEventListener("click", () => PSUITriggerDialog(sc, en.id));
+		enBox.appendChild(addT);
+		sec1.appendChild(enBox);
+	});
+	const addEntryBtn = PSEl("button", { padding: "6px 10px", fontSize: "12px", fontWeight: "600", background: "#4a6a3a", color: "#ffffff", border: "1px solid " + PS_BORDER, borderRadius: "6px", cursor: "pointer", marginBottom: "8px" }, PSEsc(PST("entryAdd")));
+	addEntryBtn.addEventListener("click", () => { PSEntryAdd(sc); PSUIRenderAll(); });
+	sec1.appendChild(addEntryBtn);
 
 	
 	const targetHint = PSEl("div", { fontSize: "12px", color: PS_TEXT_DIM, margin: "6px 0 8px", lineHeight: "1.5" });
@@ -6758,7 +10299,9 @@ function PSUINodeEditor(box, sc, node) {
 
 	 
 	const typeRow = PSEl("div", { display: "flex", gap: "6px", flexWrap: "wrap", marginBottom: "10px" });
-	PSTypeNames.forEach((t) => {
+	
+	const typeList = (sc.kind === "item") ? PSTypeNames.filter((t) => t !== "chat" && t !== "leave") : PSTypeNames;
+	typeList.forEach((t) => {
 		const active = node.type === t;
 		const b = PSEl("button", {
 			padding: "8px 10px", fontSize: "13px", fontWeight: "600", fontFamily: "sans-serif",
@@ -6783,6 +10326,89 @@ function PSUINodeEditor(box, sc, node) {
 	});
 	sec2.appendChild(typeRow);
 
+	if (node.type === "call") {
+		const callSec = PSEl("div", { display: "flex", flexDirection: "column", gap: "6px", marginBottom: "10px", padding: "8px", border: "1px solid " + PS_BORDER, borderRadius: "8px" });
+		const others = (PSStore.state.scripts || []).filter((s) => s.id !== sc.id);
+		const opts = ['<option value="">' + PSEsc(PST("callPickNone")) + "</option>"].concat(others.map((s) => '<option value="' + PSEsc(s.id) + '"' + (s.id === node.callScriptId ? " selected" : "") + ">" + PSEsc(s.name) + "</option>"));
+		callSec.appendChild(PSUIEditorRow(PST("callScriptLabel"), PSUISelect(node.callScriptId || "", opts.join(""), (v) => { PSUpdateNode(sc.id, node.id, { callScriptId: v || null }); PSUIRenderAll(); })));
+		callSec.appendChild(PSUIEditorRow(PST("callModeLabel"), PSUISelect(node.callMode || "parallel", [
+			'<option value="parallel">' + PSEsc(PST("callModeParallel")) + "</option>",
+			'<option value="wait">' + PSEsc(PST("callModeWait")) + "</option>",
+			'<option value="tail">' + PSEsc(PST("callModeTail")) + "</option>",
+		].join(""), (v) => { PSUpdateNode(sc.id, node.id, { callMode: v }); PSUIRenderAll(); })));
+		callSec.appendChild(PSUIEditorRow(PST("callArgsLabel"), PSUIInput(node.callArgs || "", (v) => { PSUpdateNode(sc.id, node.id, { callArgs: v }); })));
+		if (node.callMode === "wait" && node.callScriptId) {
+			const exits = PSCallExitsOf(node.callScriptId);
+			const cur = Array.isArray(node.callBranches) ? node.callBranches : [];
+			const nodeOpts = ['<option value="">' + PSEsc(PST("callBranchEnd")) + "</option>"].concat(sc.nodes.filter((n) => n.id !== node.id).map((n, i) => '<option value="' + PSEsc(n.id) + '">' + PSEsc("#" + (i + 1) + " " + String(n.text || "").slice(0, 16)) + "</option>")).join("");
+			if (!exits.length) {
+				callSec.appendChild(PSEl("div", { fontSize: "12px", color: "#f08080" }, PSEsc(PST("callNoExit"))));
+			} else {
+				for (const ex of exits) {
+					const hit = cur.find((b) => b && b.exitId === ex.id);
+					const label = PST("callExitLabel", String(ex.text || "…"));
+					callSec.appendChild(PSUIEditorRow(label, PSUISelect((hit && hit.nextId) || "", nodeOpts, (v) => {
+						const list = cur.filter((b) => b && b.exitId !== ex.id);
+						list.push({ exitId: ex.id, nextId: v || null });
+						PSUpdateNode(sc.id, node.id, { callBranches: list });
+						PSUIRenderAll();
+					})));
+				}
+			}
+		}
+		sec2.appendChild(callSec);
+	}
+
+	if (node.type === "var") {
+		const varSec = PSEl("div", { display: "flex", flexDirection: "column", gap: "6px", marginBottom: "10px", padding: "8px", border: "1px solid " + PS_BORDER, borderRadius: "8px" });
+		const opSel = PSUISelect(node.varOp || "set", [
+			'<option value="set">' + PSEsc(PST("varOpSet")) + "</option>",
+			'<option value="add">' + PSEsc(PST("varOpAdd")) + "</option>",
+			'<option value="sub">' + PSEsc(PST("varOpSub")) + "</option>",
+			'<option value="random">' + PSEsc(PST("varOpRandom")) + "</option>",
+			'<option value="resetlottery">' + PSEsc(PST("varOpResetLottery")) + "</option>",
+		].join(""), (v) => { PSUpdateNode(sc.id, node.id, { varOp: v }); PSUIRenderAll(); });
+		varSec.appendChild(PSUIEditorRow(PST("varOpLabel"), opSel));
+		if (node.varOp === "resetlottery") {
+			const targets = sc.nodes.filter((n) => n.type === "judge" && n.judgeType === "lottery" && n.id !== node.id);
+			const tOpts = ['<option value="">' + PSEsc(PST("judgeVarNoBranch")) + "</option>"].concat(targets.map((n, i) => '<option value="' + PSEsc(n.id) + '"' + (n.id === node.varTargetNode ? " selected" : "") + ">" + PSEsc("#" + (i + 1) + " " + String(n.text || "").slice(0, 14)) + "</option>")).join("");
+			varSec.appendChild(PSUIEditorRow(PST("varTargetLabel"), PSUISelect(node.varTargetNode || "", tOpts, (v) => { PSUpdateNode(sc.id, node.id, { varTargetNode: v || null }); PSUIRenderAll(); })));
+		} else {
+			varSec.appendChild(PSUIEditorRow(PST("varScopeLabel"), PSUISelect(node.varScope || "script", [
+				'<option value="run">' + PSEsc(PST("varScopeRun")) + "</option>",
+				'<option value="script">' + PSEsc(PST("varScopeScript")) + "</option>",
+				'<option value="folder">' + PSEsc(PST("varScopeFolder")) + "</option>",
+				'<option value="global">' + PSEsc(PST("varScopeGlobal")) + "</option>",
+			].join(""), (v) => { PSUpdateNode(sc.id, node.id, { varScope: v }); PSUIRenderAll(); })));
+			varSec.appendChild(PSUIEditorRow(PST("varNameLabel"), PSUIInput(node.varName || "", (v) => { PSUpdateNode(sc.id, node.id, { varName: v }); })));
+			varSec.appendChild(PSUIEditorRow(PST("varValueLabel"), PSUIInput(String(node.varValue || 0), (v) => { PSUpdateNode(sc.id, node.id, { varValue: v }); }, { type: "number" })));
+		}
+		sec2.appendChild(varSec);
+	}
+	 
+	const extraSec = PSEl("div", { padding: "8px", borderRadius: "8px", border: "1px solid " + PS_BORDER, marginBottom: "10px" });
+	extraSec.appendChild(PSEl("div", { fontSize: "12px", fontWeight: "600", color: "#8fd3ff", marginBottom: "6px" }, PSEsc(PST("extraLinksTitle"))));
+	const others = sc.nodes.filter((n) => n.id !== node.id);
+	if (!others.length) {
+		extraSec.appendChild(PSEl("div", { fontSize: "12px", color: PS_TEXT_DIM }, PSEsc(PST("extraLinksEmpty"))));
+	} else {
+		for (const o of others) {
+			const row = PSEl("label", { display: "flex", alignItems: "center", gap: "6px", fontSize: "12px", marginBottom: "3px", cursor: "pointer" });
+			const cb = document.createElement("input");
+			cb.type = "checkbox";
+			cb.checked = Array.isArray(node.extraIds) && node.extraIds.indexOf(o.id) >= 0;
+			cb.addEventListener("change", () => {
+				const cur = (Array.isArray(node.extraIds) ? node.extraIds : []).filter((x) => x !== o.id);
+				if (cb.checked) cur.push(o.id);
+				PSUpdateNode(sc.id, node.id, { extraIds: cur });
+			});
+			row.appendChild(cb);
+			const idx = sc.nodes.indexOf(o) + 1;
+			row.appendChild(PSEl("span", { color: PS_TEXT, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }, PSEsc("#" + idx + " " + PSUITypeLabel(o.type) + " " + String(o.text || "").slice(0, 14))));
+			extraSec.appendChild(row);
+		}
+	}
+	sec2.appendChild(extraSec);
 	const delayInp = PSUIInput(String(node.delay), (v) => { PSUpdateNode(sc.id, node.id, { delay: v }); PSUIRenderAll(); }, { type: "number", min: "0", max: String(PS_MAX_DELAY), step: "0.1" });
 	sec2.appendChild(PSUIEditorRow(PST("nodeDelay"), delayInp));
 
@@ -6841,6 +10467,16 @@ function PSUINodeEditor(box, sc, node) {
 			'<option value="self">' + PSEsc(PST("outfitTargetSelf")) + "</option>",
 		].join(""), (v) => { PSUpdateNode(sc.id, node.id, { outfitTarget: v }); PSUIRenderAll(); });
 		sec2.appendChild(PSUIEditorRow(PST("outfitTargetLabel"), outfitTargetSel));
+		
+		if (sc.kind === "item") {
+			const safetySel = PSUISelect(node.outfitSafety || "normal", [
+				'<option value="normal">' + PSEsc(PST("outfitSafetyNormal")) + "</option>",
+				'<option value="clothes">' + PSEsc(PST("outfitSafetyClothes")) + "</option>",
+				'<option value="ask">' + PSEsc(PST("outfitSafetyAsk")) + "</option>",
+				'<option value="temp">' + PSEsc(PST("outfitSafetyTemp")) + "</option>",
+			].join(""), (v) => { PSUpdateNode(sc.id, node.id, { outfitSafety: v }); PSUIRenderAll(); });
+			sec2.appendChild(PSUIEditorRow(PST("outfitSafetyLabel"), safetySel));
+		}
 		
 		const flags = PSOutfitFlagsFromNode(node);
 		const scopeRow = PSEl("div", { display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap", marginBottom: "8px" });
@@ -7146,6 +10782,7 @@ function PSUIJudgeEditor(box, sc, node) {
 		'<option value="room">' + PSEsc(PST("judgeRoom")) + "</option>",
 		'<option value="count">' + PSEsc(PST("judgeCount")) + "</option>",
 		'<option value="lottery">' + PSEsc(PST("judgeLottery")) + "</option>",
+		'<option value="var">' + PSEsc(PST("judgeVar")) + "</option>",
 	].join(""), (v) => { PSJudgeSwitchType(sc.id, node.id, v); PSUIRenderAll(); });
 	sec.appendChild(PSUIEditorRow(PST("judgeType"), typeSel));
 
@@ -7164,6 +10801,32 @@ function PSUIJudgeEditor(box, sc, node) {
 		const roomHint = PSEl("div", { fontSize: "12px", color: PS_TEXT_DIM, marginBottom: "8px" });
 		roomHint.textContent = PST("judgeRoomHint");
 		sec.appendChild(roomHint);
+	} else if (node.judgeType === "var") {
+		const varScopeSel = PSUISelect(node.varScope || "script", [
+			'<option value="run">' + PSEsc(PST("varScopeRun")) + "</option>",
+			'<option value="script">' + PSEsc(PST("varScopeScript")) + "</option>",
+			'<option value="folder">' + PSEsc(PST("varScopeFolder")) + "</option>",
+			'<option value="global">' + PSEsc(PST("varScopeGlobal")) + "</option>",
+		].join(""), (v) => { PSUpdateNode(sc.id, node.id, { varScope: v }); PSUIRenderAll(); });
+		sec.appendChild(PSUIEditorRow(PST("varScopeLabel"), varScopeSel));
+		sec.appendChild(PSUIEditorRow(PST("judgeVarLeft"), PSUIInput(node.varLeft || "", (v) => { PSUpdateNode(sc.id, node.id, { varLeft: v }); })));
+		sec.appendChild(PSUIEditorRow(PST("judgeVarLeft2"), PSUIInput(node.varLeft2 || "", (v) => { PSUpdateNode(sc.id, node.id, { varLeft2: v }); })));
+		const rightKindSel = PSUISelect(node.varRightKind === "var" ? "var" : "value", [
+			'<option value="value">' + PSEsc(PST("judgeVarRightValue")) + "</option>",
+			'<option value="var">' + PSEsc(PST("judgeVarRightVarOpt")) + "</option>",
+		].join(""), (v) => { PSUpdateNode(sc.id, node.id, { varRightKind: v }); PSUIRenderAll(); });
+		sec.appendChild(PSUIEditorRow(PST("judgeVarRightKind"), rightKindSel));
+		if (node.varRightKind === "var") {
+			sec.appendChild(PSUIEditorRow(PST("judgeVarRightVar"), PSUIInput(node.varRightVar || "", (v) => { PSUpdateNode(sc.id, node.id, { varRightVar: v }); })));
+		} else {
+			sec.appendChild(PSUIEditorRow(PST("judgeVarRightValue"), PSUIInput(String(node.varRightValue || 0), (v) => { PSUpdateNode(sc.id, node.id, { varRightValue: v }); })));
+		}
+		const branchOpts = (curId) => ['<option value="">' + PSEsc(PST("judgeVarNoBranch")) + "</option>"].concat(
+			sc.nodes.filter((n) => n.id !== node.id).map((n, i) => '<option value="' + PSEsc(n.id) + '"' + (n.id === curId ? " selected" : "") + ">" + PSEsc("#" + (i + 1) + " " + String(n.text || "").slice(0, 14)) + "</option>")
+		).join("");
+		sec.appendChild(PSUIEditorRow(PST("judgeVarGt"), PSUISelect(node.varGtId || "", branchOpts(node.varGtId), (v) => { PSUpdateNode(sc.id, node.id, { varGtId: v || null }); PSUIRenderAll(); })));
+		sec.appendChild(PSUIEditorRow(PST("judgeVarLt"), PSUISelect(node.varLtId || "", branchOpts(node.varLtId), (v) => { PSUpdateNode(sc.id, node.id, { varLtId: v || null }); PSUIRenderAll(); })));
+		sec.appendChild(PSUIEditorRow(PST("judgeVarEq"), PSUISelect(node.varEqId || "", branchOpts(node.varEqId), (v) => { PSUpdateNode(sc.id, node.id, { varEqId: v || null }); PSUIRenderAll(); })));
 	} else if (node.judgeType === "count") {
 		const countHint = PSEl("div", { fontSize: "12px", color: PS_TEXT_DIM, marginBottom: "8px" });
 		countHint.textContent = PST("judgeCountHint");
@@ -7799,10 +11462,11 @@ function PSUIJudgeLotteryBranches(box, sc, node) {
 function PSUIRenderStatus() {
 	if (!PSUI.statusEl) return;
 	let html;
-	if (PSActive) {
-		const A = PSActive;
+	if (PSRuns.size) {
+		const A = PSActive || PSRuns.values().next().value;
 		const remain = Math.max(0, A.nextAt - PSNow());
 		html = PST("statusRunning", PSEsc(A.name), A.idx + 1, A.nodes.length, (remain / 1000).toFixed(1));
+		if (PSRuns.size > 1) html += " " + PST("statusRunningMore", PSRuns.size);
 	} else if (PSQueue.length) {
 		html = PST("statusQueued", PSQueue.length);
 	} else {
@@ -8094,6 +11758,230 @@ function PSUIWarnWinOpen(title, message) {
 
 function PSUIWarnWinClose() {
 	if (PSUI.warnWin) PSUI.warnWin.style.display = "none";
+}
+
+ 
+
+function PSUIConfirmBuild() {
+	if (PSUI.confirmWin || typeof document === "undefined" || !document.body) return;
+	const win = document.createElement("div");
+	win.id = "ps-confirmwin";
+	PSStyle(win, {
+		position: "fixed", left: "50%", top: "50%", transform: "translate(-50%, -50%)",
+		width: "440px", zIndex: "2147483635", background: PS_BG, border: "2px solid #ffffff",
+		borderRadius: "10px", boxShadow: "0 8px 40px rgba(0,0,0,.75)", display: "none",
+		color: PS_TEXT, fontFamily: "sans-serif", fontSize: "14px", overflow: "hidden",
+	});
+	const title = PSEl("div", { display: "flex", alignItems: "center", gap: "8px", padding: "8px 12px", background: "#141826", borderBottom: "1px solid " + PS_BORDER });
+	title.appendChild(PSEl("span", { color: "#f0b3ff", fontSize: "16px" }, "!"));
+	PSUI.confirmTitleEl = PSEl("span", { fontWeight: "700", fontSize: "14px", flex: "1" });
+	title.appendChild(PSUI.confirmTitleEl);
+	win.appendChild(title);
+	PSUI.confirmBodyEl = PSEl("div", { padding: "14px", lineHeight: "1.7", fontSize: "13px", maxHeight: "50vh", overflowY: "auto" });
+	win.appendChild(PSUI.confirmBodyEl);
+	const bar = PSEl("div", { display: "flex", justifyContent: "flex-end", gap: "8px", padding: "0 12px 12px" });
+	bar.appendChild(PSBigBtn(PST("cancelBtn"), () => PSUIConfirmClose()));
+	PSUI.confirmOkBtn = PSBigBtn(PST("folderPickConfirm"), () => {
+		const cb = PSUI.confirmOkCb;
+		PSUIConfirmClose();
+		if (cb) { try { cb(); } catch (e) { PSErr(e); } }
+	}, { bg: "#7a2c3a" });
+	bar.appendChild(PSUI.confirmOkBtn);
+	win.appendChild(bar);
+	document.body.appendChild(win);
+	PSUI.confirmWin = win;
+}
+
+function PSUIConfirmOpen(opts) {
+	opts = opts || {};
+	PSUIConfirmBuild();
+	if (!PSUI.confirmWin) return false;
+	if (PSUI.confirmTitleEl) PSUI.confirmTitleEl.textContent = String(opts.title || "");
+	if (PSUI.confirmBodyEl) PSUI.confirmBodyEl.textContent = String(opts.message || "");
+	if (PSUI.confirmOkBtn) {
+		PSUI.confirmOkBtn.textContent = String(opts.confirmLabel || PST("folderPickConfirm"));
+		PSUI.confirmOkBtn.style.background = opts.danger === false ? "#2c7a70" : "#7a2c3a";
+	}
+	PSUI.confirmOkCb = (typeof opts.onConfirm === "function") ? opts.onConfirm : null;
+	PSUI.confirmWin.style.display = "block";
+	return true;
+}
+
+function PSUIConfirmClose() {
+	if (PSUI.confirmWin) PSUI.confirmWin.style.display = "none";
+	PSUI.confirmOkCb = null;
+}
+
+ 
+
+ 
+function PSItemScriptCount() {
+	if (!PSStore.state || !Array.isArray(PSStore.state.scripts)) return 0;
+	let n = 0;
+	for (const s of PSStore.state.scripts) if (s && s.kind === "item") n++;
+	return n;
+}
+
+ 
+function PSUIClearAll() {
+	if (!PSStore.state) return { ok: false, why: "nostate" };
+	const n = PSItemScriptCount();
+	if (n > 0) {
+		PSUIConfirmOpen({
+			title: PST("clearItemTitle"),
+			message: PST("clearItemBody", n),
+			confirmLabel: PST("clearItemConfirm"),
+			onConfirm: () => { PSClearAll(); PSUIRenderAll(); },
+		});
+		return { ok: false, confirm: true, count: n };
+	}
+	PSClearAll();
+	PSUIRenderAll();
+	return { ok: true, count: 0 };
+}
+
+ 
+
+function PSUIAskAcceptBuild() {
+	if (PSUI.askWin || typeof document === "undefined" || !document.body) return;
+	const win = document.createElement("div");
+	win.id = "ps-askwin";
+	PSStyle(win, {
+		position: "fixed", left: "50%", top: "50%", transform: "translate(-50%, -50%)",
+		width: "430px", zIndex: "2147483630", background: PS_BG, border: "2px solid #ffffff",
+		borderRadius: "10px", boxShadow: "0 8px 40px rgba(0,0,0,.7)", display: "none",
+		color: PS_TEXT, fontFamily: "sans-serif", fontSize: "14px", overflow: "hidden",
+	});
+	const title = PSEl("div", { display: "flex", alignItems: "center", gap: "8px", padding: "8px 12px", background: "#141826", borderBottom: "1px solid " + PS_BORDER });
+	title.appendChild(PSEl("span", { color: PS_ACCENT, fontSize: "16px" }, "▶"));
+	title.appendChild(PSEl("span", { fontWeight: "700", fontSize: "14px", flex: "1" }, PSEsc(PST("askTitle"))));
+	win.appendChild(title);
+	PSUI.askBodyEl = PSEl("div", { padding: "12px 14px", lineHeight: "1.7", fontSize: "13px" });
+	win.appendChild(PSUI.askBodyEl);
+	const bar = PSEl("div", { display: "flex", justifyContent: "flex-end", gap: "8px", padding: "0 12px 12px" });
+	bar.appendChild(PSBigBtn(PST("askReject"), () => PSUIAskAnswer("rejected"), { bg: "#7a2c3a" }));
+	bar.appendChild(PSBigBtn(PST("askPassive"), () => PSUIAskAnswer("passive")));
+	bar.appendChild(PSBigBtn(PST("askAccept"), () => PSUIAskAnswer("ok"), { bg: "#2c7a70" }));
+	win.appendChild(bar);
+	document.body.appendChild(win);
+	PSUI.askWin = win;
+}
+
+function PSUIAskAcceptNext() {
+	if (!PSUI.askWin) return;
+	if (!Array.isArray(PSUI.askQueue)) PSUI.askQueue = [];
+	if (!PSUI.askQueue.length) {
+		PSUI.askWin.style.display = "none";
+		PSUI.askCurrent = null;
+		return;
+	}
+	PSUI.askCurrent = PSUI.askQueue[0];
+	const body = PSUI.askCurrent.body || {};
+	const n = Array.isArray(body.scripts) ? body.scripts.length : 0;
+	if (PSUI.askBodyEl) {
+		PSUI.askBodyEl.textContent = PST("askBody", String(body.name || PST("pkgUntitled")), Number(PSUI.askCurrent.owner) || 0, n);
+	}
+	PSUI.askWin.style.display = "block";
+}
+
+function PSUIAskAnswer(ans) {
+	if (!Array.isArray(PSUI.askQueue)) PSUI.askQueue = [];
+	const item = PSUI.askQueue.shift();
+	PSUI.askCurrent = null;
+	if (PSUI.askWin) PSUI.askWin.style.display = "none";
+	if (item && typeof item.cb === "function") {
+		try { item.cb(ans); } catch (e) { PSErr(e); }
+	}
+	PSUIAskAcceptNext();
+}
+
+ 
+
+function PSUIRecvWinBuild() {
+	if (PSUI.recvWin || typeof document === "undefined" || !document.body) return;
+	const win = document.createElement("div");
+	win.id = "ps-recvwin";
+	PSStyle(win, {
+		position: "fixed", left: "50%", top: "50%", transform: "translate(-50%, -50%)",
+		width: "480px", maxHeight: "80vh", zIndex: "2147483565", background: PS_BG,
+		border: "2px solid #ffffff", borderRadius: "10px", boxShadow: "0 8px 40px rgba(0,0,0,.7)",
+		display: "none", color: PS_TEXT, fontFamily: "sans-serif", fontSize: "14px", overflow: "hidden",
+	});
+	const title = PSEl("div", { display: "flex", alignItems: "center", gap: "8px", padding: "8px 12px", background: "#141826", borderBottom: "1px solid " + PS_BORDER });
+	title.appendChild(PSEl("span", { color: PS_ACCENT, fontSize: "16px" }, "▶"));
+	PSUI.recvTitleEl = PSEl("span", { fontWeight: "700", fontSize: "14px", flex: "1" }, PSEsc(PST("recvTitle")));
+	title.appendChild(PSUI.recvTitleEl);
+	title.appendChild(PSSmallBtn("✕", () => PSUIRecvWinClose(), { title: PST("closeTitle") }));
+	win.appendChild(title);
+	PSUI.recvBodyEl = PSEl("div", { padding: "10px 12px 14px", overflowY: "auto", maxHeight: "calc(80vh - 44px)" });
+	win.appendChild(PSUI.recvBodyEl);
+	document.body.appendChild(win);
+	PSUI.recvWin = win;
+}
+
+function PSUIRecvWinOpen() {
+	PSUIRecvWinBuild();
+	if (!PSUI.recvWin) return;
+	PSUIRecvWinRender();
+	PSUI.recvWin.style.display = "block";
+}
+
+function PSUIRecvWinClose() {
+	if (PSUI.recvWin) PSUI.recvWin.style.display = "none";
+}
+
+function PSUIRecvWinRender() {
+	const box = PSUI.recvBodyEl;
+	if (!box) return;
+	box.innerHTML = "";
+	const st = PSSettings();
+	box.appendChild(PSEl("div", { fontWeight: "700", color: PS_ACCENT, marginBottom: "6px" }, PSEsc(PST("recvMode"))));
+	const modes = [
+		["semi", "recvSemi"], ["auto", "recvAuto"], ["manual", "recvManual"],
+		["reject", "recvReject"], ["passive", "recvPassive"],
+	];
+	for (const pair of modes) {
+		const row = PSEl("label", { display: "flex", alignItems: "flex-start", gap: "8px", padding: "6px 8px", marginBottom: "4px", borderRadius: "8px", background: st.acceptMode === pair[0] ? "#2c3452" : "#20263a", border: "1px solid " + (st.acceptMode === pair[0] ? PS_ACCENT : PS_BORDER), cursor: "pointer", fontSize: "13px" });
+		const radio = document.createElement("input");
+		radio.type = "radio";
+		radio.name = "ps-accept-mode";
+		radio.checked = st.acceptMode === pair[0];
+		radio.style.marginTop = "2px";
+		radio.addEventListener("change", () => { if (radio.checked) { PSSetAcceptMode(pair[0]); PSUIRecvWinRender(); } });
+		row.appendChild(radio);
+		row.appendChild(PSEl("span", { lineHeight: "1.5" }, PSEsc(PST(pair[1]))));
+		box.appendChild(row);
+	}
+	const capRow = PSEl("div", { display: "flex", alignItems: "center", gap: "8px", margin: "10px 0 12px" });
+	capRow.appendChild(PSEl("span", { fontSize: "13px", color: PS_TEXT_DIM }, PSEsc(PST("recvMaxPack"))));
+	const capInp = document.createElement("input");
+	capInp.type = "number";
+	capInp.min = "1024";
+	capInp.max = String(PS_MAX_PACK_CHARS);
+	capInp.step = "1024";
+	capInp.value = String(st.maxPackChars);
+	PSStyle(capInp, { width: "96px", padding: "5px 7px", fontSize: "13px", borderRadius: "6px", background: "#10141f", color: PS_TEXT, border: "1px solid " + PS_BORDER, fontFamily: "sans-serif" });
+	capInp.addEventListener("change", () => { PSSetMaxPackChars(capInp.value); PSUIRecvWinRender(); });
+	capRow.appendChild(capInp);
+	box.appendChild(capRow);
+
+	box.appendChild(PSEl("div", { fontWeight: "700", color: PS_ACCENT, margin: "10px 0 6px" }, PSEsc(PST("recvPkgs"))));
+	const pkgs = PSPackages();
+	if (!pkgs.length) {
+		box.appendChild(PSEl("div", { color: PS_TEXT_DIM, fontSize: "13px", padding: "6px 2px" }, PSEsc(PST("recvNoPkg"))));
+		return;
+	}
+	for (const p of pkgs.slice()) {
+		const row = PSEl("div", { display: "flex", alignItems: "center", gap: "8px", padding: "8px", marginBottom: "6px", borderRadius: "8px", background: "#20263a", border: "1px solid " + PS_BORDER });
+		const mid = PSEl("div", { flex: "1", minWidth: "0" });
+		mid.appendChild(PSEl("div", { fontSize: "13px", fontWeight: "700" }, PSEsc(p.name || PST("pkgUntitled"))));
+		mid.appendChild(PSEl("div", { fontSize: "11px", color: PS_TEXT_DIM }, PSEsc(PST("pkgFrom", p.owner || 0)) + " · " + PSEsc(PST("pkgScripts", (p.scripts || []).length))));
+		row.appendChild(mid);
+		row.appendChild(PSSmallBtn(PST("recvRemove"), () => {
+			if (confirm(PST("recvRemoveConfirm"))) { PSPkgRemove(p.pkgId); PSUIRecvWinRender(); }
+		}, { bg: "#7a2c3a" }));
+		box.appendChild(row);
+	}
 }
 
  
@@ -8485,6 +12373,7 @@ function PSUIRenderAll() {
 	if (PSUI.btnExport) PSUI.btnExport.textContent = PST("exportBtn");
 	if (PSUI.btnImport) PSUI.btnImport.textContent = PST("importBtn");
 	if (PSUI.btnCloud) PSUI.btnCloud.textContent = PST("cloudCheckBtn");
+	if (PSUI.btnRecv) PSUI.btnRecv.textContent = PST("recvBtn");
 	if (PSUI.cloudCapInp && PSStore.state) PSUI.cloudCapInp.value = String(PSStore.cloudCapKB());
 	if (PSUI.btnClear && !PSUI.armed["clearall"]) PSUI.btnClear.textContent = PST("clearAll");
 	if (PSUI.focusRequest && PSUI.textareaEl) {
@@ -8520,7 +12409,7 @@ function PlayScriptOpen() {
 	PSUIRenderAll();
 	if (!PSUI.tickId) {
 		PSUI.tickId = setInterval(() => {
-			if (PSActive) PSUIRenderStatus();
+			if (PSRuns.size) PSUIRenderStatus();
 		}, 250);
 	}
 }
@@ -8569,19 +12458,43 @@ function PSExposeAPI() {
 		Toggle: PlayScriptToggle,
 		State: () => ({
 			open: PSUI.open,
-			running: !!PSActive,
+			running: PSRuns.size > 0,
+			runningCount: PSRuns.size,
+			runs: Array.from(PSRuns.values()).map((A) => ({ scriptId: A.scriptId, name: A.name, idx: A.idx, total: A.nodes.length, nextAt: A.nextAt })),
 			active: PSActive ? {
 				scriptId: PSActive.scriptId, name: PSActive.name,
 				idx: PSActive.idx, total: PSActive.nodes.length, nextAt: PSActive.nextAt,
 			} : null,
 			queue: PSQueue.slice(),
 			scripts: (PSStore.state ? PSStore.state.scripts.length : 0),
+			folders: (PSStore.state && Array.isArray(PSStore.state.folders) ? PSStore.state.folders.length : 0),
 		}),
 		AddScript: (name, keyword) => PSAddScript(name, keyword),
 		DeleteScript: (id) => PSDeleteScript(id),
 		DuplicateScript: (id) => PSDuplicateScript(id),
 		RenameScript: (id, name) => PSUpdateScript(id, { name }),
 		UpdateScript: (id, patch) => PSUpdateScript(id, patch),
+		AddFolder: (name, parentId) => PSFolderAdd(parentId, name),
+		RenameFolder: (id, name) => PSFolderRename(id, name),
+		DeleteFolder: (id) => PSFolderDelete(id),
+		MoveFolder: (id, parentId) => PSFolderMove(id, parentId),
+		MoveScriptTo: (scriptId, folderId) => PSMoveScriptTo(scriptId, folderId),
+		CopyScriptTo: (scriptId, folderId) => PSCopyScriptTo(scriptId, folderId),
+		SetFolderEnabled: (id, enabled) => PSFolderSetEnabled(id, enabled),
+		
+		PushScript: (scriptId, target, cb, opts) => PSPkgPush(scriptId, target, cb, opts),
+		BindItem: (scriptId, target, items) => PSBindItem(scriptId, target, items),
+		ItemEvent: (item, kind, data) => PSItemEvent(item, kind, data),
+		SendEvent: (pkgId, kind, data, target) => PSEventPush(pkgId, kind, data, target),
+		Packages: () => PSPackages().map((p) => ({ pkgId: p.pkgId, name: p.name, owner: p.owner, scripts: (p.scripts || []).length, state: p.state })),
+		RemovePackage: (pkgId) => PSPkgRemove(pkgId),
+		Debug: {
+			EnableItemScripts: (on) => { PSItemScriptsEnabled = on !== false; try { PSUIRenderAll(); } catch (e) {   } return PSItemScriptsEnabled; },
+			ItemScriptsEnabled: () => PSItemScriptsEnabled,
+		},
+		SetAcceptMode: (mode) => PSSetAcceptMode(mode),
+		AcceptMode: () => PSSettings().acceptMode,
+		FolderState: (id) => PSFolderAggState(id),
 		AddNode: (scriptId, node, atIdx) => PSAddNode(scriptId, node, atIdx),
 		UpdateNode: (scriptId, nodeId, patch) => PSUpdateNode(scriptId, nodeId, patch),
 		DeleteNode: (scriptId, nodeId) => PSDeleteNode(scriptId, nodeId),
@@ -8590,7 +12503,7 @@ function PSExposeAPI() {
 		DisconnectPrevious: (scriptId, nodeId) => PSNodeDisconnectPrevious(scriptId, nodeId),
 		Fire: (scriptId, opts) => PSFire(scriptId, opts || { manual: true }),
 		Stop: PSStop,
-		IsRunning: () => !!PSActive,
+		IsRunning: () => PSRuns.size > 0,
 		Version: () => PS_VERSION,
 		LastOutfitBlocked: () => PSLastOutfitBlocked.slice(),
 		LastOutfitCleared: () => PSLastOutfitCleared.slice(),
@@ -8635,6 +12548,9 @@ if (typeof window !== "undefined" && typeof window.document !== "undefined") {
 if (typeof module !== "undefined" && module.exports) {
 	module.exports = {
 		PSStore, PSStorage, PSNow, PSText, PST,
+		PSFolders, PSFolderById, PSFolderChildren, PSFolderDepth, PSFolderSubtreeIds, PSFolderScripts,
+		PSFolderAggState, PSFolderSetEnabled, PSFolderAdd, PSFolderRename, PSFolderMove, PSFolderDelete,
+		PSMoveScriptTo, PSCopyScriptTo, PSScriptHidden, PS_MAX_FOLDERS, PS_MAX_FOLDER_DEPTH,
 		PSMatchText, PSMatchInfo, PSTriggerTargetOf, PSTriggerTargetAttempt, PSScriptUsesTarget, PSAddScript, PSDeleteScript, PSDuplicateScript, PSUpdateScript,
 		PSAddNode, PSDeleteNode, PSMoveNode, PSMoveNodeTo, PSUpdateNode,
 		PSExportJSON, PSExportScriptJSON, PSImportJSON, PSClearAll,
@@ -8666,6 +12582,8 @@ if (typeof module !== "undefined" && module.exports) {
 		PSUIDotBuild, PSToast, PSUINodePreview, PSUIWinClamp, PSUIExport, PSUIExportScript, PSUITimeRuleSection,
 		PSUIJudgePreview, PSUIConnectWinOpen, PSUIConnectWinClose,
 		PlayScriptOpen, PlayScriptClose, PlayScriptToggle,
+		PSUIRecvWinOpen, PSUIRecvWinClose, PSUIRecvWinRender, PSUIAskAcceptBuild, PSUIAskAcceptNext, PSUIAskAnswer,
+		PSUIConfirmOpen, PSUIConfirmClose, PSUIClearAll, PSItemScriptCount,
 		PSVersion: () => PS_VERSION, PSLastOutfitBlocked: () => PSLastOutfitBlocked.slice(), PSLastOutfitCleared: () => PSLastOutfitCleared.slice(),
 		PSStorageInfo, PSCleanLSCGBackups, PSCloudInfo, PSCloudLimit, PSCloudSelfBytes, PSCloudBioUsage, PSCloudScriptIds, PSScriptIsCloud, PSScriptStorage, PSCloudKeyLabel, PSCloudDetailEntries, PSCloudDetailExport, PSCloudDetailImport, PSCloudDetailParseMd, PSCloudDetailParseBackup, PSCloudDetailDecode, PSCloudDetailEncode, PSCloudDetailRestore, PSObfuscate, PSDeobfuscate, PSBioPack, PSBioUnpack, PSBioBlockBounds, PSUTF8Bytes, PSMeasureDataSize, PSByteToKB,
 		PSDebugOutfit: (code) => {
@@ -8681,6 +12599,24 @@ if (typeof module !== "undefined" && module.exports) {
 			};
 		},
 		PSActive: () => PSActive, PSQueueOf: () => PSQueue.slice(), PSLastFireOf: () => PSLastFire,
+		PSRunsOf: () => PSRuns, PSRunOfScript, PSGateLogOf: () => PSGateLog.slice(),
+		PSOnHidden, PSOnHello, PSOnPack, PSOnPackOk, PSOnEvt, PSOnEvtOk, PSOnAck, PSOnBye,
+		PSPkgHash, PSPkgCanonical, PSPkgEncode, PSPkgDecode, PSPkgFromScript, PSPkgInstall, PSPkgRemove, PSPkgFind, PSPackages,
+		PSPkgSnapshot, PSPkgRestoreSnapshot, PSItemScriptsEnabled: () => PSItemScriptsEnabled,
+		PSPktResetBudget: () => { PSPktTokens = PS_PKT_BURST; PSPktRefillAt = PSNow(); PSPktOutbox.length = 0; },
+		PSScheduleItemCheck, PSItemCheckPending: () => !!PSItemCheckTimer, PSItemEvent,
+		PSWatchAll, PSWatchCharacter, PSInitTriggers, PSTriggerMatches, PSItemSnaps,
+		PSCallExitsOf, PSCallBranchFor, PSRunCount: () => PSRuns.size,
+		PSUIConnect, PSUIDisconnect, PSUIHistoryPush, PSUIHistoryStep, PSUIAutoLayout,
+		PSMigrateLegacyTriggers, PSLegacyTriggerInfo, PSActEntriesFor,
+		PSDispatchTriggered, PSDurationTick, PSEntriesOf, PSEntryAdd,
+		PSDurationReset: () => { PSDurationSince.clear(); PSDurationFired.clear(); },
+		PSPropOf, PSPropWrite, PSPropHeal, PSItemScan, PSPkgProbe, PSProbeRoom, PSProbeDelegated, PSBindItem, PSFindBoundTarget, PSFindRoomItem, PSFindSelfItem, PSPkgAbortRuns,
+		PS_PKG_EMBED_MAX, PS_PROP_MAX_BYTES, PS_ITEM_GAP_MS, PSDelegatedMap: () => PSDelegated,
+		PSSetItemScriptsEnabled: (on) => { PSItemScriptsEnabled = on !== false; return PSItemScriptsEnabled; },
+		PSPkgPush, PSEventPush, PSEventFlush, PSEventQueueOf, PSInEventsOf, PSInEventsDrain, PSApplyIncomingEvent,
+		PSAcceptDecision, PSSettings, PSSetAcceptMode, PSSetMaxPackChars, PSPktPump, PSPktOutbox, PSDelegated,
+		PS_PKT_TAG, PS_MAX_PACK_CHARS, PS_ACCEPT_MODES, PS_AUTO_RELATIONS,
 	};
 }
 
