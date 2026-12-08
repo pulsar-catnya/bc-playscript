@@ -14,7 +14,7 @@ const PSErr = (...a) => console.error("[PlayScript]", ...a);
  
 const PS_SAVE_DEBOUNCE_MS = 400;
  
-const PS_VERSION = "1.14.325.1.48";   
+const PS_VERSION = "1.14.325.1.49";   
  
 let PSLastOutfitBlocked = [];
  
@@ -6785,6 +6785,7 @@ judgeRulesSuffix: " 段",
 		trigTimeRepeat: "时间窗内允许重复触发",
 trigTimeRepeatSec: "重复间隔（秒，0=每 15 秒检查一次）",
 triggerCooldownLabel: "触发冷却（秒，0=不冷却）",
+		entryRetriggerLabel: "本剧本演出中被触发时的逻辑",
 		outfitHint: "粘贴 BCX 服装代码（在 BCX 衣柜里导出的服装/物品代码，LZString 或 JSON 格式，长代码也支持）；演出时应用到目标角色；应用走游戏权限校验",
 		outfitTargetLabel: "应用目标",
 		outfitTargetSelf: "对自己",
@@ -7350,6 +7351,7 @@ judgeRulesSuffix: " ranges",
 		trigTimeRepeat: "Allow repeat within window",
 trigTimeRepeatSec: "Repeat interval (sec, 0 = every 15s)",
 triggerCooldownLabel: "Trigger cooldown (sec, 0 = none)",
+		entryRetriggerLabel: "When retriggered during playback",
 		outfitHint: "Paste a BCX clothing code (exported from the BCX wardrobe, LZString or JSON format); applied to the target at play time with game permission checks",
 		outfitTargetLabel: "Apply to",
 		outfitTargetSelf: "Self",
@@ -10861,6 +10863,7 @@ function PSUITriggerSection(box, sc) {
 		const head = PSEl("div", { display: "flex", gap: "6px", alignItems: "center", marginBottom: "6px" });
 		head.appendChild(PSEl("div", { flex: "1", fontWeight: "600", fontSize: "13px", color: "#ffffff" }, PSEsc(en.name || PST("entryName", idx + 1))));
 		if (realEntries) {
+			head.appendChild(PSEl("span", { fontSize: "11px", color: PS_TEXT_DIM, whiteSpace: "nowrap" }, PSEsc(PST("entryRetriggerLabel"))));
 			head.appendChild(PSUISelect(en.onRetrigger || "ignore", [
 				'<option value="ignore">' + PSEsc(PST("retryIgnore")) + "</option>",
 				'<option value="restart">' + PSEsc(PST("retryRestart")) + "</option>",
@@ -10936,6 +10939,7 @@ function PSUITriggerSection(box, sc) {
 		'<option value="others">' + PSEsc(PST("actTargetOthers")) + "</option>",
 	].join(""), (v) => { PSUpdateScript(sc.id, { actionTarget: v }); PSUIRenderAll(); });
 	actSec.appendChild(PSUIEditorRow(PST("actTarget"), actTargetSel));
+	if (PSUI.canvasMode) actSec.style.display = "none";
 	sec1.appendChild(actSec);
 
 	 
@@ -11088,6 +11092,7 @@ function PSUITriggerSection(box, sc) {
 		otherSec.appendChild(interPickRow);
 	}
 
+	if (PSUI.canvasMode) otherSec.style.display = "none";
 	sec1.appendChild(otherSec);
 	box.appendChild(sec1);
 }
