@@ -14,7 +14,7 @@ const PSErr = (...a) => console.error("[PlayScript]", ...a);
  
 const PS_SAVE_DEBOUNCE_MS = 400;
  
-const PS_VERSION = "1.14.325.1.49";   
+const PS_VERSION = "1.14.325.1.60";   
  
 let PSLastOutfitBlocked = [];
  
@@ -191,6 +191,8 @@ const PSStore = {
 		if (!s || typeof s !== "object") s = this.emptyState();
 		s.v = 1;
 		s.vars = PSInitVars(s.vars);
+		if (!s.itemResume || typeof s.itemResume !== "object" || Array.isArray(s.itemResume)) s.itemResume = {};
+		if (!s.itemFolderVars || typeof s.itemFolderVars !== "object" || Array.isArray(s.itemFolderVars)) s.itemFolderVars = {};
 		
 		const rawFolders = Array.isArray(s.folders) ? s.folders : [];
 		const folders = [];
@@ -309,6 +311,8 @@ const PSStore = {
 							lotteryVar: String(n.lotteryVar || "").slice(0, 32),
 							extraIds: Array.isArray(n.extraIds) ? n.extraIds.filter((x) => typeof x === "string") : [],
 							callScriptId: (typeof n.callScriptId === "string" && n.callScriptId) ? n.callScriptId : null,
+							callScriptName: String(n.callScriptName || "").slice(0, 64),
+							callEnv: n.callEnv === "caller" ? "caller" : "self",
 							callMode: (n.callMode === "wait" || n.callMode === "tail") ? n.callMode : "parallel",
 							callArgs: typeof n.callArgs === "string" ? n.callArgs.slice(0, 2000) : "",
 							callBranches: Array.isArray(n.callBranches) ? n.callBranches.filter((b) => b && typeof b.exitId === "string").map((b) => ({ exitId: b.exitId, nextId: (typeof b.nextId === "string" && b.nextId) ? b.nextId : null })).slice(0, 30) : [],
@@ -1682,6 +1686,8 @@ function PSUpdateNode(scriptId, nodeId, patch) {
 	if ("ny" in patch) n.ny = (patch.ny !== null && patch.ny !== undefined && patch.ny !== "" && Number.isFinite(Number(patch.ny))) ? Number(patch.ny) : null;
 	if ("extraIds" in patch) n.extraIds = Array.isArray(patch.extraIds) ? patch.extraIds.filter((x) => typeof x === "string") : [];
 	if ("callScriptId" in patch) n.callScriptId = (patch.callScriptId && typeof patch.callScriptId === "string") ? patch.callScriptId : null;
+	if ("callScriptName" in patch) n.callScriptName = String(patch.callScriptName || "").slice(0, 64);
+	if ("callEnv" in patch) n.callEnv = patch.callEnv === "caller" ? "caller" : "self";
 	if ("callMode" in patch) n.callMode = (patch.callMode === "wait" || patch.callMode === "tail") ? patch.callMode : "parallel";
 	if ("callArgs" in patch) n.callArgs = String(patch.callArgs ?? "").slice(0, 2000);
 	if ("callBranches" in patch) n.callBranches = Array.isArray(patch.callBranches) ? patch.callBranches.filter((b) => b && typeof b.exitId === "string").map((b) => ({ exitId: b.exitId, nextId: (typeof b.nextId === "string" && b.nextId) ? b.nextId : null })).slice(0, 30) : [];
@@ -1942,6 +1948,9 @@ function PSSettings() {
 	if (PS_ACCEPT_MODES.indexOf(st.acceptMode) < 0) st.acceptMode = "semi";
 	const n = Number(st.maxPackChars);
 	st.maxPackChars = (isFinite(n) && n >= 1024) ? Math.min(n, PS_MAX_PACK_CHARS) : PS_MAX_PACK_CHARS;
+	const kd = Number(st.itemKeepDays);
+	st.itemKeepDays = (isFinite(kd) && kd >= 0) ? Math.min(kd, 3650) : 0;
+	st.itemAutoClean = st.itemAutoClean !== false;
 	return st;
 }
 
@@ -1956,6 +1965,20 @@ function PSSetMaxPackChars(n) {
 	const v = Number(n);
 	if (!isFinite(v) || v <= 0) return false;
 	PSSettings().maxPackChars = PSClamp(Math.floor(v), 1024, PS_MAX_PACK_CHARS);
+	PSStore.requestSave();
+	return true;
+}
+
+function PSSetItemAutoClean(on) {
+	PSSettings().itemAutoClean = !!on;
+	PSStore.requestSave();
+	return true;
+}
+
+function PSSetItemKeepDays(n) {
+	const v = Number(n);
+	if (!isFinite(v) || v < 0) return false;
+	PSSettings().itemKeepDays = PSClamp(Math.floor(v), 0, 3650);
 	PSStore.requestSave();
 	return true;
 }
@@ -2149,6 +2172,7 @@ function PSPkgRemove(pkgId, opts) {
 	const rec = state.packages[idx];
 	const folder = PSFolderById(rec.folderId);
 	if (!opts.skipRestore) { try { PSPkgRestoreSnapshot(pkgId); } catch (e) { PSErr(e); } }
+	if (state.itemResume && Array.isArray(rec.scripts)) { for (const sid of rec.scripts) delete state.itemResume[sid]; }
 	state.scripts = state.scripts.filter((s) => s && s.pkgId !== pkgId && !(folder && s.folderId === folder.id));
 	state.folders = (state.folders || []).filter((f) => !(folder && f.id === folder.id));
 	state.packages.splice(idx, 1);
@@ -2290,7 +2314,7 @@ function PSScheduleItemCheck(delayMs) {
 	try {
 		PSItemCheckTimer = setTimeout(() => {
 			PSItemCheckTimer = null;
-			try { PSWatchAll(); PSItemScan(); PSProbeRoom(); } catch (e) { PSErr(e); }
+			try { PSWatchAll(); PSItemScan(); PSProbeRoom(); PSItemResumeAll(); } catch (e) { PSErr(e); }
 		}, Math.max(0, Number(delayMs) || 0));
 	} catch (e) {   }
 }
@@ -2300,9 +2324,12 @@ function PSItemScan() {
 	if (!PSStore.state) return;
 	const C = (typeof Player !== "undefined" && Player) ? Player : null;
 	if (!C || !Array.isArray(C.Appearance)) return;
+	if (!C.Appearance.length) return;   
 	const now = PSNow();
 	const seen = {};
 	let changed = false;   
+	const keepDays = PSSettings().itemKeepDays || 0;
+	const autoClean = PSSettings().itemAutoClean !== false;
 	for (const it of C.Appearance) {
 		const m = PSPropOf(it);
 		if (!m) continue;
@@ -2325,9 +2352,13 @@ function PSItemScan() {
 			changed = true;
 			PSPkgAbortRuns(rec.pkgId);
 			PSLog("剧本包暂停（物品不在身上）：", rec.name);
-		} else if (now - (rec.lastSeenAt || rec.installedAt || 0) > PS_ITEM_GAP_MS) {
-			PSLog("剧本包卸载（宽限期已过）：", rec.name);
-			PSPkgRemove(rec.pkgId);
+		} else {
+			const idle = now - (rec.lastSeenAt || rec.installedAt || 0);
+			const expire = autoClean ? (idle > PS_ITEM_GAP_MS) : (keepDays > 0 && idle > keepDays * 86400000);
+			if (expire) {
+				PSLog(autoClean ? "剧本包卸载（物品不在，默认 90 秒）：" : "剧本包卸载（暂停超过设定天数）：", rec.name);
+				PSPkgRemove(rec.pkgId);
+			}
 		}
 	}
 	if (changed) PSStore.requestSave();
@@ -5239,6 +5270,8 @@ function PSRun(s, nodes, triggerNum, targetNum, opts) {
 			lotteryVar: String(n.lotteryVar || ""),
 			extraIds: Array.isArray(n.extraIds) ? n.extraIds.slice() : [],
 			callScriptId: (typeof n.callScriptId === "string" && n.callScriptId) ? n.callScriptId : null,
+			callScriptName: String(n.callScriptName || ""),
+			callEnv: n.callEnv === "caller" ? "caller" : "self",
 			callMode: (n.callMode === "wait" || n.callMode === "tail") ? n.callMode : "parallel",
 			callArgs: typeof n.callArgs === "string" ? n.callArgs : "",
 			callBranches: Array.isArray(n.callBranches) ? n.callBranches.map((b) => ({ exitId: b.exitId, nextId: b.nextId || null })) : [],
@@ -5291,6 +5324,8 @@ function PSRun(s, nodes, triggerNum, targetNum, opts) {
 	};
 	
 	A.itemScript = s.kind === "item";
+	A.vars = (opts.sharedVars && typeof opts.sharedVars === "object") ? opts.sharedVars : ((opts.vars && typeof opts.vars === "object") ? Object.assign({}, opts.vars) : {});
+	A.folderOverride = (opts.folderOverride && typeof opts.folderOverride === "object") ? opts.folderOverride : null;
 	A.runKey = opts.entryId ? (s.id + "::" + opts.entryId) : s.id;
 	A.entryId = opts.entryId || "";
 	A.firstId = (opts.firstId && nodes.some((n) => n.id === opts.firstId)) ? opts.firstId : null;
@@ -5363,6 +5398,7 @@ function PSAdvanceRun(A) {
 	else next = cur ? PSNodeNext(A, cur) : (A.firstId ? (A.nodes.find((x) => x.id === A.firstId) || A.nodes[0]) : A.nodes[0]);
 	if (!next) { PSFinishRun(A); return; }
 	A.lastNodeId = next.id;
+	PSItemResumeTrack(A, next.id);
 	if (A.rangeIds && A.rangeIds.indexOf(next.id) < 0) { PSFinishRun(A); return; }
 	
 	if (next.type === "var") {
@@ -5405,6 +5441,9 @@ function PSAdvanceRun(A) {
 		PSCurrentRun = A;
 		let r = "blocked";
 		try { r = PSSendNode(next); } catch (e) { PSErr("PSSendNode", e); } finally { PSCurrentRun = prevRun; }
+		if (A.itemScript) {
+			try { const nx = PSNodeNext(A, next); if (nx) PSItemResumeTrack(A, nx.id); } catch (e) {   }
+		}
 		PSGateLastAt = PSNow();
 		PSGateLog.push({ at: PSGateLastAt, runId: A.runId, scriptId: A.scriptId });
 		PSRunExtras(A, next);
@@ -5425,6 +5464,7 @@ function PSAdvance() {
 function PSFinishRun(A) {
 	if (!A) return;
 	A.done = true;
+	if (A.itemScript) PSItemResumeClear(A.scriptId);
 	if (!A.exitId) A.exitId = A.lastNodeId || null;
 	if (PSRuns.get(A.runKey) === A) PSRuns.delete(A.runKey);
 	if (PSActive === A) {
@@ -5477,13 +5517,83 @@ function PSInitVars(v) {
 
 function PSVarStore(scope, sc, A) {
 	if (scope === "run") return A ? (A.vars || (A.vars = {})) : null;
+	if (scope === "folder" && A && A.folderOverride) return A.folderOverride;   
 	if (scope === "script") return sc ? (sc.vars || (sc.vars = {})) : null;
 	if (scope === "folder") {
+		
+		if (sc && sc.kind === "item" && sc.pkgId) {
+			if (!PSStore.state) return null;
+			if (!PSStore.state.itemFolderVars || typeof PSStore.state.itemFolderVars !== "object") PSStore.state.itemFolderVars = {};
+			return PSStore.state.itemFolderVars;
+		}
 		const f = (sc && sc.folderId) ? PSFolderById(sc.folderId) : null;
 		return f ? (f.vars || (f.vars = {})) : null;
 	}
 	if (scope === "global") return PSStore.state ? (PSStore.state.vars || (PSStore.state.vars = {})) : null;
 	return null;
+}
+
+ 
+
+function PSItemResumeStore() {
+	if (!PSStore.state) return {};
+	if (!PSStore.state.itemResume || typeof PSStore.state.itemResume !== "object" || Array.isArray(PSStore.state.itemResume)) PSStore.state.itemResume = {};
+	return PSStore.state.itemResume;
+}
+
+function PSItemResumeTrack(A, nodeId) {
+	if (!A || !A.itemScript || !A.pkgId || !A.scriptId || !nodeId) return;
+	const map = PSItemResumeStore();
+	map[A.scriptId] = { pkgId: A.pkgId, entryId: A.entryId || "", nextId: nodeId, vars: Object.assign({}, A.vars || {}), at: PSNow() };
+	PSStore.requestSave();
+}
+
+function PSItemResumeClear(scriptId) {
+	const map = PSItemResumeStore();
+	if (!scriptId || !map[scriptId]) return;
+	delete map[scriptId];
+	PSStore.requestSave();
+}
+
+ 
+function PSItemResumeAll() {
+	const map = PSItemResumeStore();
+	let changed = false;
+	for (const sid of Object.keys(map)) {
+		const rec = map[sid];
+		const sc = PSFindScript(sid);
+		if (!sc || sc.kind !== "item" || sc.enabled === false) { delete map[sid]; changed = true; continue; }
+		const pkg = rec && rec.pkgId ? PSPkgFind(rec.pkgId) : null;
+		if (!pkg || pkg.state !== "active") continue;   
+		delete map[sid];
+		changed = true;
+		PSLog("道具剧本续演：", sc.name, "→", rec.nextId);
+		PSFire(sid, { entryId: rec.entryId || "", firstId: rec.nextId || null, vars: rec.vars || {}, manual: true });
+	}
+	if (changed) PSStore.requestSave();
+}
+
+ 
+function PSReadableVarNames(sc, scope) {
+	const set = new Set();
+	const add = (o) => { if (o && typeof o === "object") Object.keys(o).forEach((k) => { if (k !== "__proto__") set.add(k); }); };
+	if (scope === "run") {
+		for (const A of PSRuns.values()) {
+			if (!A || A.done) continue;
+			if (!sc || A.scriptId === sc.id) add(A.vars);
+		}
+	} else if (scope === "script") {
+		add(sc && sc.vars);
+	} else if (scope === "folder") {
+		if (sc && sc.kind === "item" && sc.pkgId) add(PSStore.state && PSStore.state.itemFolderVars);
+		else { const f = (sc && sc.folderId) ? PSFolderById(sc.folderId) : null; add(f && f.vars); }
+	} else if (scope === "global") {
+		add(PSStore.state && PSStore.state.vars);
+	} else {
+		add(sc && sc.vars);
+		add(PSStore.state && PSStore.state.vars);
+	}
+	return Array.from(set).sort();
 }
 
  
@@ -5652,16 +5762,29 @@ function PSCallNode(A, node) {
 	if (!A || !node) return;
 	A.idx = A.nodes.indexOf(node);
 	A.lastNodeId = node.id;
-	const targetId = node.callScriptId;
+	let targetId = node.callScriptId;
+	if (!targetId && node.callScriptName) {
+		const nm = String(node.callScriptName).trim();
+		const hit = (PSStore.state && Array.isArray(PSStore.state.scripts)) ? PSStore.state.scripts.find((x) => x && x.name === nm) : null;
+		if (hit) targetId = hit.id;
+	}
 	const mode = (node.callMode === "wait") ? "wait" : ((node.callMode === "tail") ? "tail" : "parallel");
 	const chain = Array.isArray(A.callChain) ? A.callChain : [];
 	if (!targetId) { PSLog("调用节点没有选择目标剧本，跳过"); PSAdvanceRun(A); return; }
 	if (chain.includes(targetId) || chain.length >= 3) { PSLog("调用循环或层数过深，已跳过：", targetId); PSAdvanceRun(A); return; }
 	const s = PSFindScript(targetId);
 	if (!s || !Array.isArray(s.nodes) || !s.nodes.length) { PSLog("调用的剧本不存在或为空：", targetId); PSAdvanceRun(A); return; }
-	const opts = { manual: true, senderNum: A.triggerNum, targetNum: A.targetNum, callChain: chain.concat([A.scriptId]) };
+
+	const opts = { manual: true, senderNum: A.triggerNum, targetNum: A.targetNum, callChain: chain.concat([A.scriptId]), sharedVars: A.vars };
 	if (node.callArgs) {
 		try { opts.args = JSON.parse(node.callArgs); } catch (e) { PSLog("调用参数不是合法 JSON，已忽略"); }
+	}
+	
+	if (node.callEnv === "caller") {
+		try {
+			const caller = PSFindScript(A.scriptId);
+			opts.folderOverride = PSVarStore("folder", caller, A);
+		} catch (e) {   }
 	}
 	
 	if (A.event && typeof A.event === "object") opts.event = { kind: A.event.kind, data: A.event.data };
@@ -5690,6 +5813,7 @@ function PSAbortRun(A, silent, reason) {
 	if (!A) return false;
 	A.done = true;
 	A.aborted = true;
+	if (A.itemScript && reason && reason !== "noroom") PSItemResumeClear(A.scriptId);
 	if (A.timer) { clearTimeout(A.timer); A.timer = null; }
 	if (PSRuns.get(A.runKey) === A) PSRuns.delete(A.runKey);
 	if (PSActive === A) {
@@ -6180,7 +6304,7 @@ function PSInstallHooks(mod) {
 			PSRoomRelogArmed = 0;
 			const me = (typeof Player !== "undefined" && Player && Number.isInteger(Player.MemberNumber)) ? Player.MemberNumber : null;
 			
-			try { PSWatchAll(); PSItemScan(); PSProbeRoom(); } catch (e) {   }
+			try { PSWatchAll(); PSItemScan(); PSProbeRoom(); PSItemResumeAll(); } catch (e) {   }
 			PSDispatchTriggered({ type: "room", char: me, data: { reconnect: !!reconnecting } });
 			try {
 				const present = [];
@@ -6344,6 +6468,7 @@ function PSMain() {
 				repository: "",
 			}, { allowReplace: true });
 			PSStore.load();
+			try { for (const p of PSPackages()) p.lastSeenAt = PSNow(); } catch (e) {   }
 			
 			try {
 				if (typeof Player !== "undefined" && Player && typeof Player.MemberNumber === "number") {
@@ -6786,6 +6911,23 @@ judgeRulesSuffix: " 段",
 trigTimeRepeatSec: "重复间隔（秒，0=每 15 秒检查一次）",
 triggerCooldownLabel: "触发冷却（秒，0=不冷却）",
 		entryRetriggerLabel: "本剧本演出中被触发时的逻辑",
+		addNodeBtn: "+ 添加节点",
+varsBtn: "检查变量",
+varsTitle: "变量检查",
+varsEmpty: "还没有任何变量。",
+varsScope: "作用域",
+varsName: "变量名",
+varsValue: "数值",
+varsRunOf: "运行中：{0}",
+		callByScriptName: "手动输入剧本名",
+callNameLabel: "剧本名",
+callNamePlaceholder: "填对方提供的剧本名（跨作者协作）",
+		varNamePlaceholder: "选择已有变量，或直接输入新变量名",
+		callEnvLabel: "变量环境",
+callEnvSelf: "被调剧本原位置（用自身目录变量）",
+callEnvCaller: "发起调用的剧本（读写调用方目录变量）",
+		recvKeepDays: "暂停的包自动清理（天，0=不自动）",
+		itemAutoCleanLabel: "自动清理传入的共享道具演出剧本",
 		outfitHint: "粘贴 BCX 服装代码（在 BCX 衣柜里导出的服装/物品代码，LZString 或 JSON 格式，长代码也支持）；演出时应用到目标角色；应用走游戏权限校验",
 		outfitTargetLabel: "应用目标",
 		outfitTargetSelf: "对自己",
@@ -7352,6 +7494,23 @@ judgeRulesSuffix: " ranges",
 trigTimeRepeatSec: "Repeat interval (sec, 0 = every 15s)",
 triggerCooldownLabel: "Trigger cooldown (sec, 0 = none)",
 		entryRetriggerLabel: "When retriggered during playback",
+		addNodeBtn: "+ Add node",
+varsBtn: "Variables",
+varsTitle: "Variable inspector",
+varsEmpty: "No variables yet.",
+varsScope: "Scope",
+varsName: "Name",
+varsValue: "Value",
+varsRunOf: "Running: {0}",
+		callByScriptName: "Type script name",
+callNameLabel: "Script name",
+callNamePlaceholder: "Name provided by the other author",
+		varNamePlaceholder: "Pick an existing variable or type a new name",
+		callEnvLabel: "Variable environment",
+callEnvSelf: "Called script location (its own folder vars)",
+callEnvCaller: "Caller script (read/write caller folder vars)",
+		recvKeepDays: "Auto-remove paused packages after (days, 0 = never)",
+		itemAutoCleanLabel: "Auto-remove imported shared item scripts",
 		outfitHint: "Paste a BCX clothing code (exported from the BCX wardrobe, LZString or JSON format); applied to the target at play time with game permission checks",
 		outfitTargetLabel: "Apply to",
 		outfitTargetSelf: "Self",
@@ -7860,6 +8019,8 @@ function PSUIRoot() {
 	
 	PSUI.btnRecv = PSBigBtn(PST("recvBtn"), () => { PSUIRecvWinOpen(); });
 	bar.appendChild(PSUI.btnRecv);
+	PSUI.btnVars = PSBigBtn(PST("varsBtn"), () => { PSUIVarWinOpen(); });
+	bar.appendChild(PSUI.btnVars);
 	const capWrap = PSEl("span", { display: "inline-flex", alignItems: "center", gap: "4px", fontSize: "12px", color: PS_TEXT_DIM });
 	capWrap.appendChild(PSEl("span", {}, PSEsc(PST("cloudCapLabel"))));
 	PSUI.cloudCapInp = document.createElement("input");
@@ -9645,6 +9806,38 @@ function PSUIFlowBuild() {
 	box.appendChild(viewBar);
 	viewBar.children[0].addEventListener("click", () => { PSUI.canvasMode = false; PSUIRenderAll(); });
 	viewBar.children[1].addEventListener("click", () => { PSUI.canvasMode = true; PSUIRenderAll(); });
+	 
+	const addRow = PSEl("div", { display: "flex", gap: "8px", margin: "0" });
+	const addBtn = PSBigBtn(PST("addNodeBtn"), () => {
+		const sc2 = PSFindScript(PSUI.selScriptId);
+		if (!sc2) return;   
+		
+		const sel = PSUI.selNodeId ? sc2.nodes.find((x) => x.id === PSUI.selNodeId) : null;
+		let n = null;
+		if (sel && sel.type !== "judge") {
+			n = PSAddNodeAfter(sc2.id, sel.id, { type: "chat", text: "", delay: 0, enabled: true });
+		} else {
+			const prev = sc2.nodes.length ? sc2.nodes[sc2.nodes.length - 1] : null;
+			n = PSAddNode(sc2.id, { type: "chat", text: "", delay: 0, enabled: true });
+			if (n && prev && prev.type !== "judge") PSUpdateNode(sc2.id, prev.id, { nextId: n.id, stop: false });
+		}
+		if (n) {
+			PSUI.selNodeId = n.id;
+			PSUI.selTrigger = false;
+			PSUI.focusRequest = true;
+			PSUIRenderAll();
+		}
+	}, { bg: "#2c7a70" });
+	addBtn.style.flex = "1";
+	addRow.appendChild(addBtn);
+	
+	if (PSUI.flowToolbarEl) {
+		PSUI.flowToolbarEl.innerHTML = "";
+		PSUI.flowToolbarEl.appendChild(addRow);
+	} else {
+		box.appendChild(addRow);
+	}
+
 	if (PSUI.canvasMode) { PSUICanvasBuild(box, sc); return; }
 
 	 
@@ -9826,59 +10019,6 @@ function PSUIFlowBuild() {
 	
 	sc.nodes.forEach((n) => { if (!visited.has(n.id)) renderPath(n, box); });
 
-	 
-	const addRow = PSEl("div", { display: "flex", gap: "8px", margin: "0" });
-	const addBtn = PSBigBtn(PST("addNode"), () => {
-		const sc2 = PSFindScript(PSUI.selScriptId);
-		if (!sc2) { PSToast(PST("toastNoSelScript")); return; }
-		
-		const sel = PSUI.selNodeId ? sc2.nodes.find((x) => x.id === PSUI.selNodeId) : null;
-		let n = null;
-		if (sel && sel.type !== "judge") {
-			n = PSAddNodeAfter(sc2.id, sel.id, { type: "chat", text: "", delay: 0, enabled: true });
-		} else {
-			const prev = sc2.nodes.length ? sc2.nodes[sc2.nodes.length - 1] : null;
-			n = PSAddNode(sc2.id, { type: "chat", text: "", delay: 0, enabled: true });
-			if (n && prev && prev.type !== "judge") PSUpdateNode(sc2.id, prev.id, { nextId: n.id, stop: false });
-		}
-		if (n) {
-			PSUI.selNodeId = n.id;
-			PSUI.selTrigger = false;
-			PSUI.focusRequest = true;
-			PSUIRenderAll();
-		}
-	}, { bg: "#2c7a70" });
-	addBtn.style.flex = "1";
-	addRow.appendChild(addBtn);
-	const addJudgeBtn = PSBigBtn(PST("addJudge"), () => {
-		const sc2 = PSFindScript(PSUI.selScriptId);
-		if (!sc2) { PSToast(PST("toastNoSelScript")); return; }
-		
-		const sel = PSUI.selNodeId ? sc2.nodes.find((x) => x.id === PSUI.selNodeId) : null;
-		const prev = sc2.nodes.length ? sc2.nodes[sc2.nodes.length - 1] : null;
-		const j = PSAddNode(sc2.id, { type: "judge", text: PST("judgeDefaultLine"), delay: 0, enabled: true });
-		const yesN = PSAddNode(sc2.id, { type: "chat", text: PST("judgeYesPh"), delay: 0, enabled: true });
-		const noN = PSAddNode(sc2.id, { type: "chat", text: PST("judgeNoPh"), delay: 0, enabled: true });
-		PSUpdateNode(sc2.id, j.id, { yesId: yesN.id, noId: noN.id });
-		
-		const anchor = (sel && sel.type !== "judge") ? sel : ((prev && prev.type !== "judge") ? prev : null);
-		if (anchor) PSUpdateNode(sc2.id, anchor.id, { nextId: j.id, stop: false });
-		if (j) {
-			PSUI.selNodeId = j.id;
-			PSUI.selTrigger = false;
-			PSUI.focusRequest = true;
-			PSUIRenderAll();
-		}
-	}, { bg: "#5a3d7a" });
-	addJudgeBtn.style.flex = "1";
-	addRow.appendChild(addJudgeBtn);
-	
-	if (PSUI.flowToolbarEl) {
-		PSUI.flowToolbarEl.innerHTML = "";
-		PSUI.flowToolbarEl.appendChild(addRow);
-	} else {
-		box.appendChild(addRow);
-	}
 }
 
 function PSUINodePreview(text) {
@@ -11134,13 +11274,26 @@ function PSUINodeEditor(box, sc, node) {
 	if (node.type === "call") {
 		const callSec = PSEl("div", { display: "flex", flexDirection: "column", gap: "6px", marginBottom: "10px", padding: "8px", border: "1px solid " + PS_BORDER, borderRadius: "8px" });
 		const others = (PSStore.state.scripts || []).filter((s) => s.id !== sc.id);
+		const manual = "__name__";
 		const opts = ['<option value="">' + PSEsc(PST("callPickNone")) + "</option>"].concat(others.map((s) => '<option value="' + PSEsc(s.id) + '"' + (s.id === node.callScriptId ? " selected" : "") + ">" + PSEsc(s.name) + "</option>"));
-		callSec.appendChild(PSUIEditorRow(PST("callScriptLabel"), PSUISelect(node.callScriptId || "", opts.join(""), (v) => { PSUpdateNode(sc.id, node.id, { callScriptId: v || null }); PSUIRenderAll(); })));
+		opts.push('<option value="' + manual + '"' + (!node.callScriptId && node.callScriptName ? " selected" : "") + ">" + PSEsc(PST("callByScriptName")) + "</option>");
+		callSec.appendChild(PSUIEditorRow(PST("callScriptLabel"), PSUISelect(node.callScriptId || (node.callScriptName ? manual : ""), opts.join(""), (v) => {
+			if (v === manual) PSUpdateNode(sc.id, node.id, { callScriptId: null });
+			else PSUpdateNode(sc.id, node.id, { callScriptId: v || null, callScriptName: "" });
+			PSUIRenderAll();
+		})));
+		if (!node.callScriptId) {
+			callSec.appendChild(PSUIEditorRow(PST("callNameLabel"), PSUIInput(node.callScriptName || "", (v) => { PSUpdateNode(sc.id, node.id, { callScriptName: v }); }, { type: "text", placeholder: PST("callNamePlaceholder") })));
+		}
 		callSec.appendChild(PSUIEditorRow(PST("callModeLabel"), PSUISelect(node.callMode || "parallel", [
 			'<option value="parallel">' + PSEsc(PST("callModeParallel")) + "</option>",
 			'<option value="wait">' + PSEsc(PST("callModeWait")) + "</option>",
 			'<option value="tail">' + PSEsc(PST("callModeTail")) + "</option>",
 		].join(""), (v) => { PSUpdateNode(sc.id, node.id, { callMode: v }); PSUIRenderAll(); })));
+		callSec.appendChild(PSUIEditorRow(PST("callEnvLabel"), PSUISelect(node.callEnv || "self", [
+			'<option value="self">' + PSEsc(PST("callEnvSelf")) + "</option>",
+			'<option value="caller">' + PSEsc(PST("callEnvCaller")) + "</option>",
+		].join(""), (v) => { PSUpdateNode(sc.id, node.id, { callEnv: v }); PSUIRenderAll(); })));
 		callSec.appendChild(PSUIEditorRow(PST("callArgsLabel"), PSUIInput(node.callArgs || "", (v) => { PSUpdateNode(sc.id, node.id, { callArgs: v }); })));
 		if (node.callMode === "wait" && node.callScriptId) {
 			const exits = PSCallExitsOf(node.callScriptId);
@@ -11185,7 +11338,20 @@ function PSUINodeEditor(box, sc, node) {
 				'<option value="folder">' + PSEsc(PST("varScopeFolder")) + "</option>",
 				'<option value="global">' + PSEsc(PST("varScopeGlobal")) + "</option>",
 			].join(""), (v) => { PSUpdateNode(sc.id, node.id, { varScope: v }); PSUIRenderAll(); })));
-			varSec.appendChild(PSUIEditorRow(PST("varNameLabel"), PSUIInput(node.varName || "", (v) => { PSUpdateNode(sc.id, node.id, { varName: v }); })));
+			const nameListId = PSUid("dl");
+			const nameInp = PSUIInput(node.varName || "", (v) => { PSUpdateNode(sc.id, node.id, { varName: v }); }, { type: "text", placeholder: PST("varNamePlaceholder") });
+			nameInp.setAttribute("list", nameListId);
+			const nameDl = document.createElement("datalist");
+			nameDl.id = nameListId;
+			PSReadableVarNames(sc, node.varScope || "script").forEach((nm) => {
+				const o = document.createElement("option");
+				o.value = nm;
+				nameDl.appendChild(o);
+			});
+			const nameWrap = PSEl("span", { display: "flex", flex: "1", gap: "4px" });
+			nameWrap.appendChild(nameInp);
+			nameWrap.appendChild(nameDl);
+			varSec.appendChild(PSUIEditorRow(PST("varNameLabel"), nameWrap));
 			varSec.appendChild(PSUIEditorRow(PST("varValueLabel"), PSUIInput(String(node.varValue || 0), (v) => { PSUpdateNode(sc.id, node.id, { varValue: v }); }, { type: "number" })));
 		}
 		sec2.appendChild(varSec);
@@ -12745,6 +12911,50 @@ function PSUIRecvWinBuild() {
 	PSUI.recvWin = win;
 }
 
+ 
+function PSUIVarWinOpen() {
+	const overlay = PSEl("div", { position: "fixed", inset: "0", background: "rgba(0,0,0,0.65)", zIndex: "2147483695", display: "flex", alignItems: "center", justifyContent: "center" });
+	const box = PSEl("div", { background: "#20263a", border: "1px solid " + PS_BORDER, borderRadius: "10px", padding: "14px", width: "min(92vw, 560px)", maxHeight: "82vh", overflowY: "auto", color: "#fff", fontFamily: "sans-serif" });
+	const close = () => { try { document.body.removeChild(overlay); } catch (e) {   } };
+	box.appendChild(PSEl("div", { fontSize: "16px", fontWeight: "700", marginBottom: "8px" }, PSEsc(PST("varsTitle"))));
+	let total = 0;
+	const addSection = (title, store, scopeLabel) => {
+		const keys = Object.keys(store || {}).filter((k) => k !== "__proto__");
+		if (!keys.length) return;
+		total += keys.length;
+		box.appendChild(PSEl("div", { fontSize: "12px", fontWeight: "700", color: "#8fd3ff", margin: "8px 0 4px" }, PSEsc(title + " · " + scopeLabel)));
+		keys.sort().forEach((k) => {
+			const row = PSEl("div", { display: "flex", gap: "8px", alignItems: "center", padding: "3px 0", borderBottom: "1px solid rgba(255,255,255,0.06)" });
+			row.appendChild(PSEl("div", { flex: "1", minWidth: "0", fontSize: "12px", overflow: "hidden", textOverflow: "ellipsis" }, PSEsc(k)));
+			row.appendChild(PSEl("div", { width: "70px", textAlign: "right", fontSize: "12px", color: "#9fd8a0" }, PSEsc(String(Number(store[k]) || 0))));
+			row.appendChild(PSEl("div", { width: "120px", textAlign: "right", fontSize: "11px", color: PS_TEXT_DIM }, PSEsc(scopeLabel)));
+			box.appendChild(row);
+		});
+	};
+	if (typeof PSRuns !== "undefined" && PSRuns.size) {
+		for (const [key, A] of PSRuns) {
+			if (!A) continue;
+			addSection(PST("varsRunOf", A.name || key), A.vars, PST("varScopeRun"));
+		}
+	}
+	for (const sc of (PSStore.state && Array.isArray(PSStore.state.scripts) ? PSStore.state.scripts : [])) {
+		addSection(sc.name || sc.id, sc.vars, PST("varScopeScript"));
+	}
+	for (const f of (PSStore.state && Array.isArray(PSStore.state.folders) ? PSStore.state.folders : [])) {
+		addSection(f.name || f.id, f.vars, PST("varScopeFolder"));
+	}
+	addSection(PST("varScopeGlobal"), PSStore.state ? PSStore.state.vars : null, PST("varScopeGlobal"));
+	if (!total) box.appendChild(PSEl("div", { fontSize: "12px", color: PS_TEXT_DIM, margin: "8px 0" }, PSEsc(PST("varsEmpty"))));
+	const btns = PSEl("div", { display: "flex", justifyContent: "flex-end", marginTop: "10px" });
+	const ok = PSEl("button", { padding: "8px 12px", background: "#4ea1ff", color: "#10141f", border: "0", borderRadius: "8px", cursor: "pointer", fontWeight: "700" }, PSEsc(PST("saveBtn")));
+	ok.addEventListener("click", close);
+	btns.appendChild(ok);
+	box.appendChild(btns);
+	overlay.appendChild(box);
+	overlay.addEventListener("click", (ev) => { if (ev && ev.target === overlay) close(); });
+	try { document.body.appendChild(overlay); } catch (e) {   }
+}
+
 function PSUIRecvWinOpen() {
 	PSUIRecvWinBuild();
 	if (!PSUI.recvWin) return;
@@ -12790,6 +13000,28 @@ function PSUIRecvWinRender() {
 	capInp.addEventListener("change", () => { PSSetMaxPackChars(capInp.value); PSUIRecvWinRender(); });
 	capRow.appendChild(capInp);
 	box.appendChild(capRow);
+	const cleanRow = PSEl("div", { display: "flex", alignItems: "center", gap: "8px", margin: "0 0 10px" });
+	const cleanCb = document.createElement("input");
+	cleanCb.type = "checkbox";
+	cleanCb.checked = PSSettings().itemAutoClean !== false;
+	cleanCb.addEventListener("change", () => { PSSetItemAutoClean(cleanCb.checked); PSUIRecvWinRender(); });
+	cleanRow.appendChild(cleanCb);
+	cleanRow.appendChild(PSEl("span", { fontSize: "13px", color: PS_TEXT_DIM }, PSEsc(PST("itemAutoCleanLabel"))));
+	box.appendChild(cleanRow);
+	if (PSSettings().itemAutoClean === false) {
+		const keepRow = PSEl("div", { display: "flex", alignItems: "center", gap: "8px", margin: "0 0 12px" });
+		keepRow.appendChild(PSEl("span", { fontSize: "13px", color: PS_TEXT_DIM }, PSEsc(PST("recvKeepDays"))));
+		const keepInp = document.createElement("input");
+		keepInp.type = "number";
+		keepInp.min = "0";
+		keepInp.max = "3650";
+		keepInp.step = "1";
+		keepInp.value = String(PSSettings().itemKeepDays || 0);
+		PSStyle(keepInp, { width: "88px", padding: "5px 7px", fontSize: "13px", borderRadius: "6px", background: "#10141f", color: "#ffffff", border: "1px solid " + PS_BORDER });
+		keepInp.addEventListener("change", () => { PSSetItemKeepDays(keepInp.value); PSUIRecvWinRender(); });
+		keepRow.appendChild(keepInp);
+		box.appendChild(keepRow);
+	}
 
 	box.appendChild(PSEl("div", { fontWeight: "700", color: PS_ACCENT, margin: "10px 0 6px" }, PSEsc(PST("recvPkgs"))));
 	const pkgs = PSPackages();
@@ -13404,7 +13636,7 @@ if (typeof module !== "undefined" && module.exports) {
 		PSUIDotBuild, PSToast, PSUINodePreview, PSUIWinClamp, PSUIExport, PSUIExportScript, PSUITimeRuleSection,
 		PSUIJudgePreview, PSUIConnectWinOpen, PSUIConnectWinClose,
 		PlayScriptOpen, PlayScriptClose, PlayScriptToggle,
-		PSUIRecvWinOpen, PSUIRecvWinClose, PSUIRecvWinRender, PSUIAskAcceptBuild, PSUIAskAcceptNext, PSUIAskAnswer,
+		PSUIVarWinOpen, PSUIRecvWinOpen, PSUIRecvWinClose, PSUIRecvWinRender, PSUIAskAcceptBuild, PSUIAskAcceptNext, PSUIAskAnswer,
 		PSUIConfirmOpen, PSUIConfirmClose, PSUIClearAll, PSItemScriptCount,
 		PSVersion: () => PS_VERSION, PSLastOutfitBlocked: () => PSLastOutfitBlocked.slice(), PSLastOutfitCleared: () => PSLastOutfitCleared.slice(),
 		PSStorageInfo, PSCleanLSCGBackups, PSCloudInfo, PSCloudLimit, PSCloudSelfBytes, PSCloudBioUsage, PSCloudScriptIds, PSScriptIsCloud, PSScriptStorage, PSCloudKeyLabel, PSCloudDetailEntries, PSCloudDetailExport, PSCloudDetailImport, PSCloudDetailParseMd, PSCloudDetailParseBackup, PSCloudDetailDecode, PSCloudDetailEncode, PSCloudDetailRestore, PSObfuscate, PSDeobfuscate, PSBioPack, PSBioUnpack, PSBioBlockBounds, PSUTF8Bytes, PSMeasureDataSize, PSByteToKB,
@@ -13428,7 +13660,7 @@ if (typeof module !== "undefined" && module.exports) {
 		PSPktResetBudget: () => { PSPktTokens = PS_PKT_BURST; PSPktRefillAt = PSNow(); PSPktOutbox.length = 0; },
 		PSScheduleItemCheck, PSItemCheckPending: () => !!PSItemCheckTimer, PSItemEvent,
 		PSWatchAll, PSWatchCharacter, PSInitTriggers, PSTriggerMatches, PSItemSnaps,
-		PSCallExitsOf, PSCallBranchFor, PSRunCount: () => PSRuns.size,
+		PSCallExitsOf, PSCallBranchFor, PSRunCount: () => PSRuns.size, PSItemResumeAll, PSVarGet, PSVarSet, PSReadableVarNames,
 		PSUIConnect, PSUIDisconnect, PSUIHistoryPush, PSUIHistoryStep, PSUIAutoLayout, PSUISelectNode, PSJudgeSummary, PSPlaceMissingNodes, PSJudgePorts, PSJudgeBranchArray, PSUISelectScript,
 		PSAddNodeAfter,
 		PSMigrateLegacyTriggers, PSLegacyTriggerInfo, PSActEntriesFor,
