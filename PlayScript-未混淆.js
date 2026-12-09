@@ -14,7 +14,7 @@ const PSErr = (...a) => console.error("[PlayScript]", ...a);
  
 const PS_SAVE_DEBOUNCE_MS = 400;
  
-const PS_VERSION = "1.14.325.1.60";   
+const PS_VERSION = "1.14.325.1.66";   
  
 let PSLastOutfitBlocked = [];
  
@@ -295,10 +295,20 @@ const PSStore = {
 							outfitLocks: !!n.outfitLocks,
 							outfitGroups: Array.isArray(n.outfitGroups) ? n.outfitGroups.filter((g) => typeof g === "string") : null,
 							timeRules: PSNormalizeTimeRules(n.timeRules),
-							varOp: (n.varOp === "add" || n.varOp === "sub" || n.varOp === "random" || n.varOp === "resetlottery") ? n.varOp : "set",
+							varOp: (n.varOp === "add" || n.varOp === "sub" || n.varOp === "random" || n.varOp === "resetlottery" || n.varOp === "calc") ? n.varOp : "set",
 							varScope: (n.varScope === "run" || n.varScope === "script" || n.varScope === "folder" || n.varScope === "global") ? n.varScope : "script",
 							varName: String(n.varName || "").slice(0, 32),
 							varValue: Number(n.varValue) || 0,
+			varCalcOp: ["+","-","*","/"].includes(n.varCalcOp) ? n.varCalcOp : "+",
+			varCalcRightKind: n.varCalcRightKind === "var" ? "var" : (n.varCalcRightKind === "random" ? "random" : "value"),
+			varCalcRightVar: String(n.varCalcRightVar || "").slice(0, 32),
+			varCalcRightValue: Number(n.varCalcRightValue) || 0,
+			varCalcMinKind: n.varCalcMinKind === "var" ? "var" : "value",
+			varCalcMinValue: Number(n.varCalcMinValue) || 0,
+			varCalcMinVar: String(n.varCalcMinVar || "").slice(0, 32),
+			varCalcMaxKind: n.varCalcMaxKind === "var" ? "var" : "value",
+			varCalcMaxValue: Number(n.varCalcMaxValue) || 1,
+			varCalcMaxVar: String(n.varCalcMaxVar || "").slice(0, 32),
 							varTargetNode: (typeof n.varTargetNode === "string" && n.varTargetNode) ? n.varTargetNode : null,
 							varLeft: String(n.varLeft || "").slice(0, 32),
 							varLeft2: String(n.varLeft2 || "").slice(0, 32),
@@ -1668,10 +1678,20 @@ function PSUpdateNode(scriptId, nodeId, patch) {
 	if ("outfitSafety" in patch) n.outfitSafety = ["normal", "clothes", "ask", "temp"].indexOf(patch.outfitSafety) >= 0 ? patch.outfitSafety : "normal";
 	if ("outfitGroups" in patch) n.outfitGroups = Array.isArray(patch.outfitGroups) ? patch.outfitGroups.filter((g) => typeof g === "string") : null;
 	if ("timeRules" in patch) n.timeRules = PSNormalizeTimeRules(patch.timeRules);
-	if ("varOp" in patch) n.varOp = (patch.varOp === "add" || patch.varOp === "sub" || patch.varOp === "random" || patch.varOp === "resetlottery") ? patch.varOp : "set";
+	if ("varOp" in patch) n.varOp = (patch.varOp === "add" || patch.varOp === "sub" || patch.varOp === "random" || patch.varOp === "resetlottery" || patch.varOp === "calc") ? patch.varOp : "set";
 	if ("varScope" in patch) n.varScope = (patch.varScope === "run" || patch.varScope === "folder" || patch.varScope === "global") ? patch.varScope : "script";
 	if ("varName" in patch) n.varName = String(patch.varName || "").slice(0, 32);
 	if ("varValue" in patch) n.varValue = Number(patch.varValue) || 0;
+	if ("varCalcOp" in patch) n.varCalcOp = ["+","-","*","/"].includes(patch.varCalcOp) ? patch.varCalcOp : "+";
+	if ("varCalcRightKind" in patch) n.varCalcRightKind = patch.varCalcRightKind === "var" ? "var" : (patch.varCalcRightKind === "random" ? "random" : "value");
+	if ("varCalcRightVar" in patch) n.varCalcRightVar = String(patch.varCalcRightVar || "").slice(0, 32);
+	if ("varCalcRightValue" in patch) n.varCalcRightValue = Number(patch.varCalcRightValue) || 0;
+	if ("varCalcMinKind" in patch) n.varCalcMinKind = patch.varCalcMinKind === "var" ? "var" : "value";
+	if ("varCalcMinValue" in patch) n.varCalcMinValue = Number(patch.varCalcMinValue) || 0;
+	if ("varCalcMinVar" in patch) n.varCalcMinVar = String(patch.varCalcMinVar || "").slice(0, 32);
+	if ("varCalcMaxKind" in patch) n.varCalcMaxKind = patch.varCalcMaxKind === "var" ? "var" : "value";
+	if ("varCalcMaxValue" in patch) n.varCalcMaxValue = Number(patch.varCalcMaxValue) || 1;
+	if ("varCalcMaxVar" in patch) n.varCalcMaxVar = String(patch.varCalcMaxVar || "").slice(0, 32);
 	if ("varTargetNode" in patch) n.varTargetNode = (patch.varTargetNode && typeof patch.varTargetNode === "string") ? patch.varTargetNode : null;
 	if ("varLeft" in patch) n.varLeft = String(patch.varLeft || "").slice(0, 32);
 	if ("varLeft2" in patch) n.varLeft2 = String(patch.varLeft2 || "").slice(0, 32);
@@ -2797,7 +2817,7 @@ function PSApplyIncomingEvent(pkgId, ev) {
 
  
 
-const PS_TRIGGER_TYPES = ["item_prop", "gag_inflate", "gag_deflate", "gag_module", "gag_sensitivity", "wear", "remove", "orgasm", "orgasm_ruined", "interact", "duration", "script", "keyword", "room", "player", "time", "action"];
+const PS_TRIGGER_TYPES = ["item_prop", "gag_inflate", "gag_deflate", "gag_module", "gag_sensitivity", "wear", "remove", "orgasm", "orgasm_ruined", "interact", "others_enter", "duration", "script", "keyword", "room", "player", "time", "action"];
 
 const PS_FIELD_ALIAS = {
 	FuturisticHarnessBallGag: { "type.g": "gagLevel", "prop.AutoPunish": "sensitivity", "prop.AutoPunishUndoTimeSetting": "deflateTime" },
@@ -2970,9 +2990,11 @@ function PSDispatchTriggered(ev) {
 			} else if (ev.type === "interact" && ev.data && Number.isInteger(ev.data.other)) {
 				targetNum = ev.data.other;   
 			}
+			const senderNum = ((ev.type === "others_enter" || ev.type === "player") && typeof Player !== "undefined" && Player && Number.isInteger(Player.MemberNumber)) ? Player.MemberNumber : ev.char;
 			const r = PSFire(sc.id, {
-				senderNum: ev.char, targetNum: targetNum, entryId: en.id || "", firstId: en.startNodeId || null,
-				onRetrigger: en.onRetrigger || sc.onRetrigger,
+				senderNum: senderNum, targetNum: targetNum, entryId: en.id || "", firstId: en.startNodeId || null,
+				onRetrigger: (matchedT && matchedT.type === "others_enter") ? "queue" : (en.onRetrigger || sc.onRetrigger),
+				bypassCooldown: !!(matchedT && matchedT.type === "others_enter"),
 				event: { kind: ev.type, data: ev.data || {} },
 			});
 			if (r && r.ok) fired++;
@@ -3037,6 +3059,7 @@ function PSTriggerMatches(t, ev) {
 		if (t.reconnect === false && ev.data && ev.data.reconnect) return false;
 		return true;
 	}
+	if (type === "others_enter") return ev.type === "others_enter";
 	if (type === "player") {
 		if (ev.type !== "player") return false;
 		const ids = Array.isArray(t.ids) ? t.ids : [];
@@ -3292,6 +3315,11 @@ function PSCharObjectOf(num) {
 	if (typeof Character !== "undefined" && Array.isArray(Character)) {
 		const c = Character.find((x) => x && x.MemberNumber === num);
 		if (c) return c;
+	}
+	
+	if (typeof ChatRoomCharacter !== "undefined" && Array.isArray(ChatRoomCharacter)) {
+		const c2 = ChatRoomCharacter.find((x) => x && x.MemberNumber === num);
+		if (c2) return c2;
 	}
 	return null;
 }
@@ -5184,7 +5212,7 @@ function PSFire(scriptId, opts) {
 	if (targetNum === undefined) targetNum = triggerNum;   
 
 	
-	if (!opts.manual) {
+	if (!opts.manual && !opts.bypassCooldown) {
 		const cd = Number(s.cooldown) || 0;
 		if (cd > 0) {
 			const wait = ((PSLastFire[s.id] || 0) + cd * 1000) - PSNow();
@@ -5258,6 +5286,16 @@ function PSRun(s, nodes, triggerNum, targetNum, opts) {
 			varScope: n.varScope || "script",
 			varName: String(n.varName || ""),
 			varValue: Number(n.varValue) || 0,
+			varCalcOp: ["+","-","*","/"].includes(n.varCalcOp) ? n.varCalcOp : "+",
+			varCalcRightKind: n.varCalcRightKind === "var" ? "var" : (n.varCalcRightKind === "random" ? "random" : "value"),
+			varCalcRightVar: String(n.varCalcRightVar || "").slice(0, 32),
+			varCalcRightValue: Number(n.varCalcRightValue) || 0,
+			varCalcMinKind: n.varCalcMinKind === "var" ? "var" : "value",
+			varCalcMinValue: Number(n.varCalcMinValue) || 0,
+			varCalcMinVar: String(n.varCalcMinVar || "").slice(0, 32),
+			varCalcMaxKind: n.varCalcMaxKind === "var" ? "var" : "value",
+			varCalcMaxValue: Number(n.varCalcMaxValue) || 1,
+			varCalcMaxVar: String(n.varCalcMaxVar || "").slice(0, 32),
 			varTargetNode: n.varTargetNode || null,
 			varLeft: String(n.varLeft || ""),
 			varLeft2: String(n.varLeft2 || ""),
@@ -5641,6 +5679,23 @@ function PSVarApply(A, node) {
 	if (op === "random") {
 		const max = Math.max(1, Math.floor(Number(node.varValue) || 1));
 		PSVarSet(name, Math.floor(Math.random() * max) + 1, A, sc, scope);
+		return true;
+	}
+	if (op === "calc") {
+		let right;
+		if (node.varCalcRightKind === "var") right = PSVarGet(node.varCalcRightVar, A, sc, scope);
+		else if (node.varCalcRightKind === "random") {
+			const minV = node.varCalcMinKind === "var" ? PSVarGet(node.varCalcMinVar, A, sc, scope) : (Number(node.varCalcMinValue) || 0);
+			const maxV = node.varCalcMaxKind === "var" ? PSVarGet(node.varCalcMaxVar, A, sc, scope) : (Number(node.varCalcMaxValue) || 1);
+			const lo = Math.floor(Math.min(minV, maxV)), hi = Math.floor(Math.max(minV, maxV));
+			right = lo + Math.floor(Math.random() * (hi - lo + 1));
+		} else right = Number(node.varCalcRightValue) || 0;
+		const left = PSVarGet(name, A, sc, scope);
+		let val = left + right;
+		if (node.varCalcOp === "-") val = left - right;
+		else if (node.varCalcOp === "*") val = left * right;
+		else if (node.varCalcOp === "/") val = right === 0 ? 0 : left / right;
+		PSVarSet(name, val, A, sc, scope);
 		return true;
 	}
 	return false;
@@ -6363,7 +6418,9 @@ function PSInstallHooks(mod) {
 			const me = (typeof Player !== "undefined" && Player && Number.isInteger(Player.MemberNumber)) ? Player.MemberNumber : null;
 			if (num === me) return;   
 			PSScheduleItemCheck(PS_ITEM_CHECK_DEBOUNCE_MS);   
-			PSDispatchTriggered({ type: "player", char: num, data: { num: num } });
+			
+			setTimeout(() => { try { PSDispatchTriggered({ type: "player", char: num, data: { num: num } }); } catch (e) {   } }, 255);
+			setTimeout(() => { try { PSDispatchTriggered({ type: "others_enter", char: num, data: { num: num } }); } catch (e) {   } }, 255);
 			for (const sc of PSStore.state.scripts) {
 				if (sc.enabled === false) continue;
 				if (sc.playerTrigger && Array.isArray(sc.playerTargets) && sc.playerTargets.includes(num)) {
@@ -6928,6 +6985,23 @@ callEnvSelf: "被调剧本原位置（用自身目录变量）",
 callEnvCaller: "发起调用的剧本（读写调用方目录变量）",
 		recvKeepDays: "暂停的包自动清理（天，0=不自动）",
 		itemAutoCleanLabel: "自动清理传入的共享道具演出剧本",
+		varCurrent: "{0} 当前值：{1}",
+		varDeleteBtn: "删除",
+closeBtn: "关闭",
+		varOpCalc: "计算（多变量）",
+varCalcLeftLabel: "写入变量（左值）",
+varCalcOpLabel: "运算符",
+varCalcRightLabel: "右值",
+varCalcKindVar: "变量",
+varCalcKindValue: "数值",
+varCalcKindRandom: "随机",
+varCalcRightVarLabel: "右值变量",
+varCalcRightValueLabel: "右值数值",
+varCalcMinLabel: "随机最小值",
+varCalcMaxLabel: "随机最大值",
+varCalcRangeValue: "手动输入",
+varCalcRangeVar: "用变量",
+		trigOthersEnter: "别人进入房间",
 		outfitHint: "粘贴 BCX 服装代码（在 BCX 衣柜里导出的服装/物品代码，LZString 或 JSON 格式，长代码也支持）；演出时应用到目标角色；应用走游戏权限校验",
 		outfitTargetLabel: "应用目标",
 		outfitTargetSelf: "对自己",
@@ -7511,6 +7585,23 @@ callEnvSelf: "Called script location (its own folder vars)",
 callEnvCaller: "Caller script (read/write caller folder vars)",
 		recvKeepDays: "Auto-remove paused packages after (days, 0 = never)",
 		itemAutoCleanLabel: "Auto-remove imported shared item scripts",
+		varCurrent: "{0} current value: {1}",
+		varDeleteBtn: "Delete",
+closeBtn: "Close",
+		varOpCalc: "Calculate (multi-variable)",
+varCalcLeftLabel: "Write to variable (left)",
+varCalcOpLabel: "Operator",
+varCalcRightLabel: "Right value",
+varCalcKindVar: "Variable",
+varCalcKindValue: "Number",
+varCalcKindRandom: "Random",
+varCalcRightVarLabel: "Right variable",
+varCalcRightValueLabel: "Right number",
+varCalcMinLabel: "Random min",
+varCalcMaxLabel: "Random max",
+varCalcRangeValue: "Manual",
+varCalcRangeVar: "Variable",
+		trigOthersEnter: "Someone enters the room",
 		outfitHint: "Paste a BCX clothing code (exported from the BCX wardrobe, LZString or JSON format); applied to the target at play time with game permission checks",
 		outfitTargetLabel: "Apply to",
 		outfitTargetSelf: "Self",
@@ -8653,7 +8744,7 @@ function PSTriggerLabel(t) {
 		item_prop: PST("trigItemProp"), gag_sensitivity: PST("trigGagSensitivity"),
 		gag_inflate: PST("trigGagInflate"), gag_deflate: PST("trigGagDeflate"), gag_module: PST("trigGagModule"),
 		wear: PST("trigWear"), remove: PST("trigRemove"), duration: PST("trigDuration"), script: PST("trigScript"),
-		keyword: PST("trigKeyword"), room: PST("trigRoom"), player: PST("trigPlayer"), time: PST("trigTime"), action: PST("trigAction"),
+		keyword: PST("trigKeyword"), room: PST("trigRoom"), player: PST("trigPlayer"), time: PST("trigTime"), action: PST("trigAction"), others_enter: PST("trigOthersEnter"),
 	};
 	let s = names[t.type] || String(t.type || "");
 	const parts = [];
@@ -8711,6 +8802,7 @@ function PSUITriggerDialog(sc, entryId, editIndex) {
 		'<option value="orgasm">' + PSEsc(PST("trigOrgasm")) + "</option>",
 		'<option value="orgasm_ruined">' + PSEsc(PST("trigOrgasmRuined")) + "</option>",
 		'<option value="interact">' + PSEsc(PST("trigInteract")) + "</option>",
+		'<option value="others_enter">' + PSEsc(PST("trigOthersEnter")) + "</option>",
 	].join(""), () => {});
 	box.appendChild(PSUIEditorRow(PST("triggerType"), typeSel));
 	const trigCdInp = PSUIInput("0", () => {}, { type: "number" });
@@ -8967,10 +9059,19 @@ function PSAssetsOfGroup(group) {
 
 function PSAssetFieldsOf(group, name) {
 	try {
-		if (typeof AssetGet !== "function") return [];
-		const a = AssetGet("Female3DCG", group, name);
-		return (a && Array.isArray(a.Property)) ? a.Property.map((p) => p && p.Name).filter(Boolean) : [];
-	} catch (e) { return []; }
+		const out = ["type.g"];
+		const a = (typeof AssetGet === "function") ? AssetGet("Female3DCG", group, name) : null;
+		if (a && Array.isArray(a.Property)) {
+			for (const p of a.Property) {
+				const nm = (p && (p.Name || p)) ? String(p.Name || p) : "";
+				if (nm && out.indexOf("prop." + nm) < 0) out.push("prop." + nm);
+			}
+		}
+		for (const k of ["Intensity", "AutoPunish", "AutoPunishUndoTimeSetting", "AutoPunishUndoTime", "InflateLevel"]) {
+			if (out.indexOf("prop." + k) < 0) out.push("prop." + k);
+		}
+		return out;
+	} catch (e) { return ["type.g", "prop.Intensity", "prop.AutoPunish", "prop.AutoPunishUndoTimeSetting", "prop.AutoPunishUndoTime", "prop.InflateLevel"]; }
 }
 
  
@@ -9411,11 +9512,31 @@ function PSUIDefaultViewFor(sc) {
 	return !legacyFlags;
 }
 
+ 
+function PSScanScriptLinks(sc) {
+	if (!sc || !Array.isArray(sc.nodes)) return false;
+	const ids = new Set(sc.nodes.map((n) => n.id));
+	const ok = (x) => typeof x === "string" && ids.has(x);
+	let changed = false;
+	for (const n of sc.nodes) {
+		for (const f of ["nextId", "yesId", "noId", "elseId", "varGtId", "varLtId", "varEqId", "lotteryEmptyId", "callFallbackId", "varTargetNode"]) {
+			if (n[f] && !ok(n[f])) { n[f] = null; changed = true; }
+		}
+	}
+	for (const en of PSEntriesOf(sc)) {
+		if (en.startNodeId && !ok(en.startNodeId)) { en.startNodeId = null; changed = true; }
+		if (!en.startNodeId && sc.nodes.length) { en.startNodeId = sc.nodes[0].id; changed = true; }
+	}
+	if (changed) PSStore.requestSave();
+	return changed;
+}
+
 function PSUISelectScript(id) {
 	PSUI.selScriptId = id;
 	PSUI.selNodeId = null;
 	PSUI.selTrigger = false;
 	const sc = PSFindScript(id);
+	if (sc) { try { PSScanScriptLinks(sc); } catch (e) {   } }
 	PSUI.canvasMode = PSUIDefaultViewFor(sc);
 	PSUIRenderAll();
 }
@@ -9568,7 +9689,20 @@ function PSUICanvasBuild(box, sc) {
 		let body = "";
 		if (n.type === "var") {
 			const cur = PSVarGet(n.varName, null, sc, n.varScope || "script");
-			body = (n.varOp || "set") + " " + (n.varName || "?") + " = " + cur;
+			const op = n.varOp || "set";
+			const nm = n.varName || "?";
+			const v = Number(n.varValue) || 0;
+			let expr;
+			if (op === "calc") {
+				const rk = n.varCalcRightKind || "value";
+				const rtxt = rk === "var" ? (n.varCalcRightVar || "?") : (rk === "random" ? "random(" + (n.varCalcMinVar || n.varCalcMinValue || 0) + "~" + (n.varCalcMaxVar || n.varCalcMaxValue || 0) + ")" : (Number(n.varCalcRightValue) || 0));
+				expr = nm + " " + (n.varCalcOp || "+") + " " + rtxt;
+			} else if (op === "add") expr = nm + "+" + v;
+			else if (op === "sub") expr = nm + "-" + v;
+			else if (op === "random") expr = nm + "=random(" + v + ")";
+			else if (op === "resetlottery") expr = PST("varOpResetLottery");
+			else expr = nm + "=" + v;
+			body = op + " " + expr + "\n" + PST("varCurrent", nm, cur);
 		} else if (n.type === "call") {
 			const t = n.callScriptId ? PSFindScript(n.callScriptId) : null;
 			body = (n.callMode || "parallel") + " → " + (t ? t.name : "?");
@@ -9577,7 +9711,7 @@ function PSUICanvasBuild(box, sc) {
 		} else {
 			body = String(n.text || "").slice(0, 24) || "（空）";
 		}
-		card.appendChild(PSEl("div", { fontSize: "12px", lineHeight: "1.4", wordBreak: "break-all" }, PSEsc(body)));
+		card.appendChild(PSEl("div", { fontSize: "12px", lineHeight: "1.4", wordBreak: "break-all", whiteSpace: "pre-line" }, PSEsc(body)));
 
 		
 		const inDot = PSEl("div", {
@@ -11324,6 +11458,7 @@ function PSUINodeEditor(box, sc, node) {
 			'<option value="add">' + PSEsc(PST("varOpAdd")) + "</option>",
 			'<option value="sub">' + PSEsc(PST("varOpSub")) + "</option>",
 			'<option value="random">' + PSEsc(PST("varOpRandom")) + "</option>",
+			'<option value="calc">' + PSEsc(PST("varOpCalc")) + "</option>",
 			'<option value="resetlottery">' + PSEsc(PST("varOpResetLottery")) + "</option>",
 		].join(""), (v) => { PSUpdateNode(sc.id, node.id, { varOp: v }); PSUIRenderAll(); });
 		varSec.appendChild(PSUIEditorRow(PST("varOpLabel"), opSel));
@@ -11338,21 +11473,43 @@ function PSUINodeEditor(box, sc, node) {
 				'<option value="folder">' + PSEsc(PST("varScopeFolder")) + "</option>",
 				'<option value="global">' + PSEsc(PST("varScopeGlobal")) + "</option>",
 			].join(""), (v) => { PSUpdateNode(sc.id, node.id, { varScope: v }); PSUIRenderAll(); })));
-			const nameListId = PSUid("dl");
-			const nameInp = PSUIInput(node.varName || "", (v) => { PSUpdateNode(sc.id, node.id, { varName: v }); }, { type: "text", placeholder: PST("varNamePlaceholder") });
-			nameInp.setAttribute("list", nameListId);
-			const nameDl = document.createElement("datalist");
-			nameDl.id = nameListId;
-			PSReadableVarNames(sc, node.varScope || "script").forEach((nm) => {
-				const o = document.createElement("option");
-				o.value = nm;
-				nameDl.appendChild(o);
-			});
-			const nameWrap = PSEl("span", { display: "flex", flex: "1", gap: "4px" });
-			nameWrap.appendChild(nameInp);
-			nameWrap.appendChild(nameDl);
-			varSec.appendChild(PSUIEditorRow(PST("varNameLabel"), nameWrap));
-			varSec.appendChild(PSUIEditorRow(PST("varValueLabel"), PSUIInput(String(node.varValue || 0), (v) => { PSUpdateNode(sc.id, node.id, { varValue: v }); }, { type: "number" })));
+			const varNameInput = (val, onChange) => {
+				const dlId = PSUid("dl");
+				const inp = PSUIInput(val, onChange, { type: "text", placeholder: PST("varNamePlaceholder") });
+				inp.setAttribute("list", dlId);
+				const dl = document.createElement("datalist");
+				dl.id = dlId;
+				PSReadableVarNames(sc, node.varScope || "script").forEach((nm) => { const o = document.createElement("option"); o.value = nm; dl.appendChild(o); });
+				const wrap = PSEl("span", { display: "flex", flex: "1", gap: "4px" });
+				wrap.appendChild(inp);
+				wrap.appendChild(dl);
+				return wrap;
+			};
+			varSec.appendChild(PSUIEditorRow(PST(node.varOp === "calc" ? "varCalcLeftLabel" : "varNameLabel"), varNameInput(node.varName || "", (v) => { PSUpdateNode(sc.id, node.id, { varName: v }); })));
+			if (node.varOp === "calc") {
+				varSec.appendChild(PSUIEditorRow(PST("varCalcOpLabel"), PSUISelect(node.varCalcOp || "+", ["+", "-", "*", "/"].map((o) => '<option value="' + o + '">' + o + "</option>").join(""), (v) => { PSUpdateNode(sc.id, node.id, { varCalcOp: v }); PSUIRenderAll(); })));
+				varSec.appendChild(PSUIEditorRow(PST("varCalcRightLabel"), PSUISelect(node.varCalcRightKind || "value", [
+					'<option value="var">' + PSEsc(PST("varCalcKindVar")) + "</option>",
+					'<option value="value">' + PSEsc(PST("varCalcKindValue")) + "</option>",
+					'<option value="random">' + PSEsc(PST("varCalcKindRandom")) + "</option>",
+				].join(""), (v) => { PSUpdateNode(sc.id, node.id, { varCalcRightKind: v }); PSUIRenderAll(); })));
+				if (node.varCalcRightKind === "var") {
+					varSec.appendChild(PSUIEditorRow(PST("varCalcRightVarLabel"), varNameInput(node.varCalcRightVar || "", (v) => { PSUpdateNode(sc.id, node.id, { varCalcRightVar: v }); })));
+				} else if (node.varCalcRightKind === "random") {
+					const rangeRow = (label, kindField, valueField, varField, kind, val, vname) => {
+						const row = PSEl("div", { display: "flex", gap: "6px", flex: "1", alignItems: "center" });
+						row.appendChild(PSUISelect(kind || "value", ['<option value="value">' + PSEsc(PST("varCalcRangeValue")) + "</option>", '<option value="var">' + PSEsc(PST("varCalcRangeVar")) + "</option>"].join(""), (v) => { PSUpdateNode(sc.id, node.id, { [kindField]: v }); PSUIRenderAll(); }));
+						if (kind === "var") row.appendChild(varNameInput(vname || "", (v) => { PSUpdateNode(sc.id, node.id, { [varField]: v }); }));
+						else row.appendChild(PSUIInput(String(val || 0), (v) => { PSUpdateNode(sc.id, node.id, { [valueField]: v }); }, { type: "number" }));
+						varSec.appendChild(PSUIEditorRow(label, row));
+					};
+					rangeRow(PST("varCalcMinLabel"), "varCalcMinKind", "varCalcMinValue", "varCalcMinVar", node.varCalcMinKind, node.varCalcMinValue, node.varCalcMinVar);
+					rangeRow(PST("varCalcMaxLabel"), "varCalcMaxKind", "varCalcMaxValue", "varCalcMaxVar", node.varCalcMaxKind, node.varCalcMaxValue, node.varCalcMaxVar);
+				} else {
+					varSec.appendChild(PSUIEditorRow(PST("varCalcRightValueLabel"), PSUIInput(String(node.varCalcRightValue || 0), (v) => { PSUpdateNode(sc.id, node.id, { varCalcRightValue: v }); }, { type: "number" })));
+				}
+			}
+			if (node.varOp !== "calc") varSec.appendChild(PSUIEditorRow(PST("varValueLabel"), PSUIInput(String(node.varValue || 0), (v) => { PSUpdateNode(sc.id, node.id, { varValue: v }); }, { type: "number" })));
 		}
 		sec2.appendChild(varSec);
 	}
@@ -11547,14 +11704,7 @@ function PSUINodeEditor(box, sc, node) {
 			PSUIVarPlaceholderSection(sec2, sc, node);
 		}
 
-		
-		PSUIConnectPrevEditorRow(sec2, sc, node);
-
-		
-		PSUIConnectEditorRow(sec2, sc, node, "next");
 	}
-
-	if (node.type === "judge") PSUIConnectPrevEditorRow(sec2, sc, node);
 
 	const enRow = PSEl("div", { display: "flex", alignItems: "center", gap: "8px", marginBottom: "8px" });
 	const enLab = PSEl("label", { width: "110px", minWidth: "110px", fontSize: "13px", color: PS_TEXT_DIM });
@@ -12927,7 +13077,15 @@ function PSUIVarWinOpen() {
 			const row = PSEl("div", { display: "flex", gap: "8px", alignItems: "center", padding: "3px 0", borderBottom: "1px solid rgba(255,255,255,0.06)" });
 			row.appendChild(PSEl("div", { flex: "1", minWidth: "0", fontSize: "12px", overflow: "hidden", textOverflow: "ellipsis" }, PSEsc(k)));
 			row.appendChild(PSEl("div", { width: "70px", textAlign: "right", fontSize: "12px", color: "#9fd8a0" }, PSEsc(String(Number(store[k]) || 0))));
-			row.appendChild(PSEl("div", { width: "120px", textAlign: "right", fontSize: "11px", color: PS_TEXT_DIM }, PSEsc(scopeLabel)));
+			row.appendChild(PSEl("div", { width: "110px", textAlign: "right", fontSize: "11px", color: PS_TEXT_DIM }, PSEsc(scopeLabel)));
+			const del = PSEl("button", { padding: "2px 7px", fontSize: "11px", background: "#7a3d4a", color: "#fff", border: "0", borderRadius: "5px", cursor: "pointer" }, PSEsc(PST("varDeleteBtn")));
+			del.addEventListener("click", () => {
+				try { delete store[k]; } catch (e) {   }
+				PSStore.requestSave();
+				close();
+				PSUIVarWinOpen();
+			});
+			row.appendChild(del);
 			box.appendChild(row);
 		});
 	};
@@ -12946,7 +13104,7 @@ function PSUIVarWinOpen() {
 	addSection(PST("varScopeGlobal"), PSStore.state ? PSStore.state.vars : null, PST("varScopeGlobal"));
 	if (!total) box.appendChild(PSEl("div", { fontSize: "12px", color: PS_TEXT_DIM, margin: "8px 0" }, PSEsc(PST("varsEmpty"))));
 	const btns = PSEl("div", { display: "flex", justifyContent: "flex-end", marginTop: "10px" });
-	const ok = PSEl("button", { padding: "8px 12px", background: "#4ea1ff", color: "#10141f", border: "0", borderRadius: "8px", cursor: "pointer", fontWeight: "700" }, PSEsc(PST("saveBtn")));
+	const ok = PSEl("button", { padding: "8px 12px", background: "#4ea1ff", color: "#10141f", border: "0", borderRadius: "8px", cursor: "pointer", fontWeight: "700" }, PSEsc(PST("closeBtn")));
 	ok.addEventListener("click", close);
 	btns.appendChild(ok);
 	box.appendChild(btns);
@@ -13660,8 +13818,8 @@ if (typeof module !== "undefined" && module.exports) {
 		PSPktResetBudget: () => { PSPktTokens = PS_PKT_BURST; PSPktRefillAt = PSNow(); PSPktOutbox.length = 0; },
 		PSScheduleItemCheck, PSItemCheckPending: () => !!PSItemCheckTimer, PSItemEvent,
 		PSWatchAll, PSWatchCharacter, PSInitTriggers, PSTriggerMatches, PSItemSnaps,
-		PSCallExitsOf, PSCallBranchFor, PSRunCount: () => PSRuns.size, PSItemResumeAll, PSVarGet, PSVarSet, PSReadableVarNames,
-		PSUIConnect, PSUIDisconnect, PSUIHistoryPush, PSUIHistoryStep, PSUIAutoLayout, PSUISelectNode, PSJudgeSummary, PSPlaceMissingNodes, PSJudgePorts, PSJudgeBranchArray, PSUISelectScript,
+		PSCallExitsOf, PSCallBranchFor, PSRunCount: () => PSRuns.size, PSItemResumeAll, PSVarGet, PSVarSet, PSVarApply, PSReadableVarNames,
+		PSUIConnect, PSUIDisconnect, PSAssetFieldsOf, PSScanScriptLinks, PSUIHistoryPush, PSUIHistoryStep, PSUIAutoLayout, PSUISelectNode, PSJudgeSummary, PSPlaceMissingNodes, PSJudgePorts, PSJudgeBranchArray, PSUISelectScript,
 		PSAddNodeAfter,
 		PSMigrateLegacyTriggers, PSLegacyTriggerInfo, PSActEntriesFor,
 		PSDispatchTriggered, PSDurationTick, PSEntriesOf, PSEntryAdd,
