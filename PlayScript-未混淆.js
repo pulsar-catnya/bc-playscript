@@ -14,7 +14,7 @@ const PSErr = (...a) => console.error("[PlayScript]", ...a);
  
 const PS_SAVE_DEBOUNCE_MS = 400;
  
-const PS_VERSION = "1.14.325.1.68";   
+const PS_VERSION = "1.14.325.1.69";   
  
 let PSLastOutfitBlocked = [];
  
@@ -8011,6 +8011,11 @@ function PSNextZ() {
 }
 
  
+function PSRaiseWin(el) {
+	if (el && el.style) el.style.zIndex = PSNextZ();
+}
+
+ 
 
 function PSUIWinClamp() {
 	const vw = window.innerWidth || 1000, vh = window.innerHeight || 700;
@@ -8376,6 +8381,7 @@ function PSUITextDialogOpen(title, value, onOk) {
 		PSUI.textWinInput.value = (value == null) ? "" : String(value);
 		try { PSUI.textWinInput.focus(); } catch (e) {   }
 	}
+	PSRaiseWin(PSUI.textWin);
 	PSUI.textWin.style.display = "block";
 }
 
@@ -8543,7 +8549,7 @@ function PSUIScriptRow(sc, depth) {
 
 function PSUIFolderRow(f, depth) {
 	const wrap = PSEl("div", { marginBottom: "4px" });
-	const open = PSUI.folderOpen[f.id] !== false;
+	const open = PSUI.folderOpen[f.id] === true;   
 	const agg = PSFolderAggState(f.id);
 	const row = PSEl("div", {
 		display: "flex", alignItems: "center", gap: "6px",
@@ -8795,10 +8801,6 @@ function PSUITriggerDialog(sc, entryId, editIndex) {
 		'<option value="keyword">' + PSEsc(PST("trigKeyword")) + "</option>",
 		'<option value="action">' + PSEsc(PST("trigAction")) + "</option>",
 		'<option value="item_prop">' + PSEsc(PST("trigItemProp")) + "</option>",
-		'<option value="gag_sensitivity">' + PSEsc(PST("trigGagSensitivity")) + "</option>",
-		'<option value="gag_inflate">' + PSEsc(PST("trigGagInflate")) + "</option>",
-		'<option value="gag_deflate">' + PSEsc(PST("trigGagDeflate")) + "</option>",
-		'<option value="gag_module">' + PSEsc(PST("trigGagModule")) + "</option>",
 		'<option value="wear">' + PSEsc(PST("trigWear")) + "</option>",
 		'<option value="remove">' + PSEsc(PST("trigRemove")) + "</option>",
 		'<option value="duration">' + PSEsc(PST("trigDuration")) + "</option>",
@@ -10513,6 +10515,7 @@ function PSUIActWinOpen(cb) {
 	PSUIActWinBuild();
 	if (!PSUI.actWin) return;
 	PSUI.actOpen = true;
+	PSRaiseWin(PSUI.actWin);
 	PSUI.actWin.style.display = "block";
 	PSUIActWinRender();
 }
@@ -10845,6 +10848,7 @@ function PSUIOutfitWinOpen() {
 	PSUIOutfitWinBuild();
 	if (!PSUI.outfitWin) return;
 	PSUI.outfitOpen = true;
+	PSRaiseWin(PSUI.outfitWin);
 	PSUI.outfitWin.style.display = "block";
 	PSUIOutfitWinRender();
 }
@@ -12794,6 +12798,7 @@ function PSUIConnectWinOpen(scriptId, nodeId, port) {
 	PSUI.connectScriptId = scriptId;
 	PSUI.connectNodeId = nodeId;
 	PSUI.connectPort = port;
+	PSRaiseWin(PSUI.connectWin);
 	PSUI.connectWin.style.display = "block";
 	PSUIConnectWinRender();
 }
@@ -12905,6 +12910,7 @@ function PSUIWarnWinOpen(title, message) {
 	if (!PSUI.warnWin) return;
 	if (PSUI.warnTitleEl) PSUI.warnTitleEl.textContent = title;
 	if (PSUI.warnBodyEl) PSUI.warnBodyEl.textContent = message;
+	PSRaiseWin(PSUI.warnWin);
 	PSUI.warnWin.style.display = "block";
 }
 
@@ -13033,6 +13039,7 @@ function PSUIAskAcceptNext() {
 	if (PSUI.askBodyEl) {
 		PSUI.askBodyEl.textContent = PST("askBody", String(body.name || PST("pkgUntitled")), Number(PSUI.askCurrent.owner) || 0, n);
 	}
+	PSRaiseWin(PSUI.askWin);
 	PSUI.askWin.style.display = "block";
 }
 
@@ -13127,6 +13134,7 @@ function PSUIRecvWinOpen() {
 	PSUIRecvWinBuild();
 	if (!PSUI.recvWin) return;
 	PSUIRecvWinRender();
+	PSRaiseWin(PSUI.recvWin);
 	PSUI.recvWin.style.display = "block";
 }
 
@@ -13238,6 +13246,7 @@ function PSUICloudWinBuild() {
 function PSUICloudWinOpen() {
 	PSUICloudWinBuild();
 	if (!PSUI.cloudWin) return;
+	PSRaiseWin(PSUI.cloudWin);
 	PSUI.cloudWin.style.display = "block";
 	PSUICloudWinRender();
 }
@@ -13274,6 +13283,7 @@ function PSUICloudDetailWinBuild() {
 function PSUICloudDetailWinOpen() {
 	PSUICloudDetailWinBuild();
 	if (!PSUI.cloudDetailWin) return;
+	PSRaiseWin(PSUI.cloudDetailWin);
 	PSUI.cloudDetailWin.style.display = "block";
 	PSUICloudDetailWinRender();
 }
@@ -13828,7 +13838,7 @@ if (typeof module !== "undefined" && module.exports) {
 		PSPktResetBudget: () => { PSPktTokens = PS_PKT_BURST; PSPktRefillAt = PSNow(); PSPktOutbox.length = 0; },
 		PSScheduleItemCheck, PSItemCheckPending: () => !!PSItemCheckTimer, PSItemEvent,
 		PSWatchAll, PSWatchCharacter, PSInitTriggers, PSTriggerMatches, PSItemSnaps,
-		PSCallExitsOf, PSCallBranchFor, PSRunCount: () => PSRuns.size, PSItemResumeAll, PSVarGet, PSVarSet, PSVarApply, PSReadableVarNames, PSNextZ,
+		PSCallExitsOf, PSCallBranchFor, PSRunCount: () => PSRuns.size, PSItemResumeAll, PSVarGet, PSVarSet, PSVarApply, PSReadableVarNames, PSNextZ, PSRaiseWin,
 		PSUIConnect, PSUIDisconnect, PSAssetFieldsOf, PSScanScriptLinks, PSUIHistoryPush, PSUIHistoryStep, PSUIAutoLayout, PSUISelectNode, PSJudgeSummary, PSPlaceMissingNodes, PSJudgePorts, PSJudgeBranchArray, PSUISelectScript,
 		PSAddNodeAfter,
 		PSMigrateLegacyTriggers, PSLegacyTriggerInfo, PSActEntriesFor,
