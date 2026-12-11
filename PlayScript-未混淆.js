@@ -14,7 +14,7 @@ const PSErr = (...a) => console.error("[PlayScript]", ...a);
  
 const PS_SAVE_DEBOUNCE_MS = 400;
  
-const PS_VERSION = "1.14.325.1.67";   
+const PS_VERSION = "1.14.325.1.68";   
  
 let PSLastOutfitBlocked = [];
  
@@ -7917,7 +7917,7 @@ function PSToast(msg) {
 			PSUI.toastEl = document.createElement("div");
 			PSUI.toastEl.id = "ps-toast";
 			PSStyle(PSUI.toastEl, {
-				position: "fixed", left: "16px", top: "16px", zIndex: "2147483600",
+				position: "fixed", left: "16px", top: "16px", zIndex: PSNextZ(),
 				background: "#22283a", border: "1px solid " + PS_ACCENT, color: "#d7f7f2",
 				borderRadius: "8px", padding: "10px 16px", fontSize: "14px",
 				fontFamily: "sans-serif", transition: "opacity .4s", display: "none",
@@ -7971,7 +7971,7 @@ function PSUIDotBuild() {
 		border: "2px solid #ffffff", boxShadow: "0 4px 14px rgba(0,0,0,.5)",
 		display: "flex", alignItems: "center", justifyContent: "center",
 		fontSize: "20px", fontWeight: "bold", cursor: "pointer",
-		zIndex: "2147483400", userSelect: "none", fontFamily: "sans-serif",
+		zIndex: PSNextZ(), userSelect: "none", fontFamily: "sans-serif",
 	});
 	dot.textContent = "▶";
 	dot.title = "PlayScript（点击开关浮窗，按住拖动）";
@@ -8001,6 +8001,13 @@ function PSUIDotBuild() {
 	});
 	document.body.appendChild(dot);
 	PSUI.dot = dot;
+}
+
+ 
+let PSModalZ = 2147483400;
+function PSNextZ() {
+	PSModalZ += 10;
+	return String(PSModalZ);
 }
 
  
@@ -8038,7 +8045,7 @@ function PSUIRoot() {
 	PSStyle(el, {
 		position: "fixed", left: PSUI.win.x + "px", top: PSUI.win.y + "px",
 		width: PSUI.win.w + "px", height: PSUI.win.h + "px",
-		zIndex: "2147483500", background: PS_BG, border: "2px solid #ffffff",
+		zIndex: PSNextZ(), background: PS_BG, border: "2px solid #ffffff",
 		borderRadius: "10px", boxShadow: "0 8px 40px rgba(0,0,0,.6)",
 		display: "none", color: PS_TEXT, fontFamily: "sans-serif", fontSize: "14px",
 		overflow: "hidden",
@@ -8269,7 +8276,7 @@ function PSUIMenuOpen(anchor, items) {
 	PSUIMenuClose();
 	if (!anchor || typeof document === "undefined" || !document.body) return;
 	const menu = PSEl("div", {
-		position: "fixed", zIndex: "2147483600", minWidth: "150px",
+		position: "fixed", zIndex: PSNextZ(), minWidth: "150px",
 		background: "#20263a", border: "1px solid " + PS_BORDER, borderRadius: "8px",
 		boxShadow: "0 6px 24px rgba(0,0,0,.55)", padding: "4px", fontSize: "13px",
 	});
@@ -8328,7 +8335,7 @@ function PSUITextDialogBuild() {
 	win.id = "ps-textwin";
 	PSStyle(win, {
 		position: "fixed", left: "50%", top: "50%", transform: "translate(-50%, -50%)",
-		width: "340px", zIndex: "2147483700", background: PS_BG, border: "2px solid #ffffff",
+		width: "340px", zIndex: PSNextZ(), background: PS_BG, border: "2px solid #ffffff",
 		borderRadius: "10px", boxShadow: "0 8px 40px rgba(0,0,0,.7)", display: "none",
 		color: PS_TEXT, fontFamily: "sans-serif", fontSize: "14px", overflow: "hidden",
 	});
@@ -8385,7 +8392,7 @@ function PSUIFolderPickBuild() {
 	win.id = "ps-folderpickwin";
 	PSStyle(win, {
 		position: "fixed", left: "50%", top: "50%", transform: "translate(-50%, -50%)",
-		width: "380px", maxHeight: "72vh", zIndex: "2147483610", background: PS_BG,
+		width: "380px", maxHeight: "72vh", zIndex: PSNextZ(), background: PS_BG,
 		border: "2px solid #ffffff", borderRadius: "10px", boxShadow: "0 8px 40px rgba(0,0,0,.7)",
 		display: "none", color: PS_TEXT, fontFamily: "sans-serif", fontSize: "14px", overflow: "hidden",
 	});
@@ -8703,7 +8710,7 @@ function PSUILegacyMaybePrompt(sc) {
 function PSUILegacyPromptOpen(sc, info) {
 	if (!sc || typeof document === "undefined" || !document.body) return;
 	const overlay = PSEl("div", {
-		position: "fixed", inset: "0", background: "rgba(0,0,0,0.6)", zIndex: "2147483685",
+		position: "fixed", inset: "0", background: "rgba(0,0,0,0.6)", zIndex: PSNextZ(),
 		display: "flex", alignItems: "center", justifyContent: "center",
 	});
 	const box = PSEl("div", {
@@ -8773,7 +8780,7 @@ function PSUITriggerDialog(sc, entryId, editIndex) {
 	const enTriggers = en ? en.triggers : (Array.isArray(sc.triggers) ? sc.triggers : []);
 	const existing = (editIndex !== undefined && editIndex !== null && enTriggers[editIndex]) ? enTriggers[editIndex] : null;
 	const overlay = PSEl("div", {
-		position: "fixed", inset: "0", background: "rgba(0,0,0,0.65)", zIndex: "2147483690",
+		position: "fixed", inset: "0", background: "rgba(0,0,0,0.65)", zIndex: PSNextZ(),
 		display: "flex", alignItems: "center", justifyContent: "center",
 	});
 	const box = PSEl("div", {
@@ -9076,7 +9083,7 @@ function PSAssetFieldsOf(group, name) {
 
  
 function PSUIInteractActionPick(group, selected, cb) {
-	const overlay = PSEl("div", { position: "fixed", inset: "0", background: "rgba(0,0,0,0.65)", zIndex: "2147483730", display: "flex", alignItems: "center", justifyContent: "center" });
+	const overlay = PSEl("div", { position: "fixed", inset: "0", background: "rgba(0,0,0,0.65)", zIndex: PSNextZ(), display: "flex", alignItems: "center", justifyContent: "center" });
 	const box = PSEl("div", { background: "#20263a", border: "1px solid " + PS_BORDER, borderRadius: "10px", padding: "14px", width: "min(92vw, 420px)", maxHeight: "80vh", overflowY: "auto", color: "#fff", fontFamily: "sans-serif" });
 	const close = () => { try { document.body.removeChild(overlay); } catch (e) {   } };
 	box.appendChild(PSEl("div", { fontSize: "15px", fontWeight: "700", marginBottom: "8px" }, PSEsc(PSActGroupLabel(group))));
@@ -9111,7 +9118,7 @@ function PSUIInteractActionPick(group, selected, cb) {
 }
 
 function PSUIItemListOpen(group, cb) {
-	const overlay = PSEl("div", { position: "fixed", inset: "0", background: "rgba(0,0,0,0.65)", zIndex: "2147483720", display: "flex", alignItems: "center", justifyContent: "center" });
+	const overlay = PSEl("div", { position: "fixed", inset: "0", background: "rgba(0,0,0,0.65)", zIndex: PSNextZ(), display: "flex", alignItems: "center", justifyContent: "center" });
 	const box = PSEl("div", { background: "#20263a", border: "1px solid " + PS_BORDER, borderRadius: "10px", padding: "14px", width: "min(92vw, 420px)", maxHeight: "80vh", overflowY: "auto", color: "#fff", fontFamily: "sans-serif" });
 	const close = () => { try { document.body.removeChild(overlay); } catch (e) {   } };
 	box.appendChild(PSEl("div", { fontSize: "15px", fontWeight: "700", marginBottom: "8px" }, PSEsc(PSActGroupLabel(group))));
@@ -10431,7 +10438,7 @@ function PSUIActWinBuild() {
 	win.id = "ps-actwin";
 	PSStyle(win, {
 		position: "fixed", left: "50%", top: "50%", transform: "translate(-50%, -50%)",
-		width: "380px", zIndex: "2147483710", background: PS_BG,
+		width: "380px", zIndex: PSNextZ(), background: PS_BG,
 		border: "2px solid #ffffff", borderRadius: "10px",
 		boxShadow: "0 8px 40px rgba(0,0,0,.7)", display: "none",
 		color: PS_TEXT, fontFamily: "sans-serif", fontSize: "14px", overflow: "hidden",
@@ -10611,7 +10618,7 @@ function PSInteractWinBuild() {
 	win.id = "ps-interactwin";
 	PSStyle(win, {
 		position: "fixed", left: "50%", top: "50%", transform: "translate(-50%, -50%)",
-		width: "380px", zIndex: "2147483570", background: PS_BG,
+		width: "380px", zIndex: PSNextZ(), background: PS_BG,
 		border: "2px solid #ffffff", borderRadius: "10px",
 		boxShadow: "0 8px 40px rgba(0,0,0,.7)", display: "none",
 		color: PS_TEXT, fontFamily: "sans-serif", fontSize: "14px", overflow: "hidden",
@@ -10717,7 +10724,7 @@ function PSInteractActBuild() {
 	win.id = "ps-interactactwin";
 	PSStyle(win, {
 		position: "fixed", left: "50%", top: "50%", transform: "translate(-50%, -50%)",
-		width: "420px", maxHeight: "80vh", zIndex: "2147483580", background: PS_BG,
+		width: "420px", maxHeight: "80vh", zIndex: PSNextZ(), background: PS_BG,
 		border: "2px solid #ffffff", borderRadius: "10px",
 		boxShadow: "0 8px 40px rgba(0,0,0,.7)", display: "none", flexDirection: "column",
 		color: PS_TEXT, fontFamily: "sans-serif", fontSize: "14px", overflow: "hidden",
@@ -10901,7 +10908,7 @@ function PSUIOutfitWinBuild() {
 	win.id = "ps-outfitwin";
 	PSStyle(win, {
 		position: "fixed", left: "50%", top: "50%", transform: "translate(-50%, -50%)",
-		width: "380px", zIndex: "2147483560", background: PS_BG,
+		width: "380px", zIndex: PSNextZ(), background: PS_BG,
 		border: "2px solid #ffffff", borderRadius: "10px",
 		boxShadow: "0 8px 40px rgba(0,0,0,.7)", display: "none",
 		color: PS_TEXT, fontFamily: "sans-serif", fontSize: "14px", overflow: "hidden",
@@ -12258,7 +12265,7 @@ function PSUIScriptPickBuild() {
 	win.id = "ps-scriptpickwin";
 	PSStyle(win, {
 		position: "fixed", left: "50%", top: "50%", transform: "translate(-50%, -50%)",
-		width: "360px", maxHeight: "70vh", zIndex: "2147483590", background: PS_BG,
+		width: "360px", maxHeight: "70vh", zIndex: PSNextZ(), background: PS_BG,
 		border: "2px solid #ffffff", borderRadius: "10px",
 		boxShadow: "0 8px 40px rgba(0,0,0,.7)", display: "none",
 		color: PS_TEXT, fontFamily: "sans-serif", fontSize: "14px", overflow: "hidden",
@@ -12759,7 +12766,7 @@ function PSUIConnectWinBuild() {
 	win.id = "ps-connectwin";
 	PSStyle(win, {
 		position: "fixed", left: "50%", top: "50%", transform: "translate(-50%, -50%)",
-		width: "360px", maxHeight: "70vh", zIndex: "2147483560", background: PS_BG,
+		width: "360px", maxHeight: "70vh", zIndex: PSNextZ(), background: PS_BG,
 		border: "2px solid #ffffff", borderRadius: "10px",
 		boxShadow: "0 8px 40px rgba(0,0,0,.7)", display: "none",
 		color: PS_TEXT, fontFamily: "sans-serif", fontSize: "14px", overflow: "hidden",
@@ -12876,7 +12883,7 @@ function PSUIWarnWinBuild() {
 	win.id = "ps-warnwin";
 	PSStyle(win, {
 		position: "fixed", left: "50%", top: "50%", transform: "translate(-50%, -50%)",
-		width: "440px", maxHeight: "80vh", zIndex: "2147483590", background: PS_BG,
+		width: "440px", maxHeight: "80vh", zIndex: PSNextZ(), background: PS_BG,
 		border: "2px solid #ffffff", borderRadius: "10px",
 		boxShadow: "0 8px 40px rgba(0,0,0,.7)", display: "none",
 		color: PS_TEXT, fontFamily: "sans-serif", fontSize: "14px", overflow: "hidden",
@@ -12913,7 +12920,7 @@ function PSUIConfirmBuild() {
 	win.id = "ps-confirmwin";
 	PSStyle(win, {
 		position: "fixed", left: "50%", top: "50%", transform: "translate(-50%, -50%)",
-		width: "440px", zIndex: "2147483635", background: PS_BG, border: "2px solid #ffffff",
+		width: "440px", zIndex: PSNextZ(), background: PS_BG, border: "2px solid #ffffff",
 		borderRadius: "10px", boxShadow: "0 8px 40px rgba(0,0,0,.75)", display: "none",
 		color: PS_TEXT, fontFamily: "sans-serif", fontSize: "14px", overflow: "hidden",
 	});
@@ -12993,7 +13000,7 @@ function PSUIAskAcceptBuild() {
 	win.id = "ps-askwin";
 	PSStyle(win, {
 		position: "fixed", left: "50%", top: "50%", transform: "translate(-50%, -50%)",
-		width: "430px", zIndex: "2147483630", background: PS_BG, border: "2px solid #ffffff",
+		width: "430px", zIndex: PSNextZ(), background: PS_BG, border: "2px solid #ffffff",
 		borderRadius: "10px", boxShadow: "0 8px 40px rgba(0,0,0,.7)", display: "none",
 		color: PS_TEXT, fontFamily: "sans-serif", fontSize: "14px", overflow: "hidden",
 	});
@@ -13048,7 +13055,7 @@ function PSUIRecvWinBuild() {
 	win.id = "ps-recvwin";
 	PSStyle(win, {
 		position: "fixed", left: "50%", top: "50%", transform: "translate(-50%, -50%)",
-		width: "480px", maxHeight: "80vh", zIndex: "2147483565", background: PS_BG,
+		width: "480px", maxHeight: "80vh", zIndex: PSNextZ(), background: PS_BG,
 		border: "2px solid #ffffff", borderRadius: "10px", boxShadow: "0 8px 40px rgba(0,0,0,.7)",
 		display: "none", color: PS_TEXT, fontFamily: "sans-serif", fontSize: "14px", overflow: "hidden",
 	});
@@ -13066,7 +13073,7 @@ function PSUIRecvWinBuild() {
 
  
 function PSUIVarWinOpen() {
-	const overlay = PSEl("div", { position: "fixed", inset: "0", background: "rgba(0,0,0,0.65)", zIndex: "2147483695", display: "flex", alignItems: "center", justifyContent: "center" });
+	const overlay = PSEl("div", { position: "fixed", inset: "0", background: "rgba(0,0,0,0.65)", zIndex: PSNextZ(), display: "flex", alignItems: "center", justifyContent: "center" });
 	const box = PSEl("div", { background: "#20263a", border: "1px solid " + PS_BORDER, borderRadius: "10px", padding: "14px", width: "min(92vw, 560px)", maxHeight: "82vh", overflowY: "auto", color: "#fff", fontFamily: "sans-serif" });
 	const close = () => { try { document.body.removeChild(overlay); } catch (e) {   } };
 	box.appendChild(PSEl("div", { fontSize: "16px", fontWeight: "700", marginBottom: "8px" }, PSEsc(PST("varsTitle"))));
@@ -13211,7 +13218,7 @@ function PSUICloudWinBuild() {
 	win.id = "ps-cloudwin";
 	PSStyle(win, {
 		position: "fixed", left: "50%", top: "50%", transform: "translate(-50%, -50%)",
-		width: "440px", maxHeight: "80vh", zIndex: "2147483560", background: PS_BG,
+		width: "440px", maxHeight: "80vh", zIndex: PSNextZ(), background: PS_BG,
 		border: "2px solid #ffffff", borderRadius: "10px",
 		boxShadow: "0 8px 40px rgba(0,0,0,.7)", display: "none",
 		color: PS_TEXT, fontFamily: "sans-serif", fontSize: "14px", overflow: "hidden",
@@ -13247,7 +13254,7 @@ function PSUICloudDetailWinBuild() {
 	win.id = "ps-clouddetailwin";
 	PSStyle(win, {
 		position: "fixed", left: "50%", top: "50%", transform: "translate(-50%, -50%)",
-		width: "520px", maxHeight: "80vh", zIndex: "2147483570", background: PS_BG,
+		width: "520px", maxHeight: "80vh", zIndex: PSNextZ(), background: PS_BG,
 		border: "2px solid #ffffff", borderRadius: "10px",
 		boxShadow: "0 8px 40px rgba(0,0,0,.7)", display: "none",
 		color: PS_TEXT, fontFamily: "sans-serif", fontSize: "14px", overflow: "hidden",
@@ -13821,7 +13828,7 @@ if (typeof module !== "undefined" && module.exports) {
 		PSPktResetBudget: () => { PSPktTokens = PS_PKT_BURST; PSPktRefillAt = PSNow(); PSPktOutbox.length = 0; },
 		PSScheduleItemCheck, PSItemCheckPending: () => !!PSItemCheckTimer, PSItemEvent,
 		PSWatchAll, PSWatchCharacter, PSInitTriggers, PSTriggerMatches, PSItemSnaps,
-		PSCallExitsOf, PSCallBranchFor, PSRunCount: () => PSRuns.size, PSItemResumeAll, PSVarGet, PSVarSet, PSVarApply, PSReadableVarNames,
+		PSCallExitsOf, PSCallBranchFor, PSRunCount: () => PSRuns.size, PSItemResumeAll, PSVarGet, PSVarSet, PSVarApply, PSReadableVarNames, PSNextZ,
 		PSUIConnect, PSUIDisconnect, PSAssetFieldsOf, PSScanScriptLinks, PSUIHistoryPush, PSUIHistoryStep, PSUIAutoLayout, PSUISelectNode, PSJudgeSummary, PSPlaceMissingNodes, PSJudgePorts, PSJudgeBranchArray, PSUISelectScript,
 		PSAddNodeAfter,
 		PSMigrateLegacyTriggers, PSLegacyTriggerInfo, PSActEntriesFor,
