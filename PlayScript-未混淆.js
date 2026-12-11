@@ -14,7 +14,7 @@ const PSErr = (...a) => console.error("[PlayScript]", ...a);
  
 const PS_SAVE_DEBOUNCE_MS = 400;
  
-const PS_VERSION = "1.14.325.1.74";   
+const PS_VERSION = "1.14.325.1.79";   
  
 let PSLastOutfitBlocked = [];
  
@@ -193,6 +193,7 @@ const PSStore = {
 		s.vars = PSInitVars(s.vars);
 		if (!s.itemResume || typeof s.itemResume !== "object" || Array.isArray(s.itemResume)) s.itemResume = {};
 		if (!s.itemFolderVars || typeof s.itemFolderVars !== "object" || Array.isArray(s.itemFolderVars)) s.itemFolderVars = {};
+		if (!s.itemMarks || typeof s.itemMarks !== "object" || Array.isArray(s.itemMarks)) s.itemMarks = {};
 		
 		const rawFolders = Array.isArray(s.folders) ? s.folders : [];
 		const folders = [];
@@ -2193,6 +2194,7 @@ function PSPkgRemove(pkgId, opts) {
 	const folder = PSFolderById(rec.folderId);
 	if (!opts.skipRestore) { try { PSPkgRestoreSnapshot(pkgId); } catch (e) { PSErr(e); } }
 	if (state.itemResume && Array.isArray(rec.scripts)) { for (const sid of rec.scripts) delete state.itemResume[sid]; }
+	if (state.itemMarks) { for (const k of Object.keys(state.itemMarks)) if (state.itemMarks[k] && state.itemMarks[k].pkg === pkgId) delete state.itemMarks[k]; }
 	state.scripts = state.scripts.filter((s) => s && s.pkgId !== pkgId && !(folder && s.folderId === folder.id));
 	state.folders = (state.folders || []).filter((f) => !(folder && f.id === folder.id));
 	state.packages.splice(idx, 1);
@@ -2310,6 +2312,45 @@ function PSPropWrite(rec) {
 }
 
  
+function PSItemFingerprint(it) {
+	if (!it || !it.Asset || !it.Asset.Group) return "";
+	const craft = (it.Craft && typeof it.Craft === "object") ? it.Craft : {};
+	const prop = (it.Property && typeof it.Property === "object") ? it.Property : {};
+	const nm = craft.Name || prop.CustomName || prop.Name || "";
+	const by = Number(craft.MemberNumber) || 0;
+	return it.Asset.Group.Name + "/" + it.Asset.Name + "|" + String(nm).slice(0, 64) + "|" + by;
+}
+
+ 
+function PSMarkRemember(it, mk) {
+	if (!PSStore.state || !mk || !mk.pkg) return;
+	const fp = PSItemFingerprint(it);
+	if (!fp) return;
+	const map = PSStore.state.itemMarks || (PSStore.state.itemMarks = {});
+	const rec = { pkg: String(mk.pkg || ""), sid: String(mk.sid || ""), o: Number(mk.o) || 0, at: PSNow() };
+	const old = map[fp];
+	if (old && old.pkg === rec.pkg && old.sid === rec.sid && old.o === rec.o) { old.at = rec.at; return; }
+	map[fp] = rec;
+	const keys = Object.keys(map);
+	if (keys.length > 300) {
+		keys.sort((a, b) => (Number(map[a].at) || 0) - (Number(map[b].at) || 0));
+		for (let i = 0; i < keys.length - 300; i++) delete map[keys[i]];
+	}
+	PSStore.requestSave();
+}
+
+ 
+function PSMarkRestore(it) {
+	if (!PSStore.state || !it) return false;
+	const fp = PSItemFingerprint(it);
+	const rec = fp && PSStore.state.itemMarks ? PSStore.state.itemMarks[fp] : null;
+	if (!rec || !rec.pkg) return false;
+	const pkg = PSPkgFind(rec.pkg);
+	if (!pkg) return false;
+	return PSPropWrite(pkg);
+}
+
+ 
 function PSPropHeal(item) {
 	const m = PSPropOf(item);
 	if (!m || !m.d) return false;
@@ -2352,8 +2393,9 @@ function PSItemScan() {
 	const autoClean = PSSettings().itemAutoClean !== false;
 	for (const it of C.Appearance) {
 		const m = PSPropOf(it);
-		if (!m) continue;
+		if (!m) { try { PSMarkRestore(it); } catch (e) {   } continue; }
 		seen[m.pkg] = true;
+		PSMarkRemember(it, m);
 		if (!PSPkgFind(m.pkg)) PSPropHeal(it);
 		const rec = PSPkgFind(m.pkg);
 		if (rec) {
@@ -2882,8 +2924,9 @@ function PSInitTriggers(arr) {
 		const o = { type: t.type };
 		if (typeof t.asset === "string" && t.asset) o.asset = t.asset.slice(0, 64);
 		if (typeof t.field === "string" && t.field) o.field = t.field.slice(0, 64);
-		if (t.from !== undefined && t.from !== null && t.from !== "") o.from = Number(t.from) || 0;
-		if (t.to !== undefined && t.to !== null && t.to !== "") o.to = Number(t.to) || 0;
+		const strField = (t.field === "prop.Mode");
+		if (t.from !== undefined && t.from !== null && t.from !== "") o.from = strField ? String(t.from) : (Number(t.from) || 0);
+		if (t.to !== undefined && t.to !== null && t.to !== "") o.to = strField ? String(t.to) : (Number(t.to) || 0);
 		if (t.direction === "up" || t.direction === "down") o.direction = t.direction;
 		if (t.auto === true || t.auto === false) o.auto = t.auto;
 		if (t.op === "increase" || t.op === "decrease" || t.op === "fromTo") o.op = t.op;
@@ -2919,6 +2962,7 @@ function PSItemFieldsOf(it) {
 		if (k === "TypeRecord" || k === "LockedBy" || k === "Password") continue;
 		if (typeof rec[k] === "number") out["prop." + k] = rec[k];
 	}
+	if (typeof rec.Mode === "string") out["prop.Mode"] = rec.Mode;   
 	return out;
 }
 
@@ -3061,6 +3105,10 @@ function PSTriggerMatches(t, ev) {
 		if (t.op === "increase" && !(Number(d.to) > Number(d.from))) return false;
 		if (t.op === "decrease" && !(Number(d.to) < Number(d.from))) return false;
 		if (t.op === "fromTo" && (t.from === undefined || t.to === undefined)) return false;
+		if (t.op === "toValue") {
+			if (t.to === undefined) return false;
+			if (String(t.to) !== String(d.to)) return false;
+		}
 		if (t.direction === "up" && !(Number(d.to) > Number(d.from))) return false;
 		if (t.direction === "down" && !(Number(d.to) < Number(d.from))) return false;
 		if (t.auto !== undefined && !!t.auto !== !!d.auto) return false;
@@ -6169,6 +6217,33 @@ function PSInstallActivityButtonHook(mod) {
  
 
  
+function PSRegisterPropertyData() {
+	try {
+		if (typeof PropertyDataEntry !== "function" || !PropertyData || typeof PropertyData !== "object") return false;
+		if (PropertyData.PlayScript) return true;
+		new PropertyDataEntry("PlayScript", undefined, {
+			validate(prop) {
+				if (!prop || typeof prop !== "object" || Array.isArray(prop)) {
+					return { status: "criticalError", errorDescription: ["Invalid PlayScript marker"] };
+				}
+				return { status: "ok", value: prop };
+			},
+		});
+		return !!PropertyData.PlayScript;
+	} catch (e) { return false; }
+}
+
+ 
+function PSPreserveItemMarker(props, out) {
+	try {
+		const mk = props && props.PlayScript;
+		if (!mk || !out || !out.value || typeof out.value !== "object") return out;
+		if (!out.value.PlayScript) out.value.PlayScript = mk;
+	} catch (e) {   }
+	return out;
+}
+
+ 
 function PSInputClear(input) {
 	if (!input) return;
 	input.value = "";
@@ -6246,6 +6321,12 @@ function PSInstallHooks(mod) {
 			if (txt && String(txt).trim()) PSTriggerFromText(String(txt), data.Sender);
 		})();
 		return res;
+	});
+
+	
+	PSHookWhen(mod, "ItemPropertiesValidate", 10, (args, next) => {
+		const res = next(args);
+		return safe(() => PSPreserveItemMarker(args[0], res)) || res;
 	});
 
 	
@@ -6550,6 +6631,7 @@ function PSMain() {
 				repository: "",
 			}, { allowReplace: true });
 			PSStore.load();
+			try { PSRegisterPropertyData(); } catch (e) {   }
 			try { for (const p of PSPackages()) p.lastSeenAt = PSNow(); } catch (e) {   }
 			
 			try {
@@ -7033,6 +7115,8 @@ pickItemManualPh: "例如 CraftGag 名字",
 pickItemUse: "使用此名字",
 pickItemWorn: "当前身穿 / 房间里出现的道具（含 Craft / 插件）",
 		scanFieldsBtn: "扫描全部字段",
+		trigOpToValue: "到指定值",
+trigValueAny: "（空=任意）",
 		outfitHint: "粘贴 BCX 服装代码（在 BCX 衣柜里导出的服装/物品代码，LZString 或 JSON 格式，长代码也支持）；演出时应用到目标角色；应用走游戏权限校验",
 		outfitTargetLabel: "应用目标",
 		outfitTargetSelf: "对自己",
@@ -7639,6 +7723,8 @@ pickItemManualPh: "e.g. craft gag name",
 pickItemUse: "Use this name",
 pickItemWorn: "Worn / present items (incl. craft/plugin)",
 		scanFieldsBtn: "Scan all fields",
+		trigOpToValue: "To specific value",
+trigValueAny: "(empty = any)",
 		outfitHint: "Paste a BCX clothing code (exported from the BCX wardrobe, LZString or JSON format); applied to the target at play time with game permission checks",
 		outfitTargetLabel: "Apply to",
 		outfitTargetSelf: "Self",
@@ -8817,6 +8903,85 @@ function PSTriggerLabel(t) {
 }
 
  
+function PSExtConfigOf(group, name) {
+	let g = group, n = name;
+	let cfg = null;
+	try { cfg = (typeof AssetFemale3DCGExtended !== "undefined" && AssetFemale3DCGExtended[g]) ? AssetFemale3DCGExtended[g][n] : null; } catch (e) {   }
+	const origin = { group: group, name: name };
+	for (let i = 0; i < 5 && cfg && cfg.CopyConfig; i++) {
+		const cc = cfg.CopyConfig;
+		const g2 = cc.GroupName || g, n2 = cc.AssetName || cc.Name;
+		let parent = null;
+		try { parent = (typeof AssetFemale3DCGExtended !== "undefined" && AssetFemale3DCGExtended[g2]) ? AssetFemale3DCGExtended[g2][n2] : null; } catch (e) {   }
+		if (!parent) break;
+		cfg = Object.assign({}, parent, cfg);
+		g = g2; n = n2;
+	}
+	return { cfg: cfg, origin: origin };
+}
+
+ 
+function PSGroupOfAsset(name) {
+	try {
+		if (typeof AssetFemale3DCGExtended === "object" && AssetFemale3DCGExtended) {
+			for (const g of Object.keys(AssetFemale3DCGExtended)) {
+				if (AssetFemale3DCGExtended[g] && AssetFemale3DCGExtended[g][name]) return g;
+			}
+		}
+	} catch (e) {   }
+	return "";
+}
+
+ 
+function PSFieldValueOptions(group, name, field) {
+	const out = [];
+	const zh = !!(PSUI && PSUI.lang === "zh");
+	if (field === "prop.Mode") {
+		const modes = ["Off", "Low", "Medium", "High", "Maximum", "Random", "Escalate", "Tease", "Deny", "Edge"];
+		const cn = ["关闭", "低", "一般", "高", "最多", "随机", "兴奋", "玩弄", "拒绝", "寸止"];
+		modes.forEach((m, i) => {
+			let label = "";
+			try { if (typeof AssetTextGet === "function") label = String(AssetTextGet("VibeMode" + m) || ""); } catch (e) {   }
+			if (!label || label === "VibeMode" + m) label = zh ? cn[i] : m;
+			out.push({ v: m, label: label });
+		});
+		return out;
+	}
+	if (field === "prop.Intensity") {
+		const cn = ["停止", "低", "一般", "高", "最高"];
+		for (let v = -1; v <= 3; v++) {
+			let label = "";
+			try { if (typeof InterfaceTextGet === "function") label = String(InterfaceTextGet("Intensity" + v) || ""); } catch (e) {   }
+			if (!label || label === "Intensity" + v) label = zh ? cn[v + 1] : (v < 0 ? "Off" : String(v));
+			out.push({ v: v, label: label });
+		}
+		return out;
+	}
+	if (!field || field.indexOf("type.") !== 0) return out;
+	const k = field.slice(5);
+	const resolved = PSExtConfigOf(group, name);
+	const ext = resolved.cfg;
+	let list = null;
+	if (ext && typeof ext === "object") {
+		if (Array.isArray(ext.Modules)) {
+			const m = ext.Modules.find((x) => x && x.Key === k);
+			if (m && Array.isArray(m.Options)) list = m.Options;
+		}
+		if (!list && k === "g" && Array.isArray(ext.Options)) list = ext.Options;
+	}
+	if (!list || !list.length) return out;
+	const base = String(resolved.origin.group || "") + String(resolved.origin.name || "");
+	const optPrefix = (ext && ext.DialogPrefix && typeof ext.DialogPrefix.Option === "string") ? ext.DialogPrefix.Option : (base + "Option");
+	for (let i = 0; i < list.length; i++) {
+		let label = "";
+		try { if (typeof AssetTextGet === "function") label = String(AssetTextGet(optPrefix + k + i) || ""); } catch (e) {   }
+		if (!label) label = (list[i] && list[i].Name) ? String(list[i].Name) : String(i);
+		out.push({ v: i, label: label });
+	}
+	return out;
+}
+
+ 
 const PS_MODULE_CN = {
 	Window: "窗口",
 	LegCuffs: "腿铐",
@@ -8832,8 +8997,9 @@ const PS_MODULE_CN = {
 	Decal: "贴花",
 };
  
-function PSModuleLabel(group, name, moduleName) {
-	const key = String(group || "") + String(name || "") + "Module" + String(moduleName || "");
+function PSModuleLabel(group, name, moduleName, prefix) {
+	const base = String(group || "") + String(name || "");
+	const key = String(prefix || (base + "Module")) + String(moduleName || "");
 	let t = "";
 	try { if (typeof AssetTextGet === "function") t = String(AssetTextGet(key) || ""); } catch (e) {   }
 	if (PSUI && PSUI.lang === "zh") {
@@ -8852,16 +9018,18 @@ function PSAssetFieldDefs(group, name) {
 		seen.add(key);
 		list.push({ key: key, label: label || PSFieldLabel(key) });
 	};
-	let ext = null;
-	try {
-		const fam = (typeof AssetFemale3DCGExtended !== "undefined") ? AssetFemale3DCGExtended : null;
-		ext = (fam && fam[group]) ? fam[group][name] : null;
-	} catch (e) {   }
+	const extResolved = PSExtConfigOf(group, name);
+	const ext = extResolved.cfg;
 	if (ext && typeof ext === "object") {
 		if (Array.isArray(ext.Modules)) {
-			for (const m of ext.Modules) if (m && m.Key) push("type." + m.Key, PSModuleLabel(group, name, m.Name));
+			const modPrefix = (ext.DialogPrefix && typeof ext.DialogPrefix.Module === "string") ? ext.DialogPrefix.Module : null;
+			for (const m of ext.Modules) if (m && m.Key) push("type." + m.Key, PSModuleLabel(group, name, m.Name, modPrefix));
 		}
 		const arch = String(ext.Archetype || "");
+		if (/vibrat/i.test(arch)) {
+			push("prop.Mode", PSUI && PSUI.lang === "zh" ? "振动模式" : "Vibration mode");
+			push("prop.Intensity", PSUI && PSUI.lang === "zh" ? "强度" : "Intensity");
+		}
 		if (!ext.Modules && (Array.isArray(ext.Options) || /typed/i.test(arch))) push("type.g", PSUI && PSUI.lang === "zh" ? "档位" : "Level");
 		if (ext.BaselineProperty && typeof ext.BaselineProperty === "object") {
 			for (const k of Object.keys(ext.BaselineProperty)) if (typeof ext.BaselineProperty[k] === "number") push("prop." + k);
@@ -8871,7 +9039,7 @@ function PSAssetFieldDefs(group, name) {
 	try { a = (typeof AssetGet === "function") ? AssetGet("Female3DCG", group, name) : null; } catch (e) {   }
 	if (a && typeof a === "object") {
 		if (Array.isArray(a.Property)) for (const p of a.Property) { const nm = p && (p.Name || p); if (nm) push("prop." + nm); }
-		if (Array.isArray(a.Modules)) for (const m of a.Modules) if (m && m.Key) push("type." + m.Key, PSModuleLabel(group, name, m.Name));
+		if (Array.isArray(a.Modules)) for (const m of a.Modules) if (m && m.Key) push("type." + m.Key, PSModuleLabel(group, name, m.Name, null));
 		if (Array.isArray(a.Layer)) {
 			for (const layer of a.Layer) {
 				if (!layer || typeof layer !== "object") continue;
@@ -8945,6 +9113,11 @@ function PSUITriggerDialog(sc, entryId, editIndex) {
 	let propGroup = "ItemArms";
 	const assetInp = PSUIInput("", () => {}, { placeholder: PST("triggerAsset") });
 	const assetRow = PSEl("div", { display: "flex", gap: "6px", alignItems: "center" });
+	assetInp.addEventListener("change", () => {
+		const nm = String(assetInp.value || "").trim();
+		propGroup = PSGroupOfAsset(nm) || propGroup;
+		fillFieldDefs(PSAssetFieldDefs(propGroup, nm));
+	});
 	assetRow.appendChild(assetInp);
 	const assetBtn = PSSmallBtn(PST("pickItem"), () => {
 		PSUIActWinOpen((group) => {
@@ -8963,6 +9136,7 @@ function PSUITriggerDialog(sc, entryId, editIndex) {
 		const labels = {};
 		for (const d of (defs || [])) labels[d.key] = d.label;
 		fieldSel.innerHTML = opts.map((f) => '<option value="' + PSEsc(f) + '">' + PSEsc(f ? (labels[f] || PSFieldLabel(f)) : PST("triggerFieldAny")) + "</option>").join("");
+		try { renderValues(); } catch (e) {   }
 	};
 	const fieldRow = PSEl("div", { display: "flex", gap: "6px", alignItems: "center" });
 	fieldRow.appendChild(fieldSel);
@@ -8975,12 +9149,32 @@ function PSUITriggerDialog(sc, entryId, editIndex) {
 		'<option value="increase">' + PSEsc(PST("trigOpIncrease")) + "</option>",
 		'<option value="decrease">' + PSEsc(PST("trigOpDecrease")) + "</option>",
 		'<option value="fromTo">' + PSEsc(PST("trigOpFromTo")) + "</option>",
+		'<option value="toValue">' + PSEsc(PST("trigOpToValue")) + "</option>",
 	].join(""), () => {});
 	secProp.appendChild(PSUIEditorRow(PST("triggerOp"), opSel));
-	const fromInp = PSUIInput("", () => {}, { type: "number" });
-	secProp.appendChild(PSUIEditorRow(PST("triggerFrom"), fromInp));
-	const toInp = PSUIInput("", () => {}, { type: "number" });
-	secProp.appendChild(PSUIEditorRow(PST("triggerTo"), toInp));
+	let fromVal = "";
+	let toVal = "";
+	const fromWrap = PSEl("div", { display: "flex", gap: "6px", alignItems: "center", flex: "1" });
+	const toWrap = PSEl("div", { display: "flex", gap: "6px", alignItems: "center", flex: "1" });
+	secProp.appendChild(PSUIEditorRow(PST("triggerFrom"), fromWrap));
+	secProp.appendChild(PSUIEditorRow(PST("triggerTo"), toWrap));
+	const renderValControl = (wrap, get, set) => {
+		wrap.innerHTML = "";
+		const opts = PSFieldValueOptions(propGroup, String(assetInp.value || "").trim(), String(fieldSel.value || ""));
+		if (opts.length) {
+			const cur = String(get() === "" ? "" : get());
+			const html = ['<option value="">' + PSEsc(PST("trigValueAny")) + "</option>"].concat(opts.map((o) => '<option value="' + o.v + '"' + (String(o.v) === cur ? " selected" : "") + ">" + PSEsc(o.label) + "</option>")).join("");
+			wrap.appendChild(PSUISelect("", html, (v) => { set(v); }));
+		} else {
+			wrap.appendChild(PSUIInput(String(get()), (v) => { set(v); }, { type: "number" }));
+		}
+	};
+	const renderValues = () => {
+		renderValControl(fromWrap, () => fromVal, (v) => { fromVal = v; });
+		renderValControl(toWrap, () => toVal, (v) => { toVal = v; });
+	};
+	fieldSel.addEventListener("change", renderValues);
+	renderValues();
 
 	 
 	const secMin = mk("min");
@@ -9149,10 +9343,19 @@ function PSUITriggerDialog(sc, entryId, editIndex) {
 		if (existing.type === "script") scriptSel.value = existing.scriptId || "";
 		if (existing.type === "item_prop") {
 			assetInp.value = existing.asset || "";
-			if (existing.field) { fieldSel.innerHTML = '<option value="' + PSEsc(existing.field) + '">' + PSEsc(PSFieldLabel(existing.field)) + "</option>"; fieldSel.value = existing.field; }
+			propGroup = PSGroupOfAsset(existing.asset) || propGroup;
+			fillFieldDefs(PSAssetFieldDefs(propGroup, String(existing.asset || "")));
+			if (existing.field) {
+				fieldSel.value = existing.field;
+				if (fieldSel.value !== existing.field) {
+					fieldSel.innerHTML += '<option value="' + PSEsc(existing.field) + '">' + PSEsc(PSFieldLabel(existing.field)) + "</option>";
+					fieldSel.value = existing.field;
+				}
+			}
 			opSel.value = existing.op || "any";
-			if (existing.from !== undefined) fromInp.value = String(existing.from);
-			if (existing.to !== undefined) toInp.value = String(existing.to);
+			fromVal = (existing.from !== undefined) ? String(existing.from) : "";
+			toVal = (existing.to !== undefined) ? String(existing.to) : "";
+			renderValues();
 		}
 		refresh();
 	}
@@ -9169,8 +9372,9 @@ function PSUITriggerDialog(sc, entryId, editIndex) {
 			if (asset) t.asset = asset;
 			if (field) t.field = field;
 			if (opSel.value !== "any") t.op = opSel.value;
-			if (String(fromInp.value || "") !== "") t.from = Number(fromInp.value) || 0;
-			if (String(toInp.value || "") !== "") t.to = Number(toInp.value) || 0;
+			const strField = (String(fieldSel.value || "") === "prop.Mode");
+			if (String(fromVal || "") !== "") t.from = strField ? String(fromVal) : (Number(fromVal) || 0);
+			if (String(toVal || "") !== "") t.to = strField ? String(toVal) : (Number(toVal) || 0);
 		}
 		if (typeSel.value === "duration") {
 			t.min = Math.max(0, Math.floor(Number(minInp.value) || 0));
@@ -14037,7 +14241,7 @@ if (typeof module !== "undefined" && module.exports) {
 		PSScheduleItemCheck, PSItemCheckPending: () => !!PSItemCheckTimer, PSItemEvent,
 		PSWatchAll, PSWatchCharacter, PSInitTriggers, PSTriggerMatches, PSItemSnaps,
 		PSCallExitsOf, PSCallBranchFor, PSRunCount: () => PSRuns.size, PSItemResumeAll, PSVarGet, PSVarSet, PSVarApply, PSReadableVarNames, PSNextZ, PSRaiseWin,
-		PSUIConnect, PSUIDisconnect, PSAssetFieldsOf, PSScanScriptLinks, PSUIItemListOpen, PSItemFieldsOf, PSFieldLabel, PSFieldKeysFor, PSAssetFieldDefs, PSUIHistoryPush, PSUIHistoryStep, PSUIAutoLayout, PSUISelectNode, PSJudgeSummary, PSPlaceMissingNodes, PSJudgePorts, PSJudgeBranchArray, PSUISelectScript,
+		PSUIConnect, PSUIDisconnect, PSAssetFieldsOf, PSScanScriptLinks, PSUIItemListOpen, PSItemFieldsOf, PSFieldLabel, PSFieldKeysFor, PSAssetFieldDefs, PSFieldValueOptions, PSPreserveItemMarker, PSRegisterPropertyData, PSItemFingerprint, PSUIHistoryPush, PSUIHistoryStep, PSUIAutoLayout, PSUISelectNode, PSJudgeSummary, PSPlaceMissingNodes, PSJudgePorts, PSJudgeBranchArray, PSUISelectScript,
 		PSAddNodeAfter,
 		PSMigrateLegacyTriggers, PSLegacyTriggerInfo, PSActEntriesFor,
 		PSDispatchTriggered, PSDurationTick, PSEntriesOf, PSEntryAdd,
