@@ -14,7 +14,7 @@ const PSErr = (...a) => console.error("[PlayScript]", ...a);
  
 const PS_SAVE_DEBOUNCE_MS = 400;
  
-const PS_VERSION = "1.14.325.1.73";   
+const PS_VERSION = "1.14.325.1.74";   
  
 let PSLastOutfitBlocked = [];
  
@@ -2833,8 +2833,10 @@ const PS_FIELD_LABELS = {
 };
 function PSFieldLabel(raw) {
 	if (!raw) return "";
+	const zh = !!(PSUI && PSUI.lang === "zh");
 	const t = PS_FIELD_LABELS[raw];
-	return t ? (raw + "（" + t + "）") : raw;
+	if (!t) return raw;
+	return zh ? t : raw;
 }
 
  
@@ -8815,6 +8817,33 @@ function PSTriggerLabel(t) {
 }
 
  
+const PS_MODULE_CN = {
+	Window: "窗口",
+	LegCuffs: "腿铐",
+	ArmCuffs: "臂铐",
+	Device: "装置",
+	Structure: "结构",
+	Harness: "吊带",
+	Gate: "门",
+	Plushies: "玩偶",
+	Padlock: "挂锁",
+	Base: "底座",
+	Pattern: "图案",
+	Decal: "贴花",
+};
+ 
+function PSModuleLabel(group, name, moduleName) {
+	const key = String(group || "") + String(name || "") + "Module" + String(moduleName || "");
+	let t = "";
+	try { if (typeof AssetTextGet === "function") t = String(AssetTextGet(key) || ""); } catch (e) {   }
+	if (PSUI && PSUI.lang === "zh") {
+		if (t && /[\u4e00-\u9fff]/.test(t)) return t;
+		return PS_MODULE_CN[moduleName] || t || String(moduleName || "");
+	}
+	return t || String(moduleName || "");
+}
+
+ 
 function PSAssetFieldDefs(group, name) {
 	const list = [];
 	const seen = new Set();
@@ -8830,10 +8859,10 @@ function PSAssetFieldDefs(group, name) {
 	} catch (e) {   }
 	if (ext && typeof ext === "object") {
 		if (Array.isArray(ext.Modules)) {
-			for (const m of ext.Modules) if (m && m.Key) push("type." + m.Key, m.Name || PSFieldLabel("type." + m.Key));
+			for (const m of ext.Modules) if (m && m.Key) push("type." + m.Key, PSModuleLabel(group, name, m.Name));
 		}
 		const arch = String(ext.Archetype || "");
-		if (!ext.Modules && (Array.isArray(ext.Options) || /typed/i.test(arch))) push("type.g", "档位");
+		if (!ext.Modules && (Array.isArray(ext.Options) || /typed/i.test(arch))) push("type.g", PSUI && PSUI.lang === "zh" ? "档位" : "Level");
 		if (ext.BaselineProperty && typeof ext.BaselineProperty === "object") {
 			for (const k of Object.keys(ext.BaselineProperty)) if (typeof ext.BaselineProperty[k] === "number") push("prop." + k);
 		}
@@ -8842,7 +8871,7 @@ function PSAssetFieldDefs(group, name) {
 	try { a = (typeof AssetGet === "function") ? AssetGet("Female3DCG", group, name) : null; } catch (e) {   }
 	if (a && typeof a === "object") {
 		if (Array.isArray(a.Property)) for (const p of a.Property) { const nm = p && (p.Name || p); if (nm) push("prop." + nm); }
-		if (Array.isArray(a.Modules)) for (const m of a.Modules) if (m && m.Key) push("type." + m.Key, m.Name || PSFieldLabel("type." + m.Key));
+		if (Array.isArray(a.Modules)) for (const m of a.Modules) if (m && m.Key) push("type." + m.Key, PSModuleLabel(group, name, m.Name));
 		if (Array.isArray(a.Layer)) {
 			for (const layer of a.Layer) {
 				if (!layer || typeof layer !== "object") continue;
