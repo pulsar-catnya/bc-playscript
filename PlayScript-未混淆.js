@@ -14,7 +14,7 @@ const PSErr = (...a) => console.error("[PlayScript]", ...a);
  
 const PS_SAVE_DEBOUNCE_MS = 400;
  
-const PS_VERSION = "1.14.325.1.82";   
+const PS_VERSION = "1.14.325.1.84";   
  
 let PSLastOutfitBlocked = [];
  
@@ -1658,7 +1658,7 @@ function PSUpdateNode(scriptId, nodeId, patch) {
 	if (!n || !patch || typeof patch !== "object") return false;
 	if ("type" in patch && PSTypeNames.includes(patch.type)) n.type = patch.type;
 	if ("text" in patch) n.text = String(patch.text ?? "").slice(0, PSNodeTextCap(n.type));
-	if ("delay" in patch) n.delay = PSClamp(Number(patch.delay) || 0, 0, PS_MAX_DELAY);
+	if ("delay" in patch) n.delay = PSClamp(Number(patch.delay) || 0, PS_MIN_NODE_DELAY, PS_MAX_DELAY);
 	if ("enabled" in patch) n.enabled = patch.enabled !== false;
 	if ("force" in patch) n.force = !!patch.force;
 	if ("outfitTarget" in patch) n.outfitTarget = patch.outfitTarget === "self" ? "self" : "target";
@@ -3341,6 +3341,7 @@ let PSGateNextAt = 0;
 let PSGateLastAt = 0;       
 const PSGateLog = [];       
 const PS_MIN_SEND_GAP = 150;   
+const PS_MIN_NODE_DELAY = 0.15; 
 
 function PSRunContext() { return PSCurrentRun || PSActive; }
 function PSRunOfScript(scriptId) { for (const A of PSRuns.values()) { if (A && A.scriptId === scriptId) return A; } return null; }
@@ -5470,8 +5471,6 @@ function PSRun(s, nodes, triggerNum, targetNum, opts) {
 	if (A.pkgId) { const rec = PSPkgFind(A.pkgId); A.ownerNum = rec ? rec.owner : null; }
 	PSRuns.set(A.runKey, A);
 	if (!PSActive) PSActive = A;
-	
-	if (PSRuns.size > 1) PSGateNextAt = Math.max(PSGateNextAt, PSNow() + PS_MIN_SEND_GAP);
 	PSLog("演出开始：", s.name, "共", A.nodes.length, "句（并行 " + PSRuns.size + " 路）");
 	if (!A.silent) PSToast(PST("toastStarted", s.name, A.nodes.length));
 	PSAdvanceRun(A);
@@ -5500,9 +5499,9 @@ function PSNodeNext(A, cur) {
 
  
 function PSGateWaitMs(baseMs) {
+	if (typeof globalThis !== "undefined" && globalThis.__PS_NO_GATE) return Math.max(0, Number(baseMs) || 0);
 	const now = PSNow();
 	const base = Math.max(0, Number(baseMs) || 0);
-	if (PSRuns.size <= 1) return base;
 	const slot = Math.max(now + base, PSGateNextAt);
 	PSGateNextAt = slot + PS_MIN_SEND_GAP;
 	return slot - now;
@@ -5510,7 +5509,7 @@ function PSGateWaitMs(baseMs) {
 
  
 function PSGateResidualMs() {
-	if (PSRuns.size <= 1) return 0;
+	if (typeof globalThis !== "undefined" && globalThis.__PS_NO_GATE) return 0;
 	const gap = PS_MIN_SEND_GAP - (PSNow() - PSGateLastAt);
 	return gap > 0 ? gap : 0;
 }
@@ -8450,6 +8449,7 @@ function PSUIMenuOpen(anchor, items) {
 		position: "fixed", zIndex: PSNextZ(), minWidth: "150px",
 		background: "#20263a", border: "1px solid " + PS_BORDER, borderRadius: "8px",
 		boxShadow: "0 6px 24px rgba(0,0,0,.55)", padding: "4px", fontSize: "13px",
+		color: "#ffffff",
 	});
 	const rect = (anchor.getBoundingClientRect && anchor.getBoundingClientRect()) || { left: 4, bottom: 40 };
 	const vw = (typeof window !== "undefined" && window.innerWidth) ? window.innerWidth : 1280;
@@ -8459,7 +8459,7 @@ function PSUIMenuOpen(anchor, items) {
 	PSStyle(menu, { left: left + "px", top: top + "px" });
 	for (const it of items) {
 		if (!it) continue;
-		const row = PSEl("div", { padding: "7px 10px", borderRadius: "6px", cursor: "pointer", whiteSpace: "nowrap" });
+		const row = PSEl("div", { padding: "7px 10px", borderRadius: "6px", cursor: "pointer", whiteSpace: "nowrap", color: "#ffffff" });
 		row.textContent = it.label;
 		if (it.danger) row.style.color = "#ff9d9d";
 		row.addEventListener("mouseenter", () => { row.style.background = "#2c3452"; });
@@ -11969,7 +11969,11 @@ function PSUINodeEditor(box, sc, node) {
 		}
 		sec2.appendChild(varSec);
 	}
-	const delayInp = PSUIInput(String(node.delay), (v) => { PSUpdateNode(sc.id, node.id, { delay: v }); PSUIRenderAll(); }, { type: "number", min: "0", max: String(PS_MAX_DELAY), step: "0.1" });
+	const delayInp = PSUIInput(String(Math.max(PS_MIN_NODE_DELAY, Number(node.delay) || 0)), (v) => {
+		const d = Math.max(PS_MIN_NODE_DELAY, Number(v) || 0);
+		PSUpdateNode(sc.id, node.id, { delay: d });
+		PSUIRenderAll();
+	}, { type: "number", min: String(PS_MIN_NODE_DELAY), max: String(PS_MAX_DELAY), step: "0.05" });
 	sec2.appendChild(PSUIEditorRow(PST("nodeDelay"), delayInp));
 
 	const isLeave = node.type === "leave";
