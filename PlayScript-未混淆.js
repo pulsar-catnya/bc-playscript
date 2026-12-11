@@ -14,7 +14,7 @@ const PSErr = (...a) => console.error("[PlayScript]", ...a);
  
 const PS_SAVE_DEBOUNCE_MS = 400;
  
-const PS_VERSION = "1.14.325.1.80";   
+const PS_VERSION = "1.14.325.1.82";   
  
 let PSLastOutfitBlocked = [];
  
@@ -2397,6 +2397,7 @@ function PSItemScan() {
 }
 function PSItemScanCore() {
 	if (!PSStore.state) return;
+	try { PSEnsureMarkerSupport(); } catch (e) {   }
 	const C = (typeof Player !== "undefined" && Player) ? Player : null;
 	if (!C || !Array.isArray(C.Appearance)) return;
 	if (!C.Appearance.length) return;   
@@ -6237,17 +6238,48 @@ function PSRegisterPropertyData() {
 		if (typeof localStorage !== "undefined" && localStorage.getItem("PlayScriptSafeMode") === "1") return false;
 		if (typeof PropertyDataEntry !== "function" || !PropertyData || typeof PropertyData !== "object") return false;
 		if (PropertyData.PlayScript) return true;
-		try { if (typeof ExtendedItemInitPropertyIgnore === "object" && ExtendedItemInitPropertyIgnore && typeof ExtendedItemInitPropertyIgnore.add === "function") ExtendedItemInitPropertyIgnore.add("PlayScript"); } catch (e) {   }
-		new PropertyDataEntry("PlayScript", undefined, {
+		new PropertyDataEntry("PlayScript", {}, {
 			validate(prop) {
 				if (!prop || typeof prop !== "object" || Array.isArray(prop)) {
 					return { status: "criticalError", errorDescription: ["Invalid PlayScript marker"] };
 				}
 				return { status: "ok", value: prop };
 			},
+			compare(a, b) {
+				try { return JSON.stringify(a) === JSON.stringify(b); } catch (e) { return a === b; }
+			},
+			isSubset(a, b) {
+				if (a === undefined) return true;
+				if (b === undefined) return false;
+				try { return JSON.stringify(a) === JSON.stringify(b); } catch (e) { return a === b; }
+			},
 		});
 		return !!PropertyData.PlayScript;
 	} catch (e) { return false; }
+}
+
+let PSMod = null;
+let PSMarkerSupport = false;
+ 
+function PSEnsureMarkerSupport() {
+	if (PSMarkerSupport) return;
+	PSMarkerSupport = true;
+	try { PSRegisterPropertyData(); } catch (e) {   }
+	if (!PSMod) return;
+	try {
+		PSHookWhen(PSMod, "ItemPropertiesValidate", 10, (args, next) => {
+			const res = next(args);
+			return safe(() => PSPreserveItemMarker(args[0], res)) || res;
+		});
+		PSHookWhen(PSMod, "ItemPropertiesGetBundleProperties", 10, (args, next) => {
+			const res = next(args);
+			try {
+				const item = args[0];
+				if (item && item.Property && item.Property.PlayScript && res && res.properties && typeof res.properties.add === "function") res.properties.add("PlayScript");
+			} catch (e) {   }
+			return res;
+		});
+	} catch (e) {   }
 }
 
  
@@ -6338,12 +6370,6 @@ function PSInstallHooks(mod) {
 			if (txt && String(txt).trim()) PSTriggerFromText(String(txt), data.Sender);
 		})();
 		return res;
-	});
-
-	
-	PSHookWhen(mod, "ItemPropertiesValidate", 10, (args, next) => {
-		const res = next(args);
-		return safe(() => PSPreserveItemMarker(args[0], res)) || res;
 	});
 
 	
@@ -6647,8 +6673,8 @@ function PSMain() {
 				version: PS_VERSION,
 				repository: "",
 			}, { allowReplace: true });
+			PSMod = mod;
 			PSStore.load();
-			try { PSRegisterPropertyData(); } catch (e) {   }
 			try { for (const p of PSPackages()) p.lastSeenAt = PSNow(); } catch (e) {   }
 			
 			try {
