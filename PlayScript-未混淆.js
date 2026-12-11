@@ -14,7 +14,7 @@ const PSErr = (...a) => console.error("[PlayScript]", ...a);
  
 const PS_SAVE_DEBOUNCE_MS = 400;
  
-const PS_VERSION = "1.14.325.1.79";   
+const PS_VERSION = "1.14.325.1.80";   
  
 let PSLastOutfitBlocked = [];
  
@@ -2341,13 +2341,21 @@ function PSMarkRemember(it, mk) {
 
  
 function PSMarkRestore(it) {
+	if (typeof localStorage !== "undefined" && localStorage.getItem("PlayScriptSafeMode") === "1") return false;
 	if (!PSStore.state || !it) return false;
 	const fp = PSItemFingerprint(it);
 	const rec = fp && PSStore.state.itemMarks ? PSStore.state.itemMarks[fp] : null;
 	if (!rec || !rec.pkg) return false;
+	if (rec.lastTry && PSNow() - rec.lastTry < 30000) return false;   
 	const pkg = PSPkgFind(rec.pkg);
 	if (!pkg) return false;
-	return PSPropWrite(pkg);
+	rec.lastTry = PSNow();
+	try {
+		if (!it.Property || typeof it.Property !== "object") it.Property = {};
+		it.Property.PlayScript = { pkg: pkg.pkgId, v: pkg.ver || 1, h: pkg.hash || "", o: pkg.owner || 0, sid: pkg.sid || "", it: Array.isArray(pkg.items) ? pkg.items.map((x) => ({ group: x.group, assetName: x.assetName })) : [] };
+		PSStore.requestSave();
+		return true;
+	} catch (e) { return false; }
 }
 
  
@@ -2381,7 +2389,13 @@ function PSScheduleItemCheck(delayMs) {
 }
 
  
+let PSItemScanBusy = false;
 function PSItemScan() {
+	if (PSItemScanBusy) return;
+	PSItemScanBusy = true;
+	try { PSItemScanCore(); } finally { PSItemScanBusy = false; }
+}
+function PSItemScanCore() {
 	if (!PSStore.state) return;
 	const C = (typeof Player !== "undefined" && Player) ? Player : null;
 	if (!C || !Array.isArray(C.Appearance)) return;
@@ -2389,11 +2403,12 @@ function PSItemScan() {
 	const now = PSNow();
 	const seen = {};
 	let changed = false;   
+	let restored = 0;      
 	const keepDays = PSSettings().itemKeepDays || 0;
 	const autoClean = PSSettings().itemAutoClean !== false;
 	for (const it of C.Appearance) {
 		const m = PSPropOf(it);
-		if (!m) { try { PSMarkRestore(it); } catch (e) {   } continue; }
+		if (!m) { if (restored < 3) { restored++; try { PSMarkRestore(it); } catch (e) {   } } continue; }
 		seen[m.pkg] = true;
 		PSMarkRemember(it, m);
 		if (!PSPkgFind(m.pkg)) PSPropHeal(it);
@@ -6219,8 +6234,10 @@ function PSInstallActivityButtonHook(mod) {
  
 function PSRegisterPropertyData() {
 	try {
+		if (typeof localStorage !== "undefined" && localStorage.getItem("PlayScriptSafeMode") === "1") return false;
 		if (typeof PropertyDataEntry !== "function" || !PropertyData || typeof PropertyData !== "object") return false;
 		if (PropertyData.PlayScript) return true;
+		try { if (typeof ExtendedItemInitPropertyIgnore === "object" && ExtendedItemInitPropertyIgnore && typeof ExtendedItemInitPropertyIgnore.add === "function") ExtendedItemInitPropertyIgnore.add("PlayScript"); } catch (e) {   }
 		new PropertyDataEntry("PlayScript", undefined, {
 			validate(prop) {
 				if (!prop || typeof prop !== "object" || Array.isArray(prop)) {
