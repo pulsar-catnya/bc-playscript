@@ -14,7 +14,7 @@ const PSErr = (...a) => console.error("[PlayScript]", ...a);
  
 const PS_SAVE_DEBOUNCE_MS = 400;
  
-const PS_VERSION = "1.14.325.1.72";   
+const PS_VERSION = "1.14.325.1.73";   
  
 let PSLastOutfitBlocked = [];
  
@@ -8815,28 +8815,59 @@ function PSTriggerLabel(t) {
 }
 
  
-function PSFieldKeysFor(group, name) {
-	const set = new Set();
-	const add = (arr) => { for (const f of (arr || [])) if (f) set.add(f); };
-	add(["type.g"]);
-	add(PSAssetFieldsOf(group, name));
+function PSAssetFieldDefs(group, name) {
+	const list = [];
+	const seen = new Set();
+	const push = (key, label) => {
+		if (!key || seen.has(key)) return;
+		seen.add(key);
+		list.push({ key: key, label: label || PSFieldLabel(key) });
+	};
+	let ext = null;
 	try {
-		const G = (typeof AssetGroupGet === "function") ? AssetGroupGet("Female3DCG", group) : null;
-		const list = (G && Array.isArray(G.Asset)) ? G.Asset : [];
-		for (const a of list) if (a && a.Name) add(PSAssetFieldsOf(group, a.Name));
+		const fam = (typeof AssetFemale3DCGExtended !== "undefined") ? AssetFemale3DCGExtended : null;
+		ext = (fam && fam[group]) ? fam[group][name] : null;
 	} catch (e) {   }
+	if (ext && typeof ext === "object") {
+		if (Array.isArray(ext.Modules)) {
+			for (const m of ext.Modules) if (m && m.Key) push("type." + m.Key, m.Name || PSFieldLabel("type." + m.Key));
+		}
+		const arch = String(ext.Archetype || "");
+		if (!ext.Modules && (Array.isArray(ext.Options) || /typed/i.test(arch))) push("type.g", "档位");
+		if (ext.BaselineProperty && typeof ext.BaselineProperty === "object") {
+			for (const k of Object.keys(ext.BaselineProperty)) if (typeof ext.BaselineProperty[k] === "number") push("prop." + k);
+		}
+	}
+	let a = null;
+	try { a = (typeof AssetGet === "function") ? AssetGet("Female3DCG", group, name) : null; } catch (e) {   }
+	if (a && typeof a === "object") {
+		if (Array.isArray(a.Property)) for (const p of a.Property) { const nm = p && (p.Name || p); if (nm) push("prop." + nm); }
+		if (Array.isArray(a.Modules)) for (const m of a.Modules) if (m && m.Key) push("type." + m.Key, m.Name || PSFieldLabel("type." + m.Key));
+		if (Array.isArray(a.Layer)) {
+			for (const layer of a.Layer) {
+				if (!layer || typeof layer !== "object") continue;
+				if (Array.isArray(layer.CreateLayerTypes)) for (const k of layer.CreateLayerTypes) if (k) push("type." + k);
+				if (layer.AllowTypes && typeof layer.AllowTypes === "object") for (const k of Object.keys(layer.AllowTypes)) if (k) push("type." + k);
+			}
+		}
+	}
 	const scanC = (C) => {
 		if (!C || !Array.isArray(C.Appearance)) return;
 		for (const it of C.Appearance) {
 			if (!it || !it.Asset || !it.Asset.Group || it.Asset.Group.Name !== group) continue;
 			if (name && it.Asset.Name !== name) continue;
-			add(Object.keys(PSItemFieldsOf(it)));
+			for (const k of Object.keys(PSItemFieldsOf(it))) push(k);
 		}
 	};
 	try { scanC(typeof Player !== "undefined" ? Player : null); } catch (e) {   }
 	try { for (const C of (typeof Character !== "undefined" && Array.isArray(Character) ? Character : [])) scanC(C); } catch (e) {   }
 	try { for (const C of (typeof ChatRoomCharacter !== "undefined" && Array.isArray(ChatRoomCharacter) ? ChatRoomCharacter : [])) scanC(C); } catch (e) {   }
-	return Array.from(set).sort();
+	if (!list.length) push("type.g");
+	return list;
+}
+
+function PSFieldKeysFor(group, name) {
+	return PSAssetFieldDefs(group, name).map((d) => d.key);
 }
 
  
@@ -8888,24 +8919,26 @@ function PSUITriggerDialog(sc, entryId, editIndex) {
 	assetRow.appendChild(assetInp);
 	const assetBtn = PSSmallBtn(PST("pickItem"), () => {
 		PSUIActWinOpen((group) => {
-			PSUIItemListOpen(group, (name, fields) => {
+			PSUIItemListOpen(group, (name, defs) => {
 				assetInp.value = name;
 				propGroup = group;
-				const all = (fields && fields.length) ? fields : PSFieldKeysFor(group, name);
-				const opts = ["", ].concat(all);
-				fieldSel.innerHTML = opts.map((f) => '<option value="' + PSEsc(f) + '">' + PSEsc(f ? PSFieldLabel(f) : PST("triggerFieldAny")) + "</option>").join("");
+				fillFieldDefs((defs && defs.length) ? defs : PSAssetFieldDefs(group, name));
 			});
 		});
 	});
 	assetRow.appendChild(assetBtn);
 	secProp.appendChild(PSUIEditorRow(PST("triggerAsset"), assetRow));
 	const fieldSel = PSUISelect("", [""].map((f) => '<option value="">' + PSEsc(PST("triggerFieldAny")) + "</option>").join(""), () => {});
+	const fillFieldDefs = (defs) => {
+		const opts = ["", ].concat((defs || []).map((d) => d.key));
+		const labels = {};
+		for (const d of (defs || [])) labels[d.key] = d.label;
+		fieldSel.innerHTML = opts.map((f) => '<option value="' + PSEsc(f) + '">' + PSEsc(f ? (labels[f] || PSFieldLabel(f)) : PST("triggerFieldAny")) + "</option>").join("");
+	};
 	const fieldRow = PSEl("div", { display: "flex", gap: "6px", alignItems: "center" });
 	fieldRow.appendChild(fieldSel);
 	fieldRow.appendChild(PSSmallBtn(PST("scanFieldsBtn"), () => {
-		const all = PSFieldKeysFor(propGroup, String(assetInp.value || "").trim());
-		const opts = ["", ].concat(all);
-		fieldSel.innerHTML = opts.map((f) => '<option value="' + PSEsc(f) + '">' + PSEsc(f ? PSFieldLabel(f) : PST("triggerFieldAny")) + "</option>").join("");
+		fillFieldDefs(PSAssetFieldDefs(propGroup, String(assetInp.value || "").trim()));
 	}));
 	secProp.appendChild(PSUIEditorRow(PST("triggerField"), fieldRow));
 	const opSel = PSUISelect("any", [
@@ -9228,7 +9261,7 @@ function PSUIItemListOpen(group, cb) {
 	if (!assets.length) box.appendChild(PSEl("div", { fontSize: "12px", color: PS_TEXT_DIM, marginBottom: "8px" }, PSEsc(PST("pickItemEmpty"))));
 	for (const a of assets) {
 		const b = PSEl("button", { display: "block", width: "100%", textAlign: "left", padding: "7px 10px", marginBottom: "4px", background: "#2c3350", color: "#fff", border: "1px solid " + PS_BORDER, borderRadius: "6px", cursor: "pointer", fontSize: "12px" }, PSEsc(a.Description && typeof a.Description === "string" ? a.Description : a.Name));
-		b.addEventListener("click", () => { const fields = PSFieldKeysFor(group, a.Name); close(); cb(a.Name, fields); });
+		b.addEventListener("click", () => { close(); cb(a.Name, PSAssetFieldDefs(group, a.Name)); });
 		box.appendChild(b);
 	}
 	
@@ -9240,7 +9273,7 @@ function PSUIItemListOpen(group, cb) {
 		const nm = String(manualInp.value || "").trim();
 		if (!nm) return;
 		close();
-		cb(nm, PSFieldKeysFor(group, nm));
+		cb(nm, PSAssetFieldDefs(group, nm));
 	}));
 	box.appendChild(manualRow);
 	
@@ -9263,7 +9296,7 @@ function PSUIItemListOpen(group, cb) {
 		box.appendChild(PSEl("div", { fontSize: "12px", color: "#8fd3ff", margin: "8px 0 4px" }, PSEsc(PST("pickItemWorn"))));
 		for (const nm of extras) {
 			const b = PSEl("button", { display: "block", width: "100%", textAlign: "left", padding: "7px 10px", marginBottom: "4px", background: "#2c3350", color: "#fff", border: "1px solid " + PS_BORDER, borderRadius: "6px", cursor: "pointer", fontSize: "13px" }, PSEsc(nm));
-			b.addEventListener("click", () => { close(); cb(nm, PSFieldKeysFor(group, nm)); });
+			b.addEventListener("click", () => { close(); cb(nm, PSAssetFieldDefs(group, nm)); });
 			box.appendChild(b);
 		}
 	}
@@ -13975,7 +14008,7 @@ if (typeof module !== "undefined" && module.exports) {
 		PSScheduleItemCheck, PSItemCheckPending: () => !!PSItemCheckTimer, PSItemEvent,
 		PSWatchAll, PSWatchCharacter, PSInitTriggers, PSTriggerMatches, PSItemSnaps,
 		PSCallExitsOf, PSCallBranchFor, PSRunCount: () => PSRuns.size, PSItemResumeAll, PSVarGet, PSVarSet, PSVarApply, PSReadableVarNames, PSNextZ, PSRaiseWin,
-		PSUIConnect, PSUIDisconnect, PSAssetFieldsOf, PSScanScriptLinks, PSUIItemListOpen, PSItemFieldsOf, PSFieldLabel, PSFieldKeysFor, PSUIHistoryPush, PSUIHistoryStep, PSUIAutoLayout, PSUISelectNode, PSJudgeSummary, PSPlaceMissingNodes, PSJudgePorts, PSJudgeBranchArray, PSUISelectScript,
+		PSUIConnect, PSUIDisconnect, PSAssetFieldsOf, PSScanScriptLinks, PSUIItemListOpen, PSItemFieldsOf, PSFieldLabel, PSFieldKeysFor, PSAssetFieldDefs, PSUIHistoryPush, PSUIHistoryStep, PSUIAutoLayout, PSUISelectNode, PSJudgeSummary, PSPlaceMissingNodes, PSJudgePorts, PSJudgeBranchArray, PSUISelectScript,
 		PSAddNodeAfter,
 		PSMigrateLegacyTriggers, PSLegacyTriggerInfo, PSActEntriesFor,
 		PSDispatchTriggered, PSDurationTick, PSEntriesOf, PSEntryAdd,
