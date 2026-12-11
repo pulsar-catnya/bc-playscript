@@ -14,7 +14,7 @@ const PSErr = (...a) => console.error("[PlayScript]", ...a);
  
 const PS_SAVE_DEBOUNCE_MS = 400;
  
-const PS_VERSION = "1.14.325.1.84";   
+const PS_VERSION = "1.14.325.1.86";   
  
 let PSLastOutfitBlocked = [];
  
@@ -1658,7 +1658,7 @@ function PSUpdateNode(scriptId, nodeId, patch) {
 	if (!n || !patch || typeof patch !== "object") return false;
 	if ("type" in patch && PSTypeNames.includes(patch.type)) n.type = patch.type;
 	if ("text" in patch) n.text = String(patch.text ?? "").slice(0, PSNodeTextCap(n.type));
-	if ("delay" in patch) n.delay = PSClamp(Number(patch.delay) || 0, PS_MIN_NODE_DELAY, PS_MAX_DELAY);
+	if ("delay" in patch) { const dm = PSNodeDelayMin(n); n.delay = PSClamp(Number(patch.delay) || 0, dm, PS_MAX_DELAY); }
 	if ("enabled" in patch) n.enabled = patch.enabled !== false;
 	if ("force" in patch) n.force = !!patch.force;
 	if ("outfitTarget" in patch) n.outfitTarget = patch.outfitTarget === "self" ? "self" : "target";
@@ -2341,6 +2341,7 @@ function PSMarkRemember(it, mk) {
 
  
 function PSMarkRestore(it) {
+	return false;
 	if (typeof localStorage !== "undefined" && localStorage.getItem("PlayScriptSafeMode") === "1") return false;
 	if (!PSStore.state || !it) return false;
 	const fp = PSItemFingerprint(it);
@@ -3342,6 +3343,11 @@ let PSGateLastAt = 0;
 const PSGateLog = [];       
 const PS_MIN_SEND_GAP = 150;   
 const PS_MIN_NODE_DELAY = 0.15; 
+ 
+function PSNodeDelayMin(n) {
+	const t = n && n.type;
+	return (t === "call" || t === "judge" || t === "var") ? 0 : PS_MIN_NODE_DELAY;
+}
 
 function PSRunContext() { return PSCurrentRun || PSActive; }
 function PSRunOfScript(scriptId) { for (const A of PSRuns.values()) { if (A && A.scriptId === scriptId) return A; } return null; }
@@ -6261,6 +6267,9 @@ let PSMod = null;
 let PSMarkerSupport = false;
  
 function PSEnsureMarkerSupport() {
+	
+	
+	return;
 	if (PSMarkerSupport) return;
 	PSMarkerSupport = true;
 	try { PSRegisterPropertyData(); } catch (e) {   }
@@ -9717,68 +9726,44 @@ function PSUIAutoLayout() {
 	if (!sc) return;
 	const nodes = sc.nodes;
 	const byId = new Map(nodes.map((n) => [n.id, n]));
-	const kids = new Map();
-	const indeg = new Map(nodes.map((n) => [n.id, 0]));
-	const add = (a, b) => {
-		if (!a || !b || !byId.has(a) || !byId.has(b) || a === b) return;
-		const arr = kids.get(a) || [];
-		if (arr.indexOf(b) >= 0) return;
-		arr.push(b);
-		kids.set(a, arr);
-		indeg.set(b, (indeg.get(b) || 0) + 1);
+	 
+	const targetsOf = (n) => {
+		const out = [];
+		const add = (id) => { if (id && byId.has(id) && id !== n.id && out.indexOf(id) < 0) out.push(id); };
+		add(n.nextId); add(n.yesId); add(n.noId); add(n.elseId);
+		add(n.varGtId); add(n.varLtId); add(n.varEqId); add(n.lotteryEmptyId);
+		for (const id of (Array.isArray(n.extraIds) ? n.extraIds : [])) add(id);
+		for (const arr of [n.playerBranches, n.relationBranches, n.roomBranches, n.countBranches, n.lotteryBalls]) {
+			if (!Array.isArray(arr)) continue;
+			for (const b of arr) if (b && b.nodeId) add(b.nodeId);
+		}
+		return out;
 	};
-	for (const n of nodes) {
-		add(n.id, n.nextId); add(n.id, n.yesId); add(n.id, n.noId); add(n.id, n.elseId);
-		add(n.id, n.varGtId); add(n.id, n.varLtId); add(n.id, n.varEqId);
-	}
-	const roots = nodes.filter((n) => (indeg.get(n.id) || 0) === 0).map((n) => n.id);
-	if (!roots.length && nodes.length) roots.push(nodes[0].id);
-	const placed = new Set();
-	const levels = [];
-	const queue = roots.slice();
-	while (queue.length) {
-		const id = queue.shift();
-		if (placed.has(id)) continue;
-		placed.add(id);
-		const d = (levels.length && levels[0].depth === undefined) ? 0 : 0;
-		void d;
-		queue.push.apply(queue, kids.get(id) || []);
-	}
-	
-	const depth = new Map();
-	const order = [];
-	const q2 = roots.slice();
-	for (const r of q2) depth.set(r, 0);
-	while (q2.length) {
-		const id = q2.shift();
-		if (order.indexOf(id) >= 0) continue;
-		order.push(id);
-		const dd = depth.get(id) || 0;
-		for (const k of (kids.get(id) || [])) {
-			if (!depth.has(k)) { depth.set(k, dd + 1); q2.push(k); }
-		}
-	}
-	for (const n of nodes) {
-		if (!depth.has(n.id)) { depth.set(n.id, 0); order.push(n.id); }
-	}
-	const row = [];
-	let maxDepth = 0;
-	for (const id of order) {
-		const dd = depth.get(id) || 0;
-		if (!row[dd]) row[dd] = [];
-		if (row[dd].indexOf(id) < 0) row[dd].push(id);
-		maxDepth = Math.max(maxDepth, dd);
-	}
+	const sidesOf = (n) => targetsOf(n).filter((id) => id !== n.nextId);
 	const COL = 300, ROWH = 150, STARTX = 300, STARTY = 60;
-	for (let dd = 0; dd <= maxDepth; dd++) {
-		const list = row[dd] || [];
-		for (let i = 0; i < list.length; i++) {
-			const n = byId.get(list[i]);
-			if (!n) continue;
-			n.nx = STARTX + i * COL;
-			n.ny = STARTY + dd * ROWH;
-		}
-	}
+	const placed = new Set();
+	let maxY = STARTY;
+	 
+	const place = (id, x, y) => {
+		if (!byId.has(id) || placed.has(id)) return;
+		placed.add(id);
+		const n = byId.get(id);
+		n.nx = x;
+		n.ny = y;
+		maxY = Math.max(maxY, y);
+		const sides = sidesOf(n);
+		for (let i = 0; i < sides.length; i++) place(sides[i], x + COL * (i + 1), y);
+		if (n.nextId) place(n.nextId, x, y + ROWH);
+	};
+	
+	const starts = [];
+	for (const e of (sc.entries || [])) if (e && e.startNodeId && byId.has(e.startNodeId) && starts.indexOf(e.startNodeId) < 0) starts.push(e.startNodeId);
+	const hasIn = new Set();
+	for (const n of nodes) for (const t of targetsOf(n)) hasIn.add(t);
+	for (const n of nodes) if (!hasIn.has(n.id) && starts.indexOf(n.id) < 0) starts.push(n.id);
+	for (const n of nodes) if (starts.indexOf(n.id) < 0) starts.push(n.id);
+	starts.forEach((id, i) => place(id, STARTX + i * COL, STARTY));
+	for (const n of nodes) if (!placed.has(n.id)) { maxY += ROWH; place(n.id, STARTX, maxY); }
 	
 	(sc.entries || []).forEach((e) => {
 		const st = e.startNodeId ? byId.get(e.startNodeId) : null;
@@ -11969,11 +11954,12 @@ function PSUINodeEditor(box, sc, node) {
 		}
 		sec2.appendChild(varSec);
 	}
-	const delayInp = PSUIInput(String(Math.max(PS_MIN_NODE_DELAY, Number(node.delay) || 0)), (v) => {
-		const d = Math.max(PS_MIN_NODE_DELAY, Number(v) || 0);
+	const delayMin = PSNodeDelayMin(node);
+	const delayInp = PSUIInput(String(Math.max(delayMin, Number(node.delay) || 0)), (v) => {
+		const d = Math.max(delayMin, Number(v) || 0);
 		PSUpdateNode(sc.id, node.id, { delay: d });
 		PSUIRenderAll();
-	}, { type: "number", min: String(PS_MIN_NODE_DELAY), max: String(PS_MAX_DELAY), step: "0.05" });
+	}, { type: "number", min: String(delayMin), max: String(PS_MAX_DELAY), step: "0.05" });
 	sec2.appendChild(PSUIEditorRow(PST("nodeDelay"), delayInp));
 
 	const isLeave = node.type === "leave";
@@ -14289,7 +14275,7 @@ if (typeof module !== "undefined" && module.exports) {
 		PSWatchAll, PSWatchCharacter, PSInitTriggers, PSTriggerMatches, PSItemSnaps,
 		PSCallExitsOf, PSCallBranchFor, PSRunCount: () => PSRuns.size, PSItemResumeAll, PSVarGet, PSVarSet, PSVarApply, PSReadableVarNames, PSNextZ, PSRaiseWin,
 		PSUIConnect, PSUIDisconnect, PSAssetFieldsOf, PSScanScriptLinks, PSUIItemListOpen, PSItemFieldsOf, PSFieldLabel, PSFieldKeysFor, PSAssetFieldDefs, PSFieldValueOptions, PSPreserveItemMarker, PSRegisterPropertyData, PSItemFingerprint, PSUIHistoryPush, PSUIHistoryStep, PSUIAutoLayout, PSUISelectNode, PSJudgeSummary, PSPlaceMissingNodes, PSJudgePorts, PSJudgeBranchArray, PSUISelectScript,
-		PSAddNodeAfter,
+		PSAddNodeAfter, PSUIAutoLayout, PSNodeDelayMin, PSUISelectScript,
 		PSMigrateLegacyTriggers, PSLegacyTriggerInfo, PSActEntriesFor,
 		PSDispatchTriggered, PSDurationTick, PSEntriesOf, PSEntryAdd,
 		PSDurationReset: () => { PSDurationSince.clear(); PSDurationFired.clear(); },
