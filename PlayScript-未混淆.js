@@ -14,7 +14,7 @@ const PSErr = (...a) => console.error("[PlayScript]", ...a);
  
 const PS_SAVE_DEBOUNCE_MS = 400;
  
-const PS_VERSION = "1.14.325.1.70";   
+const PS_VERSION = "1.14.325.1.72";   
  
 let PSLastOutfitBlocked = [];
  
@@ -2815,6 +2815,28 @@ function PSApplyIncomingEvent(pkgId, ev) {
 	PSLog("收到道具事件：", pkgId, "#" + ev.seq, ev.kind);
 }
 
+const PS_FIELD_LABELS = {
+	"type.g": "档位",
+	"type.w": "窗口/盖",
+	"type.l": "腿部",
+	"type.a": "手臂",
+	"type.d": "装置/装饰",
+	"type.t": "类型/图案",
+	"type.p": "图案",
+	"type.h": "吊带/固定",
+	"type.v": "振动",
+	"prop.Intensity": "强度",
+	"prop.AutoPunish": "敏感度",
+	"prop.AutoPunishUndoTimeSetting": "自动放气时间",
+	"prop.AutoPunishUndoTime": "自动放气剩余",
+	"prop.InflateLevel": "充气等级",
+};
+function PSFieldLabel(raw) {
+	if (!raw) return "";
+	const t = PS_FIELD_LABELS[raw];
+	return t ? (raw + "（" + t + "）") : raw;
+}
+
  
 
 const PS_TRIGGER_TYPES = ["item_prop", "gag_inflate", "gag_deflate", "gag_module", "gag_sensitivity", "wear", "remove", "orgasm", "orgasm_ruined", "interact", "others_enter", "duration", "script", "keyword", "room", "player", "time", "action"];
@@ -2890,10 +2912,11 @@ function PSItemFieldsOf(it) {
 	const rec = (it.Property && typeof it.Property === "object") ? it.Property : {};
 	const tr = (rec.TypeRecord && typeof rec.TypeRecord === "object") ? rec.TypeRecord : null;
 	if (tr) for (const k of Object.keys(tr)) out["type." + k] = Number(tr[k]) || 0;
-	for (const k of ["Intensity", "AutoPunish", "AutoPunishUndoTimeSetting", "InflateLevel"]) {
+	
+	for (const k of Object.keys(rec)) {
+		if (k === "TypeRecord" || k === "LockedBy" || k === "Password") continue;
 		if (typeof rec[k] === "number") out["prop." + k] = rec[k];
 	}
-	if (typeof rec.AutoPunishUndoTime === "number") out["prop.AutoPunishUndoTime"] = rec.AutoPunishUndoTime;
 	return out;
 }
 
@@ -7007,6 +7030,7 @@ pickItemManual: "手动输入物品名（Craft / 插件）",
 pickItemManualPh: "例如 CraftGag 名字",
 pickItemUse: "使用此名字",
 pickItemWorn: "当前身穿 / 房间里出现的道具（含 Craft / 插件）",
+		scanFieldsBtn: "扫描全部字段",
 		outfitHint: "粘贴 BCX 服装代码（在 BCX 衣柜里导出的服装/物品代码，LZString 或 JSON 格式，长代码也支持）；演出时应用到目标角色；应用走游戏权限校验",
 		outfitTargetLabel: "应用目标",
 		outfitTargetSelf: "对自己",
@@ -7612,6 +7636,7 @@ pickItemManual: "Type item name (craft/plugin)",
 pickItemManualPh: "e.g. craft gag name",
 pickItemUse: "Use this name",
 pickItemWorn: "Worn / present items (incl. craft/plugin)",
+		scanFieldsBtn: "Scan all fields",
 		outfitHint: "Paste a BCX clothing code (exported from the BCX wardrobe, LZString or JSON format); applied to the target at play time with game permission checks",
 		outfitTargetLabel: "Apply to",
 		outfitTargetSelf: "Self",
@@ -8790,6 +8815,31 @@ function PSTriggerLabel(t) {
 }
 
  
+function PSFieldKeysFor(group, name) {
+	const set = new Set();
+	const add = (arr) => { for (const f of (arr || [])) if (f) set.add(f); };
+	add(["type.g"]);
+	add(PSAssetFieldsOf(group, name));
+	try {
+		const G = (typeof AssetGroupGet === "function") ? AssetGroupGet("Female3DCG", group) : null;
+		const list = (G && Array.isArray(G.Asset)) ? G.Asset : [];
+		for (const a of list) if (a && a.Name) add(PSAssetFieldsOf(group, a.Name));
+	} catch (e) {   }
+	const scanC = (C) => {
+		if (!C || !Array.isArray(C.Appearance)) return;
+		for (const it of C.Appearance) {
+			if (!it || !it.Asset || !it.Asset.Group || it.Asset.Group.Name !== group) continue;
+			if (name && it.Asset.Name !== name) continue;
+			add(Object.keys(PSItemFieldsOf(it)));
+		}
+	};
+	try { scanC(typeof Player !== "undefined" ? Player : null); } catch (e) {   }
+	try { for (const C of (typeof Character !== "undefined" && Array.isArray(Character) ? Character : [])) scanC(C); } catch (e) {   }
+	try { for (const C of (typeof ChatRoomCharacter !== "undefined" && Array.isArray(ChatRoomCharacter) ? ChatRoomCharacter : [])) scanC(C); } catch (e) {   }
+	return Array.from(set).sort();
+}
+
+ 
 function PSUITriggerDialog(sc, entryId, editIndex) {
 	if (!sc) return;
 	const en = entryId ? (Array.isArray(sc.entries) ? sc.entries.find((e) => e.id === entryId) : null) : null;
@@ -8832,6 +8882,7 @@ function PSUITriggerDialog(sc, entryId, editIndex) {
 
 	 
 	const secProp = mk("prop");
+	let propGroup = "ItemArms";
 	const assetInp = PSUIInput("", () => {}, { placeholder: PST("triggerAsset") });
 	const assetRow = PSEl("div", { display: "flex", gap: "6px", alignItems: "center" });
 	assetRow.appendChild(assetInp);
@@ -8839,15 +8890,24 @@ function PSUITriggerDialog(sc, entryId, editIndex) {
 		PSUIActWinOpen((group) => {
 			PSUIItemListOpen(group, (name, fields) => {
 				assetInp.value = name;
-				const opts = ["", ].concat(fields.length ? fields : ["type.g", "prop.AutoPunish", "prop.AutoPunishUndoTime"]);
-				fieldSel.innerHTML = opts.map((f) => '<option value="' + PSEsc(f) + '">' + PSEsc(f || PST("triggerFieldAny")) + "</option>").join("");
+				propGroup = group;
+				const all = (fields && fields.length) ? fields : PSFieldKeysFor(group, name);
+				const opts = ["", ].concat(all);
+				fieldSel.innerHTML = opts.map((f) => '<option value="' + PSEsc(f) + '">' + PSEsc(f ? PSFieldLabel(f) : PST("triggerFieldAny")) + "</option>").join("");
 			});
 		});
 	});
 	assetRow.appendChild(assetBtn);
 	secProp.appendChild(PSUIEditorRow(PST("triggerAsset"), assetRow));
 	const fieldSel = PSUISelect("", [""].map((f) => '<option value="">' + PSEsc(PST("triggerFieldAny")) + "</option>").join(""), () => {});
-	secProp.appendChild(PSUIEditorRow(PST("triggerField"), fieldSel));
+	const fieldRow = PSEl("div", { display: "flex", gap: "6px", alignItems: "center" });
+	fieldRow.appendChild(fieldSel);
+	fieldRow.appendChild(PSSmallBtn(PST("scanFieldsBtn"), () => {
+		const all = PSFieldKeysFor(propGroup, String(assetInp.value || "").trim());
+		const opts = ["", ].concat(all);
+		fieldSel.innerHTML = opts.map((f) => '<option value="' + PSEsc(f) + '">' + PSEsc(f ? PSFieldLabel(f) : PST("triggerFieldAny")) + "</option>").join("");
+	}));
+	secProp.appendChild(PSUIEditorRow(PST("triggerField"), fieldRow));
 	const opSel = PSUISelect("any", [
 		'<option value="any">' + PSEsc(PST("trigOpAny")) + "</option>",
 		'<option value="increase">' + PSEsc(PST("trigOpIncrease")) + "</option>",
@@ -9027,7 +9087,7 @@ function PSUITriggerDialog(sc, entryId, editIndex) {
 		if (existing.type === "script") scriptSel.value = existing.scriptId || "";
 		if (existing.type === "item_prop") {
 			assetInp.value = existing.asset || "";
-			if (existing.field) { fieldSel.innerHTML = '<option value="' + PSEsc(existing.field) + '">' + PSEsc(existing.field) + "</option>"; fieldSel.value = existing.field; }
+			if (existing.field) { fieldSel.innerHTML = '<option value="' + PSEsc(existing.field) + '">' + PSEsc(PSFieldLabel(existing.field)) + "</option>"; fieldSel.value = existing.field; }
 			opSel.value = existing.op || "any";
 			if (existing.from !== undefined) fromInp.value = String(existing.from);
 			if (existing.to !== undefined) toInp.value = String(existing.to);
@@ -9095,6 +9155,21 @@ function PSAssetFieldsOf(group, name) {
 	try {
 		const out = ["type.g"];
 		const a = (typeof AssetGet === "function") ? AssetGet("Female3DCG", group, name) : null;
+		
+		if (a && Array.isArray(a.Layer)) {
+			for (const layer of a.Layer) {
+				if (!layer || typeof layer !== "object") continue;
+				if (Array.isArray(layer.CreateLayerTypes)) {
+					for (const k of layer.CreateLayerTypes) if (k && out.indexOf("type." + k) < 0) out.push("type." + k);
+				}
+				if (layer.AllowTypes && typeof layer.AllowTypes === "object") {
+					for (const k of Object.keys(layer.AllowTypes)) if (k && out.indexOf("type." + k) < 0) out.push("type." + k);
+				}
+			}
+		}
+		if (a && Array.isArray(a.Modules)) {
+			for (const mod of a.Modules) if (mod && mod.Key && out.indexOf("type." + mod.Key) < 0) out.push("type." + mod.Key);
+		}
 		if (a && Array.isArray(a.Property)) {
 			for (const p of a.Property) {
 				const nm = (p && (p.Name || p)) ? String(p.Name || p) : "";
@@ -9153,7 +9228,7 @@ function PSUIItemListOpen(group, cb) {
 	if (!assets.length) box.appendChild(PSEl("div", { fontSize: "12px", color: PS_TEXT_DIM, marginBottom: "8px" }, PSEsc(PST("pickItemEmpty"))));
 	for (const a of assets) {
 		const b = PSEl("button", { display: "block", width: "100%", textAlign: "left", padding: "7px 10px", marginBottom: "4px", background: "#2c3350", color: "#fff", border: "1px solid " + PS_BORDER, borderRadius: "6px", cursor: "pointer", fontSize: "12px" }, PSEsc(a.Description && typeof a.Description === "string" ? a.Description : a.Name));
-		b.addEventListener("click", () => { const fields = PSAssetFieldsOf(group, a.Name); close(); cb(a.Name, fields); });
+		b.addEventListener("click", () => { const fields = PSFieldKeysFor(group, a.Name); close(); cb(a.Name, fields); });
 		box.appendChild(b);
 	}
 	
@@ -9165,7 +9240,7 @@ function PSUIItemListOpen(group, cb) {
 		const nm = String(manualInp.value || "").trim();
 		if (!nm) return;
 		close();
-		cb(nm, PSAssetFieldsOf(group, nm));
+		cb(nm, PSFieldKeysFor(group, nm));
 	}));
 	box.appendChild(manualRow);
 	
@@ -9188,7 +9263,7 @@ function PSUIItemListOpen(group, cb) {
 		box.appendChild(PSEl("div", { fontSize: "12px", color: "#8fd3ff", margin: "8px 0 4px" }, PSEsc(PST("pickItemWorn"))));
 		for (const nm of extras) {
 			const b = PSEl("button", { display: "block", width: "100%", textAlign: "left", padding: "7px 10px", marginBottom: "4px", background: "#2c3350", color: "#fff", border: "1px solid " + PS_BORDER, borderRadius: "6px", cursor: "pointer", fontSize: "13px" }, PSEsc(nm));
-			b.addEventListener("click", () => { close(); cb(nm, PSAssetFieldsOf(group, nm)); });
+			b.addEventListener("click", () => { close(); cb(nm, PSFieldKeysFor(group, nm)); });
 			box.appendChild(b);
 		}
 	}
@@ -13900,7 +13975,7 @@ if (typeof module !== "undefined" && module.exports) {
 		PSScheduleItemCheck, PSItemCheckPending: () => !!PSItemCheckTimer, PSItemEvent,
 		PSWatchAll, PSWatchCharacter, PSInitTriggers, PSTriggerMatches, PSItemSnaps,
 		PSCallExitsOf, PSCallBranchFor, PSRunCount: () => PSRuns.size, PSItemResumeAll, PSVarGet, PSVarSet, PSVarApply, PSReadableVarNames, PSNextZ, PSRaiseWin,
-		PSUIConnect, PSUIDisconnect, PSAssetFieldsOf, PSScanScriptLinks, PSUIItemListOpen, PSUIHistoryPush, PSUIHistoryStep, PSUIAutoLayout, PSUISelectNode, PSJudgeSummary, PSPlaceMissingNodes, PSJudgePorts, PSJudgeBranchArray, PSUISelectScript,
+		PSUIConnect, PSUIDisconnect, PSAssetFieldsOf, PSScanScriptLinks, PSUIItemListOpen, PSItemFieldsOf, PSFieldLabel, PSFieldKeysFor, PSUIHistoryPush, PSUIHistoryStep, PSUIAutoLayout, PSUISelectNode, PSJudgeSummary, PSPlaceMissingNodes, PSJudgePorts, PSJudgeBranchArray, PSUISelectScript,
 		PSAddNodeAfter,
 		PSMigrateLegacyTriggers, PSLegacyTriggerInfo, PSActEntriesFor,
 		PSDispatchTriggered, PSDurationTick, PSEntriesOf, PSEntryAdd,
