@@ -14,7 +14,7 @@ const PSErr = (...a) => console.error("[PlayScript]", ...a);
  
 const PS_SAVE_DEBOUNCE_MS = 400;
  
-const PS_VERSION = "1.14.325.1.66";   
+const PS_VERSION = "1.14.325.1.67";   
  
 let PSLastOutfitBlocked = [];
  
@@ -11647,6 +11647,9 @@ function PSUINodeEditor(box, sc, node) {
 		}
 	} else if (isJudge) {
 		PSUIJudgeEditor(sec2, sc, node);
+	} else if (node.type === "call" || node.type === "var") {
+		
+		PSUI.textareaEl = null;
 	} else {
 		const ta = document.createElement("textarea");
 		ta.rows = 4;
