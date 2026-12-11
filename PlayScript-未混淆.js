@@ -14,7 +14,7 @@ const PSErr = (...a) => console.error("[PlayScript]", ...a);
  
 const PS_SAVE_DEBOUNCE_MS = 400;
  
-const PS_VERSION = "1.14.325.1.69";   
+const PS_VERSION = "1.14.325.1.70";   
  
 let PSLastOutfitBlocked = [];
  
@@ -6895,7 +6895,7 @@ legacyEntryName: "旧版事件",
 trigRoom: "进房",
 trigPlayer: "见到玩家",
 trigTime: "时间段",
-trigAction: "动作面板",
+trigAction: "动作面板(在互动面板新增动作)",
 legacyPromptBody: "这个剧本用的是旧版触发设置。\n迁移后，关键词、进房、见到玩家、时间、高潮、互动、动作面板都会变成新版触发入口（独立的并行演出链），旧开关会关闭以避免重复触发。",
 legacyPromptMappable: "可迁移触发：{0} 条（关键词 / 进房 / 见到玩家 / 时间 / 高潮 / 互动 / 动作面板）",
 		trigKeywordText: "关键词（keyword）",
@@ -6946,7 +6946,7 @@ varPlaceholderNone: "（选择变量）",
 		judgeConnectByPorts: "分支连接请在画布上拖动底部的端口。",
 		trigOrgasm: "高潮触发",
 trigOrgasmRuined: "拒绝高潮触发",
-trigInteract: "互动触发",
+trigInteract: "互动触发(BC原版动作/插件自带动作)",
 trigTimeAdd: "添加时间段",
 timeRuleTzPh: "local / UTC+8 / Asia/Shanghai",
 interactTargetLabel: "谁对谁",
@@ -7002,6 +7002,11 @@ varCalcMaxLabel: "随机最大值",
 varCalcRangeValue: "手动输入",
 varCalcRangeVar: "用变量",
 		trigOthersEnter: "别人进入房间",
+		durationAssetHint: "留空 = 身上任意道具；可手填 Craft / 插件道具名",
+pickItemManual: "手动输入物品名（Craft / 插件）",
+pickItemManualPh: "例如 CraftGag 名字",
+pickItemUse: "使用此名字",
+pickItemWorn: "当前身穿 / 房间里出现的道具（含 Craft / 插件）",
 		outfitHint: "粘贴 BCX 服装代码（在 BCX 衣柜里导出的服装/物品代码，LZString 或 JSON 格式，长代码也支持）；演出时应用到目标角色；应用走游戏权限校验",
 		outfitTargetLabel: "应用目标",
 		outfitTargetSelf: "对自己",
@@ -7602,6 +7607,11 @@ varCalcMaxLabel: "Random max",
 varCalcRangeValue: "Manual",
 varCalcRangeVar: "Variable",
 		trigOthersEnter: "Someone enters the room",
+		durationAssetHint: "Empty = any worn item; craft/plugin names allowed",
+pickItemManual: "Type item name (craft/plugin)",
+pickItemManualPh: "e.g. craft gag name",
+pickItemUse: "Use this name",
+pickItemWorn: "Worn / present items (incl. craft/plugin)",
 		outfitHint: "Paste a BCX clothing code (exported from the BCX wardrobe, LZString or JSON format); applied to the target at play time with game permission checks",
 		outfitTargetLabel: "Apply to",
 		outfitTargetSelf: "Self",
@@ -8852,6 +8862,17 @@ function PSUITriggerDialog(sc, entryId, editIndex) {
 
 	 
 	const secMin = mk("min");
+	const durAssetInp = PSUIInput("", () => {}, { placeholder: PST("triggerAsset") });
+	const durAssetRow = PSEl("div", { display: "flex", gap: "6px", alignItems: "center" });
+	durAssetRow.appendChild(durAssetInp);
+	const durAssetBtn = PSSmallBtn(PST("pickItem"), () => {
+		PSUIActWinOpen((group) => {
+			PSUIItemListOpen(group, (name) => { durAssetInp.value = name; });
+		});
+	});
+	durAssetRow.appendChild(durAssetBtn);
+	secMin.appendChild(PSUIEditorRow(PST("triggerAsset"), durAssetRow));
+	secMin.appendChild(PSEl("div", { fontSize: "11px", color: PS_TEXT_DIM, lineHeight: "1.5", margin: "-2px 0 4px" }, PSEsc(PST("durationAssetHint"))));
 	const minInp = PSUIInput("", () => {}, { type: "number" });
 	secMin.appendChild(PSUIEditorRow(PST("triggerMin"), minInp));
 
@@ -9002,7 +9023,7 @@ function PSUITriggerDialog(sc, entryId, editIndex) {
 		if (existing.cooldown) trigCdInp.value = String(existing.cooldown);
 		if (existing.type === "interact") { intTargetSel.value = existing.target || "self"; intActions.length = 0; for (const a of (Array.isArray(existing.actions) ? existing.actions : [])) intActions.push(a); renderIntChips(); }
 		if (existing.type === "action") { actNameInp.value = existing.name || ""; actGroup = existing.group || "any"; actGroupChip.textContent = PSActGroupLabel(actGroup); actTargetSel.value = existing.target || "others"; }
-		if (existing.type === "duration") minInp.value = String(existing.min || 0);
+		if (existing.type === "duration") { minInp.value = String(existing.min || 0); durAssetInp.value = existing.asset || ""; }
 		if (existing.type === "script") scriptSel.value = existing.scriptId || "";
 		if (existing.type === "item_prop") {
 			assetInp.value = existing.asset || "";
@@ -9029,7 +9050,11 @@ function PSUITriggerDialog(sc, entryId, editIndex) {
 			if (String(fromInp.value || "") !== "") t.from = Number(fromInp.value) || 0;
 			if (String(toInp.value || "") !== "") t.to = Number(toInp.value) || 0;
 		}
-		if (typeSel.value === "duration") t.min = Math.max(0, Math.floor(Number(minInp.value) || 0));
+		if (typeSel.value === "duration") {
+			t.min = Math.max(0, Math.floor(Number(minInp.value) || 0));
+			const da = String(durAssetInp.value || "").trim();
+			if (da) t.asset = da.slice(0, 64);
+		}
 		if (typeSel.value === "script" && scriptSel.value) t.scriptId = scriptSel.value;
 		if (typeSel.value === "keyword") { t.text = String(kwInp.value || "").slice(0, 32); t.mode = kwModeSel.value === "exact" ? "exact" : "contains"; t.who = kwWhoSel.value || "self"; if (kwCaseCb.checked) t.case = true; }
 		if (typeSel.value === "player") { t.ids = String(idsInp.value || "").split(/[^0-9]+/).map((x) => parseInt(x, 10)).filter((n) => Number.isInteger(n) && n > 0).slice(0, 50); }
@@ -9130,6 +9155,42 @@ function PSUIItemListOpen(group, cb) {
 		const b = PSEl("button", { display: "block", width: "100%", textAlign: "left", padding: "7px 10px", marginBottom: "4px", background: "#2c3350", color: "#fff", border: "1px solid " + PS_BORDER, borderRadius: "6px", cursor: "pointer", fontSize: "12px" }, PSEsc(a.Description && typeof a.Description === "string" ? a.Description : a.Name));
 		b.addEventListener("click", () => { const fields = PSAssetFieldsOf(group, a.Name); close(); cb(a.Name, fields); });
 		box.appendChild(b);
+	}
+	
+	const manualRow = PSEl("div", { display: "flex", gap: "6px", alignItems: "center", margin: "10px 0 6px" });
+	const manualInp = PSUIInput("", () => {}, { placeholder: PST("pickItemManualPh") });
+	manualRow.appendChild(PSEl("span", { fontSize: "12px", color: PS_TEXT_DIM }, PSEsc(PST("pickItemManual"))));
+	manualRow.appendChild(manualInp);
+	manualRow.appendChild(PSSmallBtn(PST("pickItemUse"), () => {
+		const nm = String(manualInp.value || "").trim();
+		if (!nm) return;
+		close();
+		cb(nm, PSAssetFieldsOf(group, nm));
+	}));
+	box.appendChild(manualRow);
+	
+	const seen = new Set(assets.map((a) => a.Name));
+	const extras = [];
+	const collect = (C) => {
+		if (!C || !Array.isArray(C.Appearance)) return;
+		for (const it of C.Appearance) {
+			if (!it || !it.Asset || !it.Asset.Group || it.Asset.Group.Name !== group) continue;
+			const nm = it.Asset.Name;
+			if (!nm || seen.has(nm)) continue;
+			seen.add(nm);
+			extras.push(nm);
+		}
+	};
+	try { collect(typeof Player !== "undefined" ? Player : null); } catch (e) {   }
+	try { for (const C of (typeof Character !== "undefined" && Array.isArray(Character) ? Character : [])) collect(C); } catch (e) {   }
+	try { for (const C of (typeof ChatRoomCharacter !== "undefined" && Array.isArray(ChatRoomCharacter) ? ChatRoomCharacter : [])) collect(C); } catch (e) {   }
+	if (extras.length) {
+		box.appendChild(PSEl("div", { fontSize: "12px", color: "#8fd3ff", margin: "8px 0 4px" }, PSEsc(PST("pickItemWorn"))));
+		for (const nm of extras) {
+			const b = PSEl("button", { display: "block", width: "100%", textAlign: "left", padding: "7px 10px", marginBottom: "4px", background: "#2c3350", color: "#fff", border: "1px solid " + PS_BORDER, borderRadius: "6px", cursor: "pointer", fontSize: "13px" }, PSEsc(nm));
+			b.addEventListener("click", () => { close(); cb(nm, PSAssetFieldsOf(group, nm)); });
+			box.appendChild(b);
+		}
 	}
 	const cancel = PSEl("button", { padding: "8px 12px", background: "#3a4257", color: "#fff", border: "0", borderRadius: "8px", cursor: "pointer", marginTop: "6px" }, PSEsc(PST("cancelBtn")));
 	cancel.addEventListener("click", close);
@@ -13839,7 +13900,7 @@ if (typeof module !== "undefined" && module.exports) {
 		PSScheduleItemCheck, PSItemCheckPending: () => !!PSItemCheckTimer, PSItemEvent,
 		PSWatchAll, PSWatchCharacter, PSInitTriggers, PSTriggerMatches, PSItemSnaps,
 		PSCallExitsOf, PSCallBranchFor, PSRunCount: () => PSRuns.size, PSItemResumeAll, PSVarGet, PSVarSet, PSVarApply, PSReadableVarNames, PSNextZ, PSRaiseWin,
-		PSUIConnect, PSUIDisconnect, PSAssetFieldsOf, PSScanScriptLinks, PSUIHistoryPush, PSUIHistoryStep, PSUIAutoLayout, PSUISelectNode, PSJudgeSummary, PSPlaceMissingNodes, PSJudgePorts, PSJudgeBranchArray, PSUISelectScript,
+		PSUIConnect, PSUIDisconnect, PSAssetFieldsOf, PSScanScriptLinks, PSUIItemListOpen, PSUIHistoryPush, PSUIHistoryStep, PSUIAutoLayout, PSUISelectNode, PSJudgeSummary, PSPlaceMissingNodes, PSJudgePorts, PSJudgeBranchArray, PSUISelectScript,
 		PSAddNodeAfter,
 		PSMigrateLegacyTriggers, PSLegacyTriggerInfo, PSActEntriesFor,
 		PSDispatchTriggered, PSDurationTick, PSEntriesOf, PSEntryAdd,
