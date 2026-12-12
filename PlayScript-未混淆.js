@@ -14,7 +14,7 @@ const PSErr = (...a) => console.error("[PlayScript]", ...a);
  
 const PS_SAVE_DEBOUNCE_MS = 400;
  
-const PS_VERSION = "1.14.325.1.102";   
+const PS_VERSION = "1.14.325.1.103";   
  
 let PSLastOutfitBlocked = [];
  
@@ -6893,39 +6893,54 @@ function PSInstallHooks(mod) {
 	
 	
 	
+	
+	const PSInteractLastAt = {};
+	function PSInteractDispatch(S, C, actName, group) {
+		if (!PSStore.state || !PSCanSend()) return;
+		if (!S || !C || !actName || !group) return;
+		const me = (typeof Player !== "undefined" && Player && Number.isInteger(Player.MemberNumber)) ? Player.MemberNumber : null;
+		if (!me) return;
+		const sIsPlayer = !!(S && typeof S.IsPlayer === "function" && S.IsPlayer());
+		const cIsPlayer = !!(C && typeof C.IsPlayer === "function" && C.IsPlayer());
+		const sNum = (S && Number.isInteger(S.MemberNumber)) ? S.MemberNumber : null;
+		const cNum = (C && Number.isInteger(C.MemberNumber)) ? C.MemberNumber : null;
+		let target = null, other = null;
+		if (cIsPlayer && sNum === me && cNum === me) { target = "self"; other = me; }
+		else if (cIsPlayer && cNum === me && sNum !== null && sNum !== me) { target = "self"; other = sNum; }
+		else if (sIsPlayer && sNum === me && cIsPlayer && cNum !== null && cNum !== me) { target = "others"; other = cNum; }
+		if (!target) return;
+		if (target === "self" && S && typeof S.IsNpc === "function" && S.IsNpc()) return;
+		const key = String(sNum) + ":" + String(cNum) + ":" + group + ":" + actName;
+		const now = PSNow();
+		if (PSInteractLastAt[key] && now - PSInteractLastAt[key] < 200) return;
+		PSInteractLastAt[key] = now;
+		PSLog("互动事件：", group, actName, "target=" + target, "other=" + other);
+		PSCounterRecordInteract(group, actName);
+		PSDispatchTriggered({ type: "interact", char: (target === "self" ? other : me), data: { action: actName, group: group, from: (target === "self" ? other : me), target: target, other: other } });
+		if (target === "self" && other !== me) {
+			for (const sc of PSStore.state.scripts) {
+				if (sc.enabled === false || !sc.interactTrigger) continue;
+				if (!PSInteractHas(sc, group, actName)) continue;
+				PSLog("互动触发：", sc.name, "#" + (other != null ? other : "?"), actName, "@" + group);
+				PSFire(sc.id, { senderNum: me, targetNum: other });
+			}
+		}
+	}
+
 	PSHookWhen(mod, "ActivityEffect", 10, (args, next) => {
 		const res = next(args);
 		safe(() => {
 			const S = args[0], C = args[1], A = args[2], Z = args[3];
-			if (!PSStore.state) return;
-			if (!PSCanSend()) return;
-			const me = (typeof Player !== "undefined" && Player && Number.isInteger(Player.MemberNumber)) ? Player.MemberNumber : null;
-			if (!me) return;
-			const sIsPlayer = !!(S && typeof S.IsPlayer === "function" && S.IsPlayer());
-			const cIsPlayer = !!(C && typeof C.IsPlayer === "function" && C.IsPlayer());
-			const sNum = (S && Number.isInteger(S.MemberNumber)) ? S.MemberNumber : null;
-			const cNum = (C && Number.isInteger(C.MemberNumber)) ? C.MemberNumber : null;
-			let target = null, other = null;
-			if (cIsPlayer && sNum === me && cNum === me) { target = "self"; other = me; }   
-			else if (cIsPlayer && cNum === me && sNum !== null && sNum !== me) { target = "self"; other = sNum; }
-			else if (sIsPlayer && sNum === me && cIsPlayer && cNum !== null && cNum !== me) { target = "others"; other = cNum; }
-			if (!target) return;
-			if (target === "self" && S && typeof S.IsNpc === "function" && S.IsNpc()) return;   
-			const actName = (A && typeof A === "object") ? (A.Name || "") : String(A || "");
-			const group = PSActBaseGroup(String(Z || ""));
-			if (!actName || !group) return;
-			PSLog("互动事件：", group, actName, "target=" + target, "other=" + other);
-			PSCounterRecordInteract(group, actName);
-			PSDispatchTriggered({ type: "interact", char: (target === "self" ? other : me), data: { action: actName, group: group, from: (target === "self" ? other : me), target: target, other: other } });
-			
-			if (target === "self" && other !== me) {
-				for (const sc of PSStore.state.scripts) {
-					if (sc.enabled === false || !sc.interactTrigger) continue;
-					if (!PSInteractHas(sc, group, actName)) continue;
-					PSLog("互动触发：", sc.name, "#" + (other != null ? other : "?"), actName, "@" + group);
-					PSFire(sc.id, { senderNum: me, targetNum: other });   
-				}
-			}
+			PSInteractDispatch(S, C, (A && typeof A === "object") ? (A.Name || "") : String(A || ""), PSActBaseGroup(String(Z || "")));
+		})();
+		return res;
+	});
+	PSHookWhen(mod, "ActivityRun", 10, (args, next) => {
+		const res = next(args);
+		safe(() => {
+			const S = args[0], C = args[1], G = args[2], IA = args[3];
+			const act = (IA && IA.Activity && IA.Activity.Name) ? IA.Activity.Name : "";
+			PSInteractDispatch(S, C, act, PSActBaseGroup(String((G && G.Name) || "")));
 		})();
 		return res;
 	});
@@ -14764,7 +14779,7 @@ if (typeof module !== "undefined" && module.exports) {
 		PSUIConnect, PSUIDisconnect, PSAssetFieldsOf, PSAssetsOfGroup, PSVariantGroupsOf, PSAssetGroupName, PSScanScriptLinks, PSUIItemListOpen, PSItemFieldsOf, PSFieldLabel, PSFieldKeysFor, PSAssetFieldDefs, PSFieldValueOptions, PSPreserveItemMarker, PSRegisterPropertyData, PSItemFingerprint, PSUIHistoryPush, PSUIHistoryStep, PSUIAutoLayout, PSUISelectNode, PSJudgeSummary, PSPlaceMissingNodes, PSJudgePorts, PSJudgeBranchArray, PSUISelectScript,
 		PSAddNodeAfter, PSUIAutoLayout, PSNodeDelayMin, PSUISelectScript,
 		PSMigrateLegacyTriggers, PSLegacyTriggerInfo, PSActEntriesFor,
-		PSDispatchTriggered, PSDurationTick, PSEntriesOf, PSEntryAdd,
+		PSDispatchTriggered, PSDurationTick, PSEntriesOf, PSEntryAdd, PSEntrySetTriggers,
 		PSDurationReset: () => { PSDurationSince.clear(); PSDurationFired.clear(); },
 		PSPropOf, PSPropWrite, PSPropHeal, PSItemScan, PSPkgProbe, PSProbeRoom, PSProbeDelegated, PSBindItem, PSBindingGet, PSItemSpecsFor, PSCharCarriesPkg, PSFindBoundTarget, PSFindRoomItem, PSFindSelfItem, PSPkgAbortRuns,
 		PS_PKG_EMBED_MAX, PS_PROP_MAX_BYTES, PS_ITEM_GAP_MS, PSDelegatedMap: () => PSDelegated,
