@@ -14,7 +14,7 @@ const PSErr = (...a) => console.error("[PlayScript]", ...a);
  
 const PS_SAVE_DEBOUNCE_MS = 400;
  
-const PS_VERSION = "1.14.325.1.101";   
+const PS_VERSION = "1.14.325.1.102";   
  
 let PSLastOutfitBlocked = [];
  
@@ -6906,17 +6906,19 @@ function PSInstallHooks(mod) {
 			const sNum = (S && Number.isInteger(S.MemberNumber)) ? S.MemberNumber : null;
 			const cNum = (C && Number.isInteger(C.MemberNumber)) ? C.MemberNumber : null;
 			let target = null, other = null;
-			if (cIsPlayer && cNum === me && sNum !== null && sNum !== me) { target = "self"; other = sNum; }
+			if (cIsPlayer && sNum === me && cNum === me) { target = "self"; other = me; }   
+			else if (cIsPlayer && cNum === me && sNum !== null && sNum !== me) { target = "self"; other = sNum; }
 			else if (sIsPlayer && sNum === me && cIsPlayer && cNum !== null && cNum !== me) { target = "others"; other = cNum; }
 			if (!target) return;
 			if (target === "self" && S && typeof S.IsNpc === "function" && S.IsNpc()) return;   
 			const actName = (A && typeof A === "object") ? (A.Name || "") : String(A || "");
 			const group = PSActBaseGroup(String(Z || ""));
 			if (!actName || !group) return;
+			PSLog("互动事件：", group, actName, "target=" + target, "other=" + other);
 			PSCounterRecordInteract(group, actName);
 			PSDispatchTriggered({ type: "interact", char: (target === "self" ? other : me), data: { action: actName, group: group, from: (target === "self" ? other : me), target: target, other: other } });
 			
-			if (target === "self") {
+			if (target === "self" && other !== me) {
 				for (const sc of PSStore.state.scripts) {
 					if (sc.enabled === false || !sc.interactTrigger) continue;
 					if (!PSInteractHas(sc, group, actName)) continue;
