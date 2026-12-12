@@ -14,7 +14,7 @@ const PSErr = (...a) => console.error("[PlayScript]", ...a);
  
 const PS_SAVE_DEBOUNCE_MS = 400;
  
-const PS_VERSION = "1.14.325.1.103";   
+const PS_VERSION = "1.14.325.1.124";   
  
 let PSLastOutfitBlocked = [];
  
@@ -1477,6 +1477,7 @@ function PSUpdateScript(id, patch) {
 		ey: Number.isFinite(Number(e.ey)) ? Number(e.ey) : null,
 		triggers: PSInitTriggers(e.triggers),
 	})).slice(0, 12) : [];
+	if ("itemBind" in patch || "itemNoItem" in patch) { try { PSScheduleItemCheck(0); } catch (e) {   } }
 	PSStore.requestSave();
 	return true;
 }
@@ -2101,6 +2102,28 @@ function PSRemapScriptIds(sc, prefix) {
 }
 
  
+ 
+function PSPkgForItem(it) {
+	if (!it || !it.Asset || !it.Asset.Group) return null;
+	const fp = (typeof PSItemFingerprint === "function") ? PSItemFingerprint(it) : "";
+	if (fp && PSStore.state && PSStore.state.itemMarks && PSStore.state.itemMarks[fp]) {
+		const pkg = PSStore.state.itemMarks[fp].pkg;
+		if (pkg) return pkg;
+	}
+	const g = it.Asset.Group.Name, a = it.Asset.Name;
+	const c = String((it.Craft && it.Craft.Name) || "");
+	const by = Number((it.Craft && it.Craft.MemberNumber) || 0);
+	for (const rec of (typeof PSPackages === "function" ? PSPackages() : [])) {
+		for (const s of (rec.items || [])) {
+			if (s.group !== g || String(s.assetName || "") !== a) continue;
+			if (s.craft && String(s.craft) !== c) continue;
+			if (s.by && Number(s.by) > 0 && Number(s.by) !== by) continue;
+			return rec.pkgId;
+		}
+	}
+	return null;
+}
+
 function PSPkgFromScript(scriptId, items) {
 	const sc = PSFindScript(scriptId);
 	if (!sc) return { ok: false, error: "noscript" };
@@ -2190,6 +2213,7 @@ function PSPkgInstall(body, owner, hash) {
 	
 	for (const spec of rec.items) {
 		if (spec && spec.fp) PSStore.state.itemMarks[spec.fp] = { pkg: rec.pkgId, sid: rec.sid, o: rec.owner, at: PSNow() };
+	try { PSWatchCharacter(Player); } catch (e) {   }
 	}
 	PSStore.requestSave();
 	PSLog("剧本包已安装：", rec.name, "来自 #" + owner, "剧本 " + ids.length + " 个");
@@ -2457,7 +2481,7 @@ function PSPkgOwnerCarries(rec) {
  
 function PSPkgAbortRuns(pkgId) {
 	for (const A of Array.from(PSRuns.values())) {
-		if (A.pkgId === pkgId) PSAbortRun(A, true, "pkg-paused");
+		if (A.pkgId === pkgId && !A.pkgPauseImmune) PSAbortRun(A, true, "pkg-paused");
 	}
 }
 
@@ -2468,7 +2492,7 @@ function PSScheduleItemCheck(delayMs) {
 		PSItemCheckTimer = setTimeout(() => {
 			PSItemCheckTimer = null;
 			try { PSWatchAll(); PSItemScan(); PSProbeRoom(); PSItemResumeAll(); } catch (e) { PSErr(e); }
-			try { PSNoItemSpread(); } catch (e) {   }
+			try { PSNoItemSpread(); PSAutoDeliverBindings(); } catch (e) {   }
 		}, Math.max(0, Number(delayMs) || 0));
 	} catch (e) {   }
 }
@@ -2485,6 +2509,7 @@ function PSItemScanCore() {
 	const C = (typeof Player !== "undefined" && Player) ? Player : null;
 	if (!C || !Array.isArray(C.Appearance)) return;
 	if (!C.Appearance.length) return;   
+	try { PSWatchCharacter(C); } catch (e) {   }
 	const now = PSNow();
 	const seen = {};
 	let changed = false;   
@@ -2544,7 +2569,7 @@ function PSItemScanCore() {
 
 const PSNoItemPushAt = {};
  
-function PSNoItemPushTo(target, rec, scriptId) {
+function PSNoItemPushTo(target, rec, scriptId, opts) {
 	const t = Number(target);
 	if (!rec || !scriptId || !Number.isInteger(t) || t <= 0) return false;
 	const key = t + ":" + scriptId;
@@ -2555,9 +2580,131 @@ function PSNoItemPushTo(target, rec, scriptId) {
 	PSPkgProbe(t, built.pkgId, built.hash, (r) => {
 		if (r && r.ok) return;
 		PSLog("无道具剧本转交给互动对象 #" + t + "：", scriptId);
-		PSPkgPush(scriptId, t, null, { items: rec.items });
+		PSPkgPush(scriptId, t, null, { items: rec.items }, (res) => {
+			if (res && res.ok) return;
+			if ((PSPendingAck.has(t) || PSPeerKnown.has(t)) && PSPeerInRoom(t)) return;   
+			if (!PSPeerInRoom(t)) {
+				PSFallbackTargets.add(t);
+				try { PSFire(scriptId, Object.assign({}, opts || {}, { targetNum: t, manual: false })); } catch (e) {   }
+				return;
+			}
+			if (res && (res.status === "rejected" || res.why === "rejected")) return;
+			if (res && (res.why === "no-response" || res.why === "timeout")) { PSMarkFallbackLater(t); return; }
+			PSFallbackTargets.add(t);
+			PSLog("对方没有 PlayScript，回落本地演出：", scriptId);
+			try { PSFire(scriptId, Object.assign({}, opts || {}, { targetNum: t, manual: false })); } catch (e) {   }
+		});
 	});
 	return true;
+}
+
+ 
+function PSCharCarriesBind(C, bind) {
+	if (!C || !bind || !Array.isArray(C.Appearance)) return false;
+	for (const it of C.Appearance) {
+		if (!it || !it.Asset || !it.Asset.Group) continue;
+		if (bind.group && it.Asset.Group.Name !== bind.group) continue;
+		if (bind.asset && it.Asset.Name !== bind.asset) continue;
+		if (bind.craft && String((it.Craft && it.Craft.Name) || "") !== String(bind.craft)) continue;
+		if (bind.by && Number(bind.by) > 0 && Number((it.Craft && it.Craft.MemberNumber) || 0) !== Number(bind.by)) continue;
+		return true;
+	}
+	return false;
+}
+
+const PSFallbackTargets = new Set();
+const PSPendingAck = new Set();   
+const PSPeerKnown = new Set();    
+function PSPeerInRoom(t) {
+	const n = Number(t);
+	if (!Number.isInteger(n) || n <= 0) return false;
+	const list = (typeof ChatRoomCharacter !== "undefined" && Array.isArray(ChatRoomCharacter)) ? ChatRoomCharacter : [];
+	return list.some((c) => c && Number(c.MemberNumber) === n);
+}
+const PSBoundSeen = new Map();
+const PSFallbackSince = new Map();
+const PSFallbackFired = new Set();
+
+ 
+const PSLaterFallback = new Set();
+function PSMarkFallbackLater(t) {
+	const n = Number(t);
+	if (!Number.isInteger(n) || n <= 0 || PSLaterFallback.has(n)) return;
+	PSLaterFallback.add(n);
+	setTimeout(() => {
+		PSLaterFallback.delete(n);
+		if (PSPeerKnown.has(n) || PSPendingAck.has(n)) return;
+		PSFallbackTargets.add(n);
+	}, 15000);
+}
+
+function PSBoundDurationTick() {
+	if (!PSStore.state || !PSCanSend()) return;
+	const me = (typeof Player !== "undefined" && Player) ? Number(Player.MemberNumber) : null;
+	const chars = (typeof ChatRoomCharacter !== "undefined" && Array.isArray(ChatRoomCharacter)) ? ChatRoomCharacter : [];
+	const now = PSNow();
+	for (const sc of PSStore.state.scripts.slice()) {
+		if (!sc || sc.enabled === false || sc.kind !== "item" || !sc.itemBind) continue;
+		for (const en of PSEntriesOf(sc)) {
+			const trigs = Array.isArray(en.triggers) ? en.triggers : [];
+			for (let ti = 0; ti < trigs.length; ti++) {
+				const t = trigs[ti];
+				if (!t || t.type !== "duration") continue;
+				const min = Math.max(0, Number(t.min) || 0);
+				if (!min) continue;
+				for (const C of chars) {
+					const target = Number(C && C.MemberNumber);
+					if (!Number.isInteger(target) || target <= 0 || target === me) continue;
+					if (!PSFallbackTargets.has(target) || ((PSPeerKnown.has(target) || PSPendingAck.has(target)) && PSPeerInRoom(target))) continue;
+					if (!PSCharCarriesBind(C, sc.itemBind)) continue;
+					const key = target + ":" + sc.id + ":" + (en.id || "") + ":" + ti;
+					const since = PSBoundSeen.get(target + ":" + sc.id) || now;
+					if (now - since < min * 1000) continue;
+					if (PSFallbackFired.has(key)) continue;
+					PSFallbackFired.add(key);
+					PSLog("目标没有 PlayScript，本地兜底演出：", sc.name, "#" + target);
+					PSFire(sc.id, { senderNum: me, targetNum: target, entryId: en.id || "", firstId: en.startNodeId || null, manual: true });
+				}
+			}
+		}
+	}
+}
+
+const PSBindDeliverAt = {};
+ 
+function PSAutoDeliverBindings() {
+	if (!PSStore.state || !PSCanSend()) return 0;
+	const me = (typeof Player !== "undefined" && Player) ? Number(Player.MemberNumber) : null;
+	const chars = (typeof ChatRoomCharacter !== "undefined" && Array.isArray(ChatRoomCharacter)) ? ChatRoomCharacter : [];
+	let n = 0;
+	for (const sc of PSStore.state.scripts.slice()) {
+		if (!sc || sc.enabled === false || sc.kind !== "item" || !sc.itemBind) continue;
+		const bind = sc.itemBind;
+		for (const C of chars) {
+			if (!C || !Number.isInteger(Number(C.MemberNumber)) || Number(C.MemberNumber) === me) continue;
+			if (!PSCharCarriesBind(C, bind)) continue;
+			const key = Number(C.MemberNumber) + ":" + sc.id;
+			if (!PSBoundSeen.has(key)) PSBoundSeen.set(key, PSNow());
+			if (PSBindDeliverAt[key] && PSNow() - PSBindDeliverAt[key] < 30000) continue;
+			PSBindDeliverAt[key] = PSNow();
+			const spec = { group: bind.group, assetName: bind.asset, craft: bind.craft, by: bind.by || 0 };
+			const built = PSPkgFromScript(sc.id, [spec]);
+			if (!built.ok) continue;
+			n++;
+			PSPkgProbe(Number(C.MemberNumber), built.pkgId, built.hash, (r) => {
+				if (r && r.ok) return;
+				PSLog("道具剧本自动推送：", sc.name, "→ #" + C.MemberNumber);
+				PSPkgPush(sc.id, Number(C.MemberNumber), null, { items: [spec] }, (res) => {
+					const tn = Number(C.MemberNumber);
+					if ((PSPendingAck.has(tn) || PSPeerKnown.has(tn)) && PSPeerInRoom(tn)) return;   
+					if (res && (res.why === "no-response" || res.why === "timeout")) { PSMarkFallbackLater(Number(C.MemberNumber)); return; }
+					if (!res || (!res.ok && res.status !== "rejected" && res.why !== "rejected")) PSFallbackTargets.add(Number(C.MemberNumber));
+					else if (res && res.ok) PSFallbackTargets.delete(Number(C.MemberNumber));
+				});
+			});
+		}
+	}
+	return n;
 }
 
 const PSNoItemSpreadAt = {};
@@ -2785,6 +2932,7 @@ function PSOnAck(pkt, sender) {
 	if (caps.indexOf("pack") < 0) {
 		PSPending.delete(p.rid);
 		if (p.cb) p.cb({ ok: false, why: "unsupported", ack: pkt });
+		if (p.done) p.done({ ok: false, why: "unsupported" });
 		return;
 	}
 	
@@ -2794,6 +2942,7 @@ function PSOnAck(pkt, sender) {
 		PSPending.delete(p.rid);
 		if (p.built) PSMarkDelegated(p, sender);
 		if (p.cb) p.cb({ ok: true, status: "ok", already: true, pkgId: p.built.pkgId });
+		if (p.done) p.done({ ok: true, already: true });
 		return;
 	}
 	p.stage = "pack";
@@ -2801,6 +2950,7 @@ function PSOnAck(pkt, sender) {
 	p.timer = setTimeout(() => {
 		PSPending.delete(p.rid);
 		if (p.cb) p.cb({ ok: false, why: "timeout", stage: "pack" });
+		if (p.done) p.done({ ok: false, why: "timeout" });
 	}, PS_PACK_TIMEOUT_MS);
 	PSPktEnqueue(sender, {
 		k: "pack",
@@ -2847,11 +2997,17 @@ function PSOnPack(pkt, sender) {
 		}
 	};
 	if (decision === "ok") { installNow(); return; }
+	PSPktEnqueue(sender, { k: "packPending", rid: rid });   
 	PSAskAccept(body, sender, (ans) => {
 		if (ans === "ok") installNow();
 		else if (ans === "rejected") reply("rejected");
 		else reply("passive");
 	});
+}
+
+function PSOnPackPending(pkt, sender) {
+	const t = Number(sender);
+	if (Number.isInteger(t) && t > 0) PSPendingAck.add(t);
 }
 
 function PSOnPackOk(pkt, sender) {
@@ -2868,6 +3024,7 @@ function PSOnPackOk(pkt, sender) {
 	}
 	if (status === "rejected" && p.built) PSDenied[p.target + ":" + p.built.pkgId + ":" + p.built.hash] = PSNow();
 	if (p.cb) p.cb({ ok: ok, status: status, applied: !!pkt.applied, pkgId: p.built ? p.built.pkgId : null });
+	if (p.done) p.done({ ok: ok, status: status });
 }
 
 function PSOnEvt(pkt, sender) {
@@ -2912,6 +3069,7 @@ function PSOnHidden(data) {
 	const sender = Number(data.Sender);
 	if (!Number.isInteger(sender) || sender <= 0) return false;
 	if (typeof Player !== "undefined" && Player && sender === Player.MemberNumber) return false;
+	PSPeerKnown.add(sender);
 	PSLastIncoming.push({ at: PSNow(), sender: sender, k: String(pkt.k || "") });
 	if (PSLastIncoming.length > 100) PSLastIncoming.shift();
 	try {
@@ -2919,6 +3077,7 @@ function PSOnHidden(data) {
 		else if (pkt.k === "ack") PSOnAck(pkt, sender);
 		else if (pkt.k === "pack") PSOnPack(pkt, sender);
 		else if (pkt.k === "packOk") PSOnPackOk(pkt, sender);
+		else if (pkt.k === "packPending") PSOnPackPending(pkt, sender);
 		else if (pkt.k === "evt") PSOnEvt(pkt, sender);
 		else if (pkt.k === "evtOk") PSOnEvtOk(pkt);
 		else if (pkt.k === "bye") PSOnBye(pkt, sender);
@@ -2931,7 +3090,7 @@ function PSOnHidden(data) {
 const PSDelegated = {};   
 const PSDenied = {};      
 
-function PSPkgPush(scriptId, target, cb, opts) {
+function PSPkgPush(scriptId, target, cb, opts, done) {
 	opts = opts || {};
 	
 	
@@ -2945,12 +3104,13 @@ function PSPkgPush(scriptId, target, cb, opts) {
 	const rid = PSUid("rid");
 	const denyKey = target + ":" + built.pkgId + ":" + built.hash;
 	if (PSDenied[denyKey]) { if (cb) cb({ ok: false, why: "denied" }); return { ok: false, error: "denied" }; }
-	const p = { rid: rid, target: target, cb: cb, timer: null, stage: "hello", built: built };
+	const p = { rid: rid, target: target, cb: cb, done: done, timer: null, stage: "hello", built: built };
 	PSPending.set(rid, p);
 	p.timer = setTimeout(() => {
 		PSPending.delete(rid);
 		delete PSPushing[built.pkgId];
 		if (cb) cb({ ok: false, why: "no-response", stage: "hello" });
+		if (p.done) p.done({ ok: false, why: "no-response" });
 	}, PS_HELLO_TIMEOUT_MS);
 	PSPktEnqueue(target, { k: "hello", rid: rid, v: PS_VERSION, caps: ["pack"], probe: [{ pkg: built.pkgId, h: built.hash }] });
 	return built;
@@ -3227,7 +3387,8 @@ function PSCharItemSnap(C) {
 		if (!it || !it.Asset || !it.Asset.Group) continue;
 		const key = it.Asset.Group.Name + "/" + it.Asset.Name;
 		const mk = (it.Property && it.Property.PlayScript && typeof it.Property.PlayScript === "object") ? it.Property.PlayScript : null;
-		snap[key] = { group: it.Asset.Group.Name, asset: it.Asset.Name, craft: (it.Craft && it.Craft.Name) ? String(it.Craft.Name) : "", fields: PSItemFieldsOf(it), o: mk ? (Number(mk.o) || 0) : 0, pkg: mk ? String(mk.pkg || "") : "" };
+		const pkg = mk ? String(mk.pkg || "") : String(PSPkgForItem(it) || "");
+		snap[key] = { group: it.Asset.Group.Name, asset: it.Asset.Name, craft: (it.Craft && it.Craft.Name) ? String(it.Craft.Name) : "", fields: PSItemFieldsOf(it), o: mk ? (Number(mk.o) || 0) : 0, pkg: pkg };
 	}
 	return snap;
 }
@@ -3272,6 +3433,8 @@ function PSDispatchTriggered(ev) {
 	let fired = 0;
 	for (const sc of PSStore.state.scripts.slice()) {
 		if (sc.enabled === false) continue;
+		
+		if (sc.kind === "item" && !sc.pkgId && (ev.type === "time" || ev.type === "item_prop")) continue;
 		const now = Date.now();
 		for (const en of PSEntriesOf(sc)) {
 			if (!Array.isArray(en.triggers) || !en.triggers.length) continue;
@@ -3332,6 +3495,7 @@ function PSTriggerMatches(t, ev) {
 	if (!type) return false;
 	const d = ev.data || {};
 	if (type === "item_prop" || type === "gag_inflate" || type === "gag_deflate" || type === "gag_module" || type === "gag_sensitivity") {
+		if (ev.type !== "item_prop") return false;
 		if (type !== "item_prop") {
 			
 			if (type === "gag_sensitivity") {
@@ -3401,7 +3565,7 @@ function PSTriggerMatches(t, ev) {
 		const d = ev.data || {};
 		if (t.name && t.name !== d.name) return false;
 		if (t.group && t.group !== "any" && t.group !== d.group) return false;
-		if (t.target && d.isSelf !== undefined) {
+		if (t.target && t.target !== "any" && d.isSelf !== undefined) {
 			const want = t.target === "self";
 			if (!!d.isSelf !== want) return false;
 		}
@@ -3438,15 +3602,15 @@ function PSWatchCharacter(C) {
 	let evs = PSDiffSnaps(prev, next);
 	
 	const meNum = (typeof Player !== "undefined" && Player && Number.isInteger(Player.MemberNumber)) ? Player.MemberNumber : 0;
-	if (meNum && num !== meNum) {
+	if (meNum) {
 		for (const key of Object.keys(next)) {
 			const a = next[key];
-			if (!a || a.o !== meNum || prev[key]) continue;
+			if (!a || (!a.pkg && a.o !== meNum) || prev[key]) continue;
 			PSDispatchTriggered({ type: "wear", char: num, data: { group: a.group, asset: a.asset, pkg: a.pkg } });
 		}
 		for (const key of Object.keys(prev)) {
 			const b = prev[key];
-			if (!b || b.o !== meNum || next[key]) continue;
+			if (!b || (!b.pkg && b.o !== meNum) || next[key]) continue;
 			PSDispatchTriggered({ type: "remove", char: num, data: { group: b.group, asset: b.asset, pkg: b.pkg } });
 		}
 	}
@@ -3555,6 +3719,7 @@ function PSDurationTick() {
 			}
 		}
 	}
+	try { PSBoundDurationTick(); } catch (e) {   }
 }
 
  
@@ -5545,9 +5710,12 @@ function PSFire(scriptId, opts) {
 
 	
 	
+	const isRemoveEvent = !!(opts.event && opts.event.kind === "remove");
+	const isWearEvent = !!(opts.event && opts.event.kind === "wear");
+	const isRoomEvent = !!(opts.event && (opts.event.kind === "room" || opts.event.kind === "player"));
 	if (s.pkgId) {
 		const rec = PSPkgFind(s.pkgId);
-		if (rec && rec.state === "paused") return { ok: false, why: "paused" };
+		if (rec && rec.state === "paused" && !isRemoveEvent && !isWearEvent && !isRoomEvent) return { ok: false, why: "paused" };
 		if (rec && rec.noItem) rec.lastSeenAt = PSNow();   
 		if (rec && !opts.manual) {
 			const me = (typeof Player !== "undefined" && Player) ? Player : null;
@@ -5570,12 +5738,12 @@ function PSFire(scriptId, opts) {
 				if (holderNum && holderNum !== Number(rec.owner)) {
 					const targetNum2 = Number(d.other || opts.targetNum);
 					const selfNum = (typeof Player !== "undefined" && Player) ? Number(Player.MemberNumber) : 0;
-					if (Number.isInteger(targetNum2) && targetNum2 > 0 && targetNum2 !== holderNum && targetNum2 !== selfNum) {
-						PSNoItemPushTo(targetNum2, rec, s.id);
+					if (Number.isInteger(targetNum2) && targetNum2 > 0 && targetNum2 !== holderNum && targetNum2 !== selfNum && !PSFallbackTargets.has(targetNum2)) {
+						PSNoItemPushTo(targetNum2, rec, s.id, opts);
 						return { ok: false, why: "delegated" };
 					}
 				}
-			} else if (!PSCharCarriesPkg(me, rec)) {
+			} else if (!isRemoveEvent && !isWearEvent && !isRoomEvent && !PSCharCarriesPkg(me, rec)) {
 				return { ok: false, why: "noitem" };
 			}
 		}
@@ -5726,6 +5894,7 @@ function PSRun(s, nodes, triggerNum, targetNum, opts) {
 	};
 	
 	A.itemScript = s.kind === "item";
+	A.pkgPauseImmune = !!(opts.event && (opts.event.kind === "remove" || opts.event.kind === "wear"));
 	A.vars = (opts.sharedVars && typeof opts.sharedVars === "object") ? opts.sharedVars : ((opts.vars && typeof opts.vars === "object") ? Object.assign({}, opts.vars) : {});
 	A.folderOverride = (opts.folderOverride && typeof opts.folderOverride === "object") ? opts.folderOverride : null;
 	A.runKey = opts.entryId ? (s.id + "::" + opts.entryId) : s.id;
@@ -6248,6 +6417,21 @@ function PSAbortRun(A, silent, reason) {
 }
 
  
+ 
+function PSAbortGoneTargetRuns() {
+	if (!PSStore.state) return 0;
+	const list = (typeof ChatRoomCharacter !== "undefined" && Array.isArray(ChatRoomCharacter)) ? ChatRoomCharacter : [];
+	if (!list.length) return 0;
+	const me = (typeof Player !== "undefined" && Player) ? Number(Player.MemberNumber) : null;
+	let n = 0;
+	for (const A of Array.from(PSRuns.values())) {
+		if (!A || !A.itemScript || !Number.isInteger(A.targetNum) || A.targetNum === me) continue;
+		if (list.some((c) => c && Number(c.MemberNumber) === A.targetNum)) continue;
+		if (PSAbortRun(A, true, "targetgone")) n++;
+	}
+	return n;
+}
+
 function PSAbortCore(silent, reason) {
 	let any = false;
 	for (const A of Array.from(PSRuns.values())) {
@@ -6337,7 +6521,7 @@ function PSInteractNormalizeActions(v) {
 	if (!Array.isArray(v)) return out;
 	for (const it of v) {
 		if (!it || typeof it !== "object") continue;
-		const g = String(it.g ?? it.group ?? "").trim();
+		const g = PSActBaseGroup(String(it.g ?? it.group ?? "").trim());
 		const a = String(it.a ?? it.action ?? "").trim();
 		if (!g || !a) continue;
 		if (out.length >= PS_MAX_INTERACT_ACTIONS) break;
@@ -6633,7 +6817,26 @@ function PSInstallHooks(mod) {
 		return next(args);
 	});
 
+	 
+function PSActivityParts(content) {
+	const s = String(content || "");
+	const m = /^Chat(Self|Other)-([^-]+)-(.+)$/.exec(s);
+	if (!m) return null;
+	return { group: m[2], name: m[3], isSelf: m[1] === "Self" };
+}
+function PSActivityDispatch(content, sender, forceSelf) {
+	if (!PSStore.state) return;
+	const p = PSActivityParts(content);
+	if (!p) return;
 	
+	if (forceSelf === true) { if (!p.isSelf) return; }
+	else if (p.isSelf) return;
+	const me = (typeof Player !== "undefined" && Player) ? Number(Player.MemberNumber) : null;
+	const s = Number(sender);
+	const isSelf = forceSelf === true || p.isSelf || (Number.isInteger(s) && s === me);
+	PSDispatchTriggered({ type: "action", char: Number.isInteger(s) ? s : me, data: { name: p.name, group: p.group, isSelf: isSelf } });
+}
+
 	PSHookWhen(mod, "ChatRoomMessage", 10, (args, next) => {
 		const res = next(args);
 		safe(() => {
@@ -6641,9 +6844,21 @@ function PSInstallHooks(mod) {
 			if (!data || typeof data.Sender !== "number") return;
 			if (typeof Player !== "undefined" && Player && data.Sender === Player.MemberNumber) return;
 			if (data.Type === "Hidden") { PSOnHidden(data); return; }   
+			if (data.Type === "Activity") { PSActivityDispatch(data.Content, data.Sender, false); return; }
 			if (data.Type !== "Chat" && data.Type !== "Whisper" && data.Type !== "Emote") return;
 			const txt = data.Content;
 			if (txt && String(txt).trim()) PSTriggerFromText(String(txt), data.Sender);
+		})();
+		return res;
+	});
+
+	
+	PSHookWhen(mod, "ServerSend", 10, (args, next) => {
+		const res = next(args);
+		safe(() => {
+			const ch = args[0], data = args[1];
+			if (ch === "ChatRoomChat" && data && data.Type === "Activity") PSActivityDispatch(data.Content, (typeof Player !== "undefined" && Player) ? Player.MemberNumber : null, true);
+			if (ch === "ChatRoomCharacterUpdate") { try { PSScheduleItemCheck(0); } catch (e) {   } }
 		})();
 		return res;
 	});
@@ -6778,6 +6993,7 @@ function PSInstallHooks(mod) {
 		const res = next(args);
 		const run = safe(() => {
 			if (!PSStore.state) return;
+			try { PSAbortGoneTargetRuns(); } catch (e) {   }
 			
 			
 			const reconnecting = (PSRoomRelogArmed && (PSNow() - PSRoomRelogArmed) < 30000);
@@ -6785,7 +7001,7 @@ function PSInstallHooks(mod) {
 			const me = (typeof Player !== "undefined" && Player && Number.isInteger(Player.MemberNumber)) ? Player.MemberNumber : null;
 			
 			try { PSWatchAll(); PSItemScan(); PSProbeRoom(); PSItemResumeAll(); } catch (e) {   }
-			try { PSNoItemSpread(); } catch (e) {   }
+			try { PSNoItemSpread(); PSAutoDeliverBindings(); } catch (e) {   }
 			PSDispatchTriggered({ type: "room", char: me, data: { reconnect: !!reconnecting } });
 			try {
 				const present = [];
@@ -6835,6 +7051,12 @@ function PSInstallHooks(mod) {
 	});
 
 	
+	PSHookWhen(mod, "ChatRoomSyncMemberLeave", 10, (args, next) => {
+		const res = next(args);
+		safe(() => { try { PSAbortGoneTargetRuns(); } catch (e) {   } })();
+		return res;
+	});
+
 	PSHookWhen(mod, "ChatRoomSyncMemberJoin", 10, (args, next) => {
 		const res = next(args);
 		safe(() => {
@@ -14781,7 +15003,7 @@ if (typeof module !== "undefined" && module.exports) {
 		PSMigrateLegacyTriggers, PSLegacyTriggerInfo, PSActEntriesFor,
 		PSDispatchTriggered, PSDurationTick, PSEntriesOf, PSEntryAdd, PSEntrySetTriggers,
 		PSDurationReset: () => { PSDurationSince.clear(); PSDurationFired.clear(); },
-		PSPropOf, PSPropWrite, PSPropHeal, PSItemScan, PSPkgProbe, PSProbeRoom, PSProbeDelegated, PSBindItem, PSBindingGet, PSItemSpecsFor, PSCharCarriesPkg, PSFindBoundTarget, PSFindRoomItem, PSFindSelfItem, PSPkgAbortRuns,
+		PSPropOf, PSPropWrite, PSPropHeal, PSItemScan, PSPkgProbe, PSProbeRoom, PSProbeDelegated, PSBindItem, PSBindingGet, PSItemSpecsFor, PSCharCarriesPkg, PSCharCarriesBind, PSAutoDeliverBindings, PSFindBoundTarget, PSFindRoomItem, PSFindSelfItem, PSPkgAbortRuns,
 		PS_PKG_EMBED_MAX, PS_PROP_MAX_BYTES, PS_ITEM_GAP_MS, PSDelegatedMap: () => PSDelegated,
 		PSSetItemScriptsEnabled: (on) => { PSItemScriptsEnabled = on !== false; return PSItemScriptsEnabled; },
 		PSPkgPush, PSEventPush, PSEventFlush, PSEventQueueOf, PSInEventsOf, PSInEventsDrain, PSApplyIncomingEvent,
