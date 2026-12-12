@@ -14,7 +14,7 @@ const PSErr = (...a) => console.error("[PlayScript]", ...a);
  
 const PS_SAVE_DEBOUNCE_MS = 400;
  
-const PS_VERSION = "1.14.325.1.89";   
+const PS_VERSION = "1.14.325.1.94";   
  
 let PSLastOutfitBlocked = [];
  
@@ -238,6 +238,7 @@ const PSStore = {
 				
 				sc.folderId = (typeof sc.folderId === "string" && folderById[sc.folderId]) ? sc.folderId : null;
 				sc.kind = sc.kind === "item" ? "item" : "normal";
+				sc.itemBind = PSNormalizeItemBind(sc.itemBind);
 				sc.itemEvent = PS_ITEM_EVENTS.includes(sc.itemEvent) ? sc.itemEvent : "";
 				sc.triggers = PSInitTriggers(sc.triggers);
 				sc.vars = PSInitVars(sc.vars);
@@ -384,7 +385,7 @@ const PSStore = {
 			installedAt: Number(p.installedAt) || 0,
 			lastSeenAt: Number(p.lastSeenAt) || 0,
 			snaps: (p.snaps && typeof p.snaps === "object") ? p.snaps : null,
-			items: Array.isArray(p.items) ? p.items.filter((x) => x && typeof x.group === "string").map((x) => ({ group: x.group, assetName: String(x.assetName || ""), fp: String(x.fp || ""), craftName: String(x.craftName || "") })) : [],
+			items: Array.isArray(p.items) ? p.items.filter((x) => x && typeof x.group === "string").map((x) => ({ group: x.group, assetName: String(x.assetName || ""), fp: String(x.fp || ""), craft: String(x.craft || x.craftName || "") })) : [],
 			payload: typeof p.payload === "string" ? p.payload : "",
 		}));
 		if (!s.settings || typeof s.settings !== "object") s.settings = {};
@@ -1373,6 +1374,7 @@ function PSDuplicateScript(id) {
 	const copy = PSDeepClone(sc);
 	copy.id = PSUid("s");
 	copy.name = (String(sc.name).slice(0, 50) + " 副本").slice(0, 64);
+	if (copy.kind === "item") copy.itemBind = null;   
 	
 	const idMap = new Map();
 	copy.nodes.forEach((n) => { if (n && n.id) idMap.set(n.id, PSUid("n")); });
@@ -1457,7 +1459,8 @@ function PSUpdateScript(id, patch) {
 	if ("interactTrigger" in patch) sc.interactTrigger = !!patch.interactTrigger;
 	if ("interactActions" in patch) sc.interactActions = PSInteractNormalizeActions(patch.interactActions);
 	if ("cloudBio" in patch) sc.cloudBio = !!patch.cloudBio;
-	if ("kind" in patch) sc.kind = patch.kind === "item" ? "item" : "normal";
+	if ("kind" in patch) { sc.kind = patch.kind === "item" ? "item" : "normal"; if (sc.kind !== "item") sc.itemBind = null; }
+	if ("itemBind" in patch) sc.itemBind = PSNormalizeItemBind(patch.itemBind);
 	if ("itemEvent" in patch) sc.itemEvent = PS_ITEM_EVENTS.includes(patch.itemEvent) ? patch.itemEvent : "";
 	if ("triggers" in patch) sc.triggers = PSInitTriggers(patch.triggers);
 	if ("vars" in patch) sc.vars = PSInitVars(patch.vars);
@@ -2098,7 +2101,7 @@ function PSPkgFromScript(scriptId, items) {
 	const sc = PSFindScript(scriptId);
 	if (!sc) return { ok: false, error: "noscript" };
 	if (sc.kind !== "item") return { ok: false, error: "notitem" };
-	const itemList = Array.isArray(items) ? items.filter((x) => x && typeof x.group === "string").map((x) => ({ group: x.group, assetName: String(x.assetName || ""), fp: String(x.fp || ""), craftName: String(x.craftName || "") })) : [];
+	const itemList = Array.isArray(items) ? items.filter((x) => x && typeof x.group === "string").map((x) => ({ group: x.group, assetName: String(x.assetName || ""), fp: String(x.fp || ""), craft: String(x.craft || "") })) : [];
 	const body = {
 		v: 1,
 		name: String(sc.name || "").slice(0, 64),
@@ -2342,7 +2345,7 @@ function PSItemSpecsFor(C, items) {
 	for (const spec of (Array.isArray(items) ? items : [])) {
 		if (!spec || typeof spec.group !== "string") continue;
 		const it = PSFindRoomItem(C, [{ group: spec.group, assetName: spec.assetName }]);
-		out.push({ group: spec.group, assetName: String(spec.assetName || ""), fp: it ? PSItemFingerprint(it) : String(spec.fp || "") });
+		out.push({ group: spec.group, assetName: String(spec.assetName || ""), fp: it ? PSItemFingerprint(it) : String(spec.fp || ""), craft: (it && it.Craft && it.Craft.Name) ? String(it.Craft.Name) : String(spec.craft || "") });
 	}
 	return out;
 }
@@ -2975,6 +2978,68 @@ function PSTimeRuleListMatch(rules, minute) {
 }
 
  
+function PSNormalizeItemBind(b) {
+	if (!b || typeof b !== "object") return null;
+	const asset = String(b.asset || "").slice(0, 64);
+	const craft = String(b.craft || "").slice(0, 64);
+	if (!asset || !craft) return null;
+	return { asset: asset, craft: craft, group: String(b.group || "").slice(0, 64) };
+}
+function PSItemBindKey(b) {
+	return b ? (String(b.asset || "") + "|" + String(b.craft || "")) : "";
+}
+ 
+function PSItemBindScriptOf(bind, exceptId) {
+	if (!bind || !PSStore.state) return null;
+	const key = PSItemBindKey(bind);
+	for (const s of PSStore.state.scripts) {
+		if (!s || s.id === exceptId || s.kind !== "item" || !s.itemBind) continue;
+		if (PSItemBindKey(s.itemBind) === key) return s;
+	}
+	return null;
+}
+function PSFolderPathLabel(folderId) {
+	const parts = [];
+	let f = folderId ? PSFolderById(folderId) : null;
+	let guard = 0;
+	while (f && guard++ < 12) { parts.unshift(String(f.name || "目录")); f = f.parentId ? PSFolderById(f.parentId) : null; }
+	return parts.length ? parts.join(" / ") : PST("unfiled");
+}
+function PSItemBindLabel(bind) {
+	if (!bind) return PST("bindNone");
+	return String(bind.asset || "") + (bind.craft ? ("（" + bind.craft + "）") : "");
+}
+function PSItemBindConflictToast(bind) {
+	const owner = PSItemBindScriptOf(bind);
+	if (!owner) return null;
+	PSToast(PST("bindDuplicate", owner.name, PSFolderPathLabel(owner.folderId)));
+	return owner;
+}
+ 
+function PSCraftRecipes() {
+	const out = [];
+	try {
+		const list = (typeof Player !== "undefined" && Player && Array.isArray(Player.Crafting)) ? Player.Crafting : [];
+		for (const c of list) {
+			if (!c || !c.Item || !c.Name) continue;
+			if (c.Disabled) continue;
+			let group = "";
+			try {
+				if (typeof CraftingAssets !== "undefined" && CraftingAssets && Array.isArray(CraftingAssets[c.Item])) {
+					const a = CraftingAssets[c.Item].find((x) => x && x.Group && x.Group.Name);
+					if (a) group = a.Group.Name;
+				}
+			} catch (e) {   }
+			if (!group) {
+				try { for (const g of (typeof AssetGroup !== "undefined" && Array.isArray(AssetGroup) ? AssetGroup : [])) { const a = (g.Asset || []).find((x) => x && x.Name === c.Item); if (a) { group = g.Name; break; } } } catch (e2) {   }
+			}
+			out.push({ asset: String(c.Item), craft: String(c.Name), group: group });
+		}
+	} catch (e) {   }
+	return out;
+}
+
+ 
 function PSInitTriggers(arr) {
 	if (!Array.isArray(arr)) return [];
 	return arr.filter((t) => t && typeof t === "object" && PS_TRIGGER_TYPES.includes(t.type)).slice(0, 20).map((t) => {
@@ -3441,7 +3506,7 @@ const PS_WEARER_TOKEN = "<wearer>";
 const PS_ACTOR_TOKEN = "<actor>";
 const PS_OWNER_TOKEN = "<owner>";
  
-let PSItemScriptsEnabled = false;
+let PSItemScriptsEnabled = true;   
 
  
 const PS_TIME_TOKEN = "<time>";
@@ -7002,6 +7067,21 @@ toastScriptCopied: "剧本已复制",
 		scriptKind: "剧本类型",
 kindNormal: "普通演出剧本",
 kindItem: "道具演出剧本（可随自定义拘束传输）",
+
+	newScriptTitle: "新建剧本",
+	newScriptName: "剧本名称",
+	newScriptKind: "剧本类型",
+	bindItemLabel: "绑定道具",
+	bindPick: "选择自制物品",
+	bindNone: "未绑定",
+	bindChange: "更换",
+	bindUnbind: "解除绑定",
+	bindRequired: "道具演出剧本必须绑定一个自制（craft）物品",
+	bindDuplicate: "该道具已绑定剧本「{0}」（目录：{1}）",
+	bindCraftOnly: "当前只支持绑定自制（craft）物品；自定义拘束物品后续支持。",
+	bindNoCraft: "没有找到自制物品：先用 /craft 制作一个。",
+	bindCurrent: "当前绑定：{0}",
+	unfiled: "未分组",
 itemKindHint: "道具剧本只能使用 RP / 旁白 / Action / 判定 / 服装节点；不能发送普通说话，也不能离开房间。推送时对方只接收这一份。",
 outfitSafetyLabel: "服装安全选项",
 outfitSafetyNormal: "正常应用（不额外限制）",
@@ -7135,6 +7215,7 @@ portLt: "小于",
 portEq: "等于",
 portOut: "下一句",
 		saveBtn: "保存",
+	createBtn: "创建",
 pickItem: "选择物品…",
 pickItemEmpty: "这个部位没有可用物品（或游戏数据未加载）。",
 triggerOp: "变化逻辑",
@@ -7611,6 +7692,21 @@ toastScriptCopied: "Script copied",
 		scriptKind: "Script type",
 kindNormal: "Normal show script",
 kindItem: "Item show script (travels with a custom restraint)",
+
+	newScriptTitle: "New script",
+	newScriptName: "Script name",
+	newScriptKind: "Script type",
+	bindItemLabel: "Bound item",
+	bindPick: "Pick a crafted item",
+	bindNone: "Not bound",
+	bindChange: "Change",
+	bindUnbind: "Unbind",
+	bindRequired: "An item show script must be bound to a crafted item",
+	bindDuplicate: "That item is already bound to \"{0}\" (folder: {1})",
+	bindCraftOnly: "Only crafted items can be bound for now; custom restraints will be supported later.",
+	bindNoCraft: "No crafted items found. Create one with /craft first.",
+	bindCurrent: "Bound: {0}",
+	unfiled: "Unfiled",
 itemKindHint: "Item scripts may only use RP / narration / action / judge / outfit nodes; they cannot send chat or leave the room. Only these can be pushed to another player.",
 outfitSafetyLabel: "Outfit safety",
 outfitSafetyNormal: "Normal (no extra limits)",
@@ -7743,6 +7839,7 @@ portLt: "<",
 portEq: "=",
 portOut: "Next",
 		saveBtn: "Save",
+	createBtn: "Create",
 pickItem: "Pick item…",
 pickItemEmpty: "No usable item for this part (or game data not loaded).",
 triggerOp: "Change logic",
@@ -8234,9 +8331,10 @@ function PSUIDotBuild() {
 }
 
  
-let PSModalZ = 2147483400;
+let PSModalZ = 1000000;   
 function PSNextZ() {
 	PSModalZ += 10;
+	if (PSModalZ > 2000000000) PSModalZ = 1000010;   
 	return String(PSModalZ);
 }
 
@@ -9677,10 +9775,36 @@ function PSUIItemListOpen(group, cb) {
 	try { collect(typeof Player !== "undefined" ? Player : null); } catch (e) {   }
 	try { for (const C of (typeof Character !== "undefined" && Array.isArray(Character) ? Character : [])) collect(C); } catch (e) {   }
 	try { for (const C of (typeof ChatRoomCharacter !== "undefined" && Array.isArray(ChatRoomCharacter) ? ChatRoomCharacter : [])) collect(C); } catch (e) {   }
+	
+	try {
+		const recipes = (typeof Player !== "undefined" && Player && Array.isArray(Player.Crafting)) ? Player.Crafting : [];
+		const allAssets = (typeof CraftingAssets !== "undefined" && CraftingAssets && typeof CraftingAssets === "object") ? CraftingAssets : null;
+		for (const craft of recipes) {
+			if (!craft || !craft.Item || !craft.Name) continue;
+			const candidates = [];
+			if (allAssets && Array.isArray(allAssets[craft.Item])) {
+				for (const a of allAssets[craft.Item]) if (a && a.Group && a.Group.Name) candidates.push(a.Group.Name);
+			}
+			if (!candidates.length && typeof AssetGet === "function") {
+				for (const g of PSVariantGroupsOf(group)) {
+					const a = AssetGet("Female3DCG", g, craft.Item);
+					if (a && a.Group && a.Group.Name) { candidates.push(a.Group.Name); break; }
+				}
+			}
+			for (const gname of candidates) {
+				if (PSActBaseGroup(gname) !== PSActBaseGroup(group)) continue;
+				if (extras.some((e) => e && e.name === craft.Item && e.craft === String(craft.Name))) continue;
+				const key = craft.Item + "|" + craft.Name + "|recipe";
+				if (seen.has(key)) continue;
+				seen.add(key);
+				extras.push({ name: craft.Item, group: gname, craft: String(craft.Name), recipe: true });
+			}
+		}
+	} catch (e) {   }
 	if (extras.length) {
 		box.appendChild(PSEl("div", { fontSize: "12px", color: "#8fd3ff", margin: "8px 0 4px" }, PSEsc(PST("pickItemWorn"))));
 		for (const ex of extras) {
-			const label = ex.craft ? (ex.name + "（" + ex.craft + "）") : ex.name;
+			const label = ex.craft ? (ex.name + "（" + ex.craft + (ex.recipe ? " · 未穿" : "") + "）") : ex.name;
 			const b = PSEl("button", { display: "block", width: "100%", textAlign: "left", padding: "7px 10px", marginBottom: "4px", background: "#2c3350", color: "#fff", border: "1px solid " + PS_BORDER, borderRadius: "6px", cursor: "pointer" }, PSEsc(label));
 			b.addEventListener("click", () => { close(); cb(ex.name, PSAssetFieldDefs(ex.group, ex.name), ex.group, ex.craft); });
 			box.appendChild(b);
@@ -11599,6 +11723,20 @@ function PSUIEditorBuild() {
 			].join(""), (v) => { PSUpdateScript(sc.id, { itemEvent: v }); PSUIRenderAll(); });
 			sec1.appendChild(PSUIEditorRow(PST("itemEventLabel"), evSel));
 			sec1.appendChild(PSEl("div", { fontSize: "12px", color: PS_TEXT_DIM, lineHeight: "1.6", marginBottom: "8px" }, PSEsc(PST("itemEventHint"))));
+			
+			const bindRow = PSEl("div", { display: "flex", alignItems: "center", gap: "8px", marginBottom: "6px" });
+			bindRow.appendChild(PSEl("span", { width: "110px", minWidth: "110px", fontSize: "13px", color: PS_TEXT_DIM }, PSEsc(PST("bindItemLabel"))));
+			bindRow.appendChild(PSEl("span", { flex: "1", fontSize: "13px", color: PS_TEXT }, PSEsc(PSItemBindLabel(sc.itemBind))));
+			bindRow.appendChild(PSSmallBtn(PST("bindChange"), () => {
+				PSUICraftPickOpen((r) => {
+					if (PSItemBindConflictToast(r)) return;
+					PSUpdateScript(sc.id, { itemBind: r });
+					PSUIRenderAll();
+				});
+			}));
+			if (sc.itemBind) bindRow.appendChild(PSSmallBtn(PST("bindUnbind"), () => { PSUpdateScript(sc.id, { itemBind: null }); PSUIRenderAll(); }));
+			sec1.appendChild(bindRow);
+			sec1.appendChild(PSEl("div", { fontSize: "12px", color: PS_TEXT_DIM, lineHeight: "1.5", marginBottom: "8px" }, PSEsc(PST("bindCraftOnly"))));
 		}
 	}
 	
@@ -13748,6 +13886,8 @@ function PSUIRecvWinRender() {
 		const mid = PSEl("div", { flex: "1", minWidth: "0" });
 		mid.appendChild(PSEl("div", { fontSize: "13px", fontWeight: "700" }, PSEsc(p.name || PST("pkgUntitled"))));
 		mid.appendChild(PSEl("div", { fontSize: "11px", color: PS_TEXT_DIM }, PSEsc(PST("pkgFrom", p.owner || 0)) + " · " + PSEsc(PST("pkgScripts", (p.scripts || []).length))));
+		const binds = (Array.isArray(p.items) ? p.items : []).map((it) => String(it.assetName || "") + (it.craft ? ("（" + it.craft + "）") : "")).filter(Boolean);
+		if (binds.length) mid.appendChild(PSEl("div", { fontSize: "11px", color: "#8fd3ff" }, PSEsc(PST("pkgBound", binds.join("、")))));
 		row.appendChild(mid);
 		row.appendChild(PSSmallBtn(PST("recvRemove"), () => {
 			if (confirm(PST("recvRemoveConfirm"))) { PSPkgRemove(p.pkgId); PSUIRecvWinRender(); }
@@ -14202,10 +14342,74 @@ function PlayScriptToggle() {
 
  
 
+ 
+function PSUICraftPickOpen(cb) {
+	const overlay = PSEl("div", { position: "fixed", inset: "0", background: "rgba(0,0,0,0.65)", zIndex: PSNextZ(), display: "flex", alignItems: "center", justifyContent: "center" });
+	const box = PSEl("div", { background: "#20263a", border: "1px solid " + PS_BORDER, borderRadius: "10px", padding: "14px", width: "min(92vw, 440px)", maxHeight: "76vh", overflowY: "auto", color: PS_TEXT });
+	box.appendChild(PSEl("div", { fontWeight: "700", marginBottom: "8px" }, PSEsc(PST("bindPick"))));
+	const recipes = PSCraftRecipes();
+	if (!recipes.length) box.appendChild(PSEl("div", { fontSize: "12px", color: PS_TEXT_DIM, marginBottom: "8px" }, PSEsc(PST("bindNoCraft"))));
+	for (const r of recipes) {
+		const b = PSEl("button", { display: "block", width: "100%", textAlign: "left", padding: "7px 10px", marginBottom: "4px", background: "#2c3350", color: "#fff", border: "1px solid " + PS_BORDER, borderRadius: "6px", cursor: "pointer" }, PSEsc(PSItemBindLabel(r)));
+		b.addEventListener("click", () => { try { document.body.removeChild(overlay); } catch (e) {   } cb(r); });
+		box.appendChild(b);
+	}
+	const cancel = PSEl("button", { padding: "7px 12px", background: "#3a4257", color: "#fff", border: "0", borderRadius: "6px", cursor: "pointer", marginTop: "6px" }, PSEsc(PST("cancelBtn")));
+	cancel.addEventListener("click", () => { try { document.body.removeChild(overlay); } catch (e) {   } });
+	box.appendChild(cancel);
+	overlay.appendChild(box);
+	overlay.addEventListener("click", (ev) => { if (ev && ev.target === overlay) { try { document.body.removeChild(overlay); } catch (e) {   } } });
+	try { document.body.appendChild(overlay); } catch (e) {   }
+}
+
 function PSUINewScript() {
 	if (!PSStore.state) return;
-	const s = PSAddScript("", "");
-	if (s) PSUISelectScript(s.id);
+	const overlay = PSEl("div", { position: "fixed", inset: "0", background: "rgba(0,0,0,0.65)", zIndex: PSNextZ(), display: "flex", alignItems: "center", justifyContent: "center" });
+	const box = PSEl("div", { background: "#20263a", border: "1px solid " + PS_BORDER, borderRadius: "10px", padding: "14px", width: "min(92vw, 420px)", color: PS_TEXT });
+	box.appendChild(PSEl("div", { fontWeight: "700", marginBottom: "10px" }, PSEsc(PST("newScriptTitle"))));
+	const nameInp = PSUIInput("", () => {}, { placeholder: PST("newScriptName") });
+	box.appendChild(PSUIEditorRow(PST("newScriptName"), nameInp));
+	let kind = "normal";
+	let bind = null;
+	const kindOpts = '<option value="normal">' + PSEsc(PST("kindNormal")) + "</option>" + (PSItemScriptsEnabled ? ('<option value="item">' + PSEsc(PST("kindItem")) + "</option>") : "");
+	const kindSel = PSUISelect("normal", kindOpts, (v) => {
+		kind = v === "item" ? "item" : "normal";
+		bindRow.style.display = (kind === "item") ? "flex" : "none";
+		bindHint.style.display = (kind === "item") ? "block" : "none";
+	});
+	box.appendChild(PSUIEditorRow(PST("newScriptKind"), kindSel));
+	const bindRow = PSEl("div", { display: "none", alignItems: "center", gap: "8px", marginBottom: "6px" });
+	const bindLabelEl = PSEl("span", { flex: "1", fontSize: "13px", color: PS_TEXT_DIM }, PSEsc(PST("bindNone")));
+	const pickBtn = PSSmallBtn(PST("bindPick"), () => {
+		PSUICraftPickOpen((r) => { bind = r; bindLabelEl.textContent = PSItemBindLabel(r); });
+	});
+	bindRow.appendChild(PSEl("span", { width: "110px", minWidth: "110px", fontSize: "13px", color: PS_TEXT_DIM }, PSEsc(PST("bindItemLabel"))));
+	bindRow.appendChild(bindLabelEl);
+	bindRow.appendChild(pickBtn);
+	box.appendChild(bindRow);
+	const bindHint = PSEl("div", { display: "none", fontSize: "12px", color: PS_TEXT_DIM, lineHeight: "1.5", marginBottom: "8px" }, PSEsc(PST("bindCraftOnly")));
+	box.appendChild(bindHint);
+	const btns = PSEl("div", { display: "flex", gap: "8px", justifyContent: "flex-end", marginTop: "10px" });
+	const cancel = PSEl("button", { padding: "8px 12px", background: "#3a4257", color: "#fff", border: "0", borderRadius: "8px", cursor: "pointer" }, PSEsc(PST("cancelBtn")));
+	cancel.addEventListener("click", () => { try { document.body.removeChild(overlay); } catch (e) {   } });
+	btns.appendChild(cancel);
+	const ok = PSEl("button", { padding: "8px 12px", background: "#4ea1ff", color: "#10141f", border: "0", borderRadius: "8px", cursor: "pointer", fontWeight: "700" }, PSEsc(PST("createBtn")));
+	ok.addEventListener("click", () => {
+		if (kind === "item") {
+			if (!bind) { PSToast(PST("bindRequired")); return; }
+			if (PSItemBindConflictToast(bind)) return;
+		}
+		const s = PSAddScript(String(nameInp.value || "").trim(), "");
+		if (!s) return;
+		if (kind === "item") PSUpdateScript(s.id, { kind: "item", itemBind: bind });
+		try { document.body.removeChild(overlay); } catch (e) {   }
+		PSUISelectScript(s.id);
+	});
+	btns.appendChild(ok);
+	box.appendChild(btns);
+	overlay.appendChild(box);
+	overlay.addEventListener("click", (ev) => { if (ev && ev.target === overlay) { try { document.body.removeChild(overlay); } catch (e) {   } } });
+	try { document.body.appendChild(overlay); } catch (e) {   }
 }
 
 function PSUITestRun() {
@@ -14321,7 +14525,7 @@ if (typeof module !== "undefined" && module.exports) {
 		PSFolders, PSFolderById, PSFolderChildren, PSFolderDepth, PSFolderSubtreeIds, PSFolderScripts,
 		PSFolderAggState, PSFolderSetEnabled, PSFolderAdd, PSFolderRename, PSFolderMove, PSFolderDelete,
 		PSMoveScriptTo, PSCopyScriptTo, PSScriptHidden, PS_MAX_FOLDERS, PS_MAX_FOLDER_DEPTH,
-		PSMatchText, PSMatchInfo, PSTriggerTargetOf, PSTriggerTargetAttempt, PSScriptUsesTarget, PSAddScript, PSDeleteScript, PSDuplicateScript, PSUpdateScript,
+		PSMatchText, PSMatchInfo, PSTriggerTargetOf, PSTriggerTargetAttempt, PSScriptUsesTarget, PSAddScript, PSNormalizeItemBind, PSItemBindKey, PSItemBindScriptOf, PSCraftRecipes, PSDeleteScript, PSDuplicateScript, PSUpdateScript,
 		PSAddNode, PSDeleteNode, PSMoveNode, PSMoveNodeTo, PSUpdateNode,
 		PSExportJSON, PSExportScriptJSON, PSImportJSON, PSClearAll,
 		PSNormalizeText, PSNodeTextCap, PSNormalizeCode, PSSendChat, PSSendRp, PSSendNarr, PSSendAction, PSSendNode,
