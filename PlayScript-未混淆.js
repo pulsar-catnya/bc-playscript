@@ -14,7 +14,7 @@ const PSErr = (...a) => console.error("[PlayScript]", ...a);
  
 const PS_SAVE_DEBOUNCE_MS = 400;
  
-const PS_VERSION = "1.14.325.1.88";   
+const PS_VERSION = "1.14.325.1.89";   
  
 let PSLastOutfitBlocked = [];
  
@@ -8021,7 +8021,7 @@ const PSUI = {
 	textareaEl: null,  
 	flowCards: [],     
 	flowToolbarEl: null,   
-	actWin: null, actOpen: false, actScriptId: null, actCanvas: null, actHover: null,
+	actWin: null, actOpen: false, actScriptId: null, actCanvas: null, actHover: null, actAllZones: false,
 	actTitleEl: null, actChipEl: null,
 	outfitWin: null, outfitOpen: false, outfitScriptId: null, outfitNodeId: null,
 	outfitCodeGroups: [], outfitPickable: [], outfitBundle: [], outfitSel: [], outfitHover: null,
@@ -9237,7 +9237,7 @@ function PSUITriggerDialog(sc, entryId, editIndex) {
 				propGroup = assetGroup || group;
 				fillFieldDefs((defs && defs.length) ? defs : PSAssetFieldDefs(propGroup, name));
 			});
-		});
+		}, { all: true });
 	});
 	assetRow.appendChild(assetBtn);
 	secProp.appendChild(PSUIEditorRow(PST("triggerAsset"), assetRow));
@@ -10958,11 +10958,12 @@ function PSUIActPreviewDraw() {
 	
 	
 	const sel = PSUIActSelectedGroup();
+	const zones = PSUI.actAllZones ? PSActZonesAll() : PSActZones();
 	PSPreviewDrawZones(canvas, (name) => {
 		if (name === sel) return { fill: "rgba(0,255,255,0.25)", stroke: "cyan", width: 2.5 };
 		if (name === PSUI.actHover) return { fill: "rgba(255,255,255,0.18)", stroke: "rgba(255,255,255,0.85)", width: 2 };
 		return { fill: "#80808040", stroke: "#808080", width: 1.5 };
-	});
+	}, zones);
 }
 
 function PSUIActWinBuild() {
@@ -11002,7 +11003,7 @@ function PSUIActWinBuild() {
 			const rect = canvas.getBoundingClientRect();
 			const x = (ev.clientX - rect.left) * (canvas.width / Math.max(1, rect.width));
 			const y = (ev.clientY - rect.top) * (canvas.height / Math.max(1, rect.height));
-			const hit = PSActZoneHitTest(x, y, canvas.width, canvas.height);
+			const hit = PSUI.actAllZones ? PSActZoneHitTestAll(x, y, canvas.width, canvas.height) : PSActZoneHitTest(x, y, canvas.width, canvas.height);
 			if (hit) PSUIActWinSelect(hit);
 		} catch (e) { PSErr("部位选择点击失败", e); }
 	});
@@ -11011,7 +11012,7 @@ function PSUIActWinBuild() {
 			const rect = canvas.getBoundingClientRect();
 			const x = (ev.clientX - rect.left) * (canvas.width / Math.max(1, rect.width));
 			const y = (ev.clientY - rect.top) * (canvas.height / Math.max(1, rect.height));
-			const hit = PSActZoneHitTest(x, y, canvas.width, canvas.height);
+			const hit = PSUI.actAllZones ? PSActZoneHitTestAll(x, y, canvas.width, canvas.height) : PSActZoneHitTest(x, y, canvas.width, canvas.height);
 			if (hit !== PSUI.actHover) { PSUI.actHover = hit; PSUIActPreviewDraw(); }
 		} catch (e) {   }
 	});
@@ -11037,8 +11038,9 @@ function PSUIActWinBuild() {
 	PSUI.actCanvas = canvas;
 }
 
-function PSUIActWinOpen(cb) {
+function PSUIActWinOpen(cb, opts) {
 	PSUI.actPickCb = (typeof cb === "function") ? cb : null;
+	PSUI.actAllZones = !!(opts && opts.all);
 	const sc = PSFindScript(PSUI.selScriptId);
 	if (!sc && !PSUI.actPickCb) { PSToast(PST("toastNoSelScript")); return; }
 	PSUI.actScriptId = sc ? sc.id : null;
