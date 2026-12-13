@@ -5,6 +5,7 @@
 (() => {
 "use strict";
 
+
  
 
 const PSNow = () => Date.now();
@@ -14,7 +15,7 @@ const PSErr = (...a) => console.error("[PlayScript]", ...a);
  
 const PS_SAVE_DEBOUNCE_MS = 400;
  
-const PS_VERSION = "1.14.325.1.133";   
+const PS_VERSION = "1.14.325.1.142";   
  
 let PSLastOutfitBlocked = [];
  
@@ -138,6 +139,7 @@ function PSCleanLSCGBackups() {
 const PSClamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
 const PSDeepClone = (o) => JSON.parse(JSON.stringify(o));
 
+
  
 const PSEsc = (s) => String(s ?? "").replace(/[&<>\u0022\u0027]/g, (c) => ({
 	"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
@@ -160,7 +162,330 @@ const PSTypeMeta = {
 };
 const PSTypeNames = ["chat", "rp", "narr", "action", "leave", "outfit", "judge", "call", "var"];
 
+
  
+
+
+const PSArchiveDefaults = [
+ {
+  "name": "未命名剧本",
+  "folderId": null,
+  "kind": "normal",
+  "itemBind": null,
+  "itemNoItem": false,
+  "itemEvent": "",
+  "triggers": [],
+  "vars": {},
+  "legacyPromptDone": false,
+  "graphVersion": 0,
+  "graphEntry": {
+   "startNodeId": null
+  },
+  "entries": [],
+  "keyword": "",
+  "matchMode": "contains",
+  "caseSensitive": false,
+  "triggerWho": "self",
+  "cooldown": 0,
+  "onRetrigger": "ignore",
+  "enabled": true,
+  "actionEnabled": false,
+  "actionName": "",
+  "actionGroup": "any",
+  "actionTarget": "others",
+  "roomTrigger": false,
+  "roomTriggerOnReconnect": true,
+  "playerTrigger": false,
+  "playerTargets": [],
+  "playerTarget": 0,
+  "timeTrigger": false,
+  "timeRules": [],
+  "orgasmTrigger": false,
+  "orgasmDenyTrigger": false,
+  "interactTrigger": false,
+  "interactActions": [],
+  "cloudBio": false
+ },
+ {
+  "type": "chat",
+  "text": "",
+  "delay": 0,
+  "enabled": true,
+  "force": false,
+  "outfitTarget": "target",
+  "outfitClothes": true,
+  "outfitBody": true,
+  "outfitItems": true,
+  "outfitCos": true,
+  "outfitLocks": false,
+  "outfitGroups": null,
+  "timeRules": [],
+  "varOp": "set",
+  "varScope": "script",
+  "varName": "",
+  "varValue": 0,
+  "varCalcOp": "+",
+  "varCalcRightKind": "value",
+  "varCalcRightVar": "",
+  "varCalcRightValue": 0,
+  "varCalcMinKind": "value",
+  "varCalcMinValue": 0,
+  "varCalcMinVar": "",
+  "varCalcMaxKind": "value",
+  "varCalcMaxValue": 1,
+  "varCalcMaxVar": "",
+  "varTargetNode": null,
+  "varLeft": "",
+  "varLeft2": "",
+  "varRightKind": "value",
+  "varRightVar": "",
+  "varRightValue": 0,
+  "varGtId": null,
+  "varLtId": null,
+  "varEqId": null,
+  "lotteryVar": "",
+  "extraIds": [],
+  "callScriptId": null,
+  "callScriptName": "",
+  "callEnv": "self",
+  "callMode": "parallel",
+  "callArgs": "",
+  "callBranches": [],
+  "callFallbackId": null,
+  "nextId": null,
+  "yesId": null,
+  "noId": null,
+  "judgeType": "coin",
+  "coinYesIs": "heads",
+  "diceExpr": "1d6",
+  "diceRule": "gte",
+  "diceThreshold": 4,
+  "showResult": false,
+  "stop": false,
+  "judgeLineType": "chat",
+  "diceBranches": [],
+  "playerIds": [],
+  "playerBranches": [],
+  "relationBranches": [],
+  "roomBranches": [],
+  "countMode": "script",
+  "countScriptId": null,
+  "countInteractActions": [],
+  "countValue": 0,
+  "countAutoReset": false,
+  "countResetSecs": 86400,
+  "countNextResetAt": null,
+  "countOrgasmBaseline": null,
+  "countBranches": [],
+  "lotteryBalls": [],
+  "lotteryEmptyId": null,
+  "lotteryDrawn": {},
+  "lotteryAutoReset": false,
+  "lotteryResetSecs": 86400,
+  "lotteryNextResetAt": null,
+  "elseId": null
+ }
+];
+const PSArchiveFields = PSArchiveDefaults.map(row => Object.entries(row));
+function PSArchiveRow(input, kind) {
+	const row = { ...input }, mask = [];
+	PSArchiveFields[kind].forEach(([k, value], i) => {
+		const x = row[k];
+		if (x !== value && !(value && typeof value === "object" && x && typeof x === "object" && JSON.stringify(x) === JSON.stringify(value))) return;
+		const word = Math.floor(i / 30);
+		mask[word] = (mask[word] || 0) | (1 << (i % 30));
+		delete row[k];
+	});
+	return [mask, row];
+}
+function PSExpandRow(pair, kind) {
+	if (!Array.isArray(pair) || !Array.isArray(pair[0]) || !pair[1] || typeof pair[1] !== "object") throw Error("Invalid archive row");
+	const [mask, row] = pair;
+	PSArchiveFields[kind].forEach(([k, value], i) => {
+		if (mask[Math.floor(i / 30)] & (1 << (i % 30))) row[k] = value && typeof value === "object" ? PSDeepClone(value) : value;
+	});
+	return row;
+}
+function PSArchiveJSON(data) {
+	if (!data || !Array.isArray(data.scripts) || (data.v != null && data.v !== 1)) return JSON.stringify(data);
+	const scripts = data.scripts.map(sc => {
+		const pair = PSArchiveRow(sc, 0);
+		if (Array.isArray(sc.nodes)) pair[1].nodes = sc.nodes.map(n => PSArchiveRow(n, 1));
+		return pair;
+	});
+	const body = { ...data, v: 2, scripts };
+	delete body.bindings;
+	delete body.checksum;
+	const raw = JSON.stringify(body);
+	return raw.slice(0, -1) + ',"checksum":"' + PSPkgHash(raw) + '"}';
+}
+function PSExpandArchive(data) {
+	if (!data || data.v !== 2) return data;
+	const { checksum, ...body } = data;
+	if (!checksum || PSPkgHash(JSON.stringify(body)) !== checksum) throw Error("Archive checksum mismatch");
+	body.scripts = body.scripts.map(pair => {
+		const sc = PSExpandRow(pair, 0);
+		if (!Array.isArray(sc.nodes)) throw Error("Missing nodes");
+		sc.nodes = sc.nodes.map(n => PSExpandRow(n, 1));
+		return sc;
+	});
+	body.v = 1;
+	return body;
+}
+
+
+const PSDeflateLicense = "MIT License\n\nCopyright (c) 2026 Arjun Barrett\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.";
+var PSDeflate=(()=>{var lr=Object.defineProperty;var Gr=Object.getOwnPropertyDescriptor;var Or=Object.getOwnPropertyNames;var qr=Object.prototype.hasOwnProperty;var Lr=(r,n)=>{for(var t in n)lr(r,t,{get:n[t],enumerable:!0})},Pr=(r,n,t,e)=>{if(n&&typeof n=="object"||typeof n=="function")for(let i of Or(n))!qr.call(r,i)&&i!==t&&lr(r,i,{get:()=>n[i],enumerable:!(e=Gr(n,i))||e.enumerable});return r};var $r=r=>Pr(lr({},"__esModule",{value:!0}),r);var dr={};Lr(dr,{deflateSync:()=>Zr,inflateSync:()=>Er});var I=Uint8Array,H=Uint16Array,xr=Int32Array,fr=new I([0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0,0,0,0]),hr=new I([0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12,12,13,13,0,0]),gr=new I([16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15]),Ur=function(r,n){for(var t=new H(31),e=0;e<31;++e)t[e]=n+=1<<r[e-1];for(var i=new xr(t[30]),e=1;e<30;++e)for(var a=t[e];a<t[e+1];++a)i[a]=a-t[e]<<5|e;return{b:t,r:i}},Fr=Ur(fr,2),Dr=Fr.b,yr=Fr.r;Dr[28]=258,yr[258]=28;var Tr=Ur(hr,0),Hr=Tr.b,Ar=Tr.r,wr=new H(32768);for(l=0;l<32768;++l)J=(l&43690)>>1|(l&21845)<<1,J=(J&52428)>>2|(J&13107)<<2,J=(J&61680)>>4|(J&3855)<<4,wr[l]=((J&65280)>>8|(J&255)<<8)>>1;var J,l,Y=(function(r,n,t){for(var e=r.length,i=0,a=new H(n);i<e;++i)r[i]&&++a[r[i]-1];var h=new H(n);for(i=1;i<n;++i)h[i]=h[i-1]+a[i-1]<<1;var c;if(t){c=new H(1<<n);var p=15-n;for(i=0;i<e;++i)if(r[i])for(var x=i<<4|r[i],o=n-r[i],s=h[r[i]-1]++<<o,u=s|(1<<o)-1;s<=u;++s)c[wr[s]>>p]=x}else for(c=new H(e),i=0;i<e;++i)r[i]&&(c[i]=wr[h[r[i]-1]++]>>15-r[i]);return c}),k=new I(288);for(l=0;l<144;++l)k[l]=8;var l;for(l=144;l<256;++l)k[l]=9;var l;for(l=256;l<280;++l)k[l]=7;var l;for(l=280;l<288;++l)k[l]=8;var l,ar=new I(32);for(l=0;l<32;++l)ar[l]=5;var l,Nr=Y(k,9,0),Rr=Y(k,9,1),Vr=Y(ar,5,0),Wr=Y(ar,5,1),vr=function(r){for(var n=r[0],t=1;t<r.length;++t)r[t]>n&&(n=r[t]);return n},V=function(r,n,t){var e=n/8|0;return(r[e]|r[e+1]<<8)>>(n&7)&t},cr=function(r,n){var t=n/8|0;return(r[t]|r[t+1]<<8|r[t+2]<<16)>>(n&7)},zr=function(r){return(r+7)/8|0},Cr=function(r,n,t){return(n==null||n<0)&&(n=0),(t==null||t>r.length)&&(t=r.length),new I(r.subarray(n,t))};var Yr=["unexpected EOF","invalid block type","invalid length/literal","invalid distance","stream finished","no stream handler",,"no callback","invalid UTF-8 data","extra field too long","date not in range 1980-2099","filename too long","stream finishing","invalid zip data"],Q=function(r,n,t){var e=new Error(n||Yr[r]);if(e.code=r,Error.captureStackTrace&&Error.captureStackTrace(e,Q),!t)throw e;return e},jr=function(r,n,t,e){var i=r.length,a=e?e.length:0;if(!i||n.f&&!n.l)return t||new I(0);var h=!t,c=h||n.i!=2,p=n.i;h&&(t=new I(i*3));var x=function(nr){var tr=t.length;if(nr>tr){var _=new I(Math.max(tr*2,nr));_.set(t),t=_}},o=n.f||0,s=n.p||0,u=n.b||0,g=n.l,D=n.d,y=n.m,E=n.n,R=i*8;do{if(!g){o=V(r,s,1);var q=V(r,s+1,3);if(s+=3,q)if(q==1)g=Rr,D=Wr,y=9,E=5;else if(q==2){var Z=V(r,s,31)+257,M=V(r,s+10,15)+4,v=Z+V(r,s+5,31)+1;s+=14;for(var f=new I(v),S=new I(19),z=0;z<M;++z)S[gr[z]]=V(r,s+z*3,7);s+=M*3;for(var C=vr(S),X=(1<<C)-1,L=Y(S,C,1),z=0;z<v;){var G=L[V(r,s,X)];s+=G&15;var A=G>>4;if(A<16)f[z++]=A;else{var U=0,w=0;for(A==16?(w=3+V(r,s,3),s+=2,U=f[z-1]):A==17?(w=3+V(r,s,7),s+=3):A==18&&(w=11+V(r,s,127),s+=7);w--;)f[z++]=U}}var O=f.subarray(0,Z),F=f.subarray(Z);y=vr(O),E=vr(F),g=Y(O,y,1),D=Y(F,E,1)}else Q(1);else{var A=zr(s)+4,B=r[A-4]|r[A-3]<<8,T=A+B;if(T>i){p&&Q(0);break}c&&x(u+B),t.set(r.subarray(A,T),u),n.b=u+=B,n.p=s=T*8,n.f=o;continue}if(s>R){p&&Q(0);break}}c&&x(u+131072);for(var rr=(1<<y)-1,N=(1<<E)-1,j=s;;j=s){var U=g[cr(r,s)&rr],P=U>>4;if(s+=U&15,s>R){p&&Q(0);break}if(U||Q(2),P<256)t[u++]=P;else if(P==256){j=s,g=null;break}else{var $=P-254;if(P>264){var z=P-257,m=fr[z];$=V(r,s,(1<<m)-1)+Dr[z],s+=m}var W=D[cr(r,s)&N],d=W>>4;W||Q(3),s+=W&15;var F=Hr[d];if(d>3){var m=hr[d];F+=cr(r,s)&(1<<m)-1,s+=m}if(s>R){p&&Q(0);break}c&&x(u+131072);var b=u+$;if(u<F){var or=a-F,sr=Math.min(F,b);for(or+u<0&&Q(3);u<sr;++u)t[u]=e[or+u]}for(;u<b;++u)t[u]=t[u-F]}}n.l=g,n.p=j,n.b=u,n.f=o,g&&(o=1,n.m=y,n.d=D,n.n=E)}while(!o);return u!=t.length&&h?Cr(t,0,u):t.subarray(0,u)},K=function(r,n,t){t<<=n&7;var e=n/8|0;r[e]|=t,r[e+1]|=t>>8},er=function(r,n,t){t<<=n&7;var e=n/8|0;r[e]|=t,r[e+1]|=t>>8,r[e+2]|=t>>16},pr=function(r,n){for(var t=[],e=0;e<r.length;++e)r[e]&&t.push({s:e,f:r[e]});var i=t.length,a=t.slice();if(!i)return{t:Br,l:0};if(i==1){var h=new I(t[0].s+1);return h[t[0].s]=1,{t:h,l:1}}t.sort(function(T,Z){return T.f-Z.f}),t.push({s:-1,f:25001});var c=t[0],p=t[1],x=0,o=1,s=2;for(t[0]={s:-1,f:c.f+p.f,l:c,r:p};o!=i-1;)c=t[t[x].f<t[s].f?x++:s++],p=t[x!=o&&t[x].f<t[s].f?x++:s++],t[o++]={s:-1,f:c.f+p.f,l:c,r:p};for(var u=a[0].s,e=1;e<i;++e)a[e].s>u&&(u=a[e].s);var g=new H(u+1),D=mr(t[o-1],g,0);if(D>n){var e=0,y=0,E=D-n,R=1<<E;for(a.sort(function(Z,M){return g[M.s]-g[Z.s]||Z.f-M.f});e<i;++e){var q=a[e].s;if(g[q]>n)y+=R-(1<<D-g[q]),g[q]=n;else break}for(y>>=E;y>0;){var A=a[e].s;g[A]<n?y-=1<<n-g[A]++-1:++e}for(;e>=0&&y;--e){var B=a[e].s;g[B]==n&&(--g[B],++y)}D=n}return{t:new I(g),l:D}},mr=function(r,n,t){return r.s==-1?Math.max(mr(r.l,n,t+1),mr(r.r,n,t+1)):n[r.s]=t},Mr=function(r){for(var n=r.length;n&&!r[--n];);for(var t=new H(++n),e=0,i=r[0],a=1,h=function(p){t[e++]=p},c=1;c<=n;++c)if(r[c]==i&&c!=n)++a;else{if(!i&&a>2){for(;a>138;a-=138)h(32754);a>2&&(h(a>10?a-11<<5|28690:a-3<<5|12305),a=0)}else if(a>3){for(h(i),--a;a>6;a-=6)h(8304);a>2&&(h(a-3<<5|8208),a=0)}for(;a--;)h(i);a=1,i=r[c]}return{c:t.subarray(0,e),n}},ir=function(r,n){for(var t=0,e=0;e<n.length;++e)t+=r[e]*n[e];return t},Ir=function(r,n,t){var e=t.length,i=zr(n+2);r[i]=e&255,r[i+1]=e>>8,r[i+2]=r[i]^255,r[i+3]=r[i+1]^255;for(var a=0;a<e;++a)r[i+a+4]=t[a];return(i+4+e)*8},Sr=function(r,n,t,e,i,a,h,c,p,x,o){K(n,o++,t),++i[256];for(var s=pr(i,15),u=s.t,g=s.l,D=pr(a,15),y=D.t,E=D.l,R=Mr(u),q=R.c,A=R.n,B=Mr(y),T=B.c,Z=B.n,M=new H(19),v=0;v<q.length;++v)++M[q[v]&31];for(var v=0;v<T.length;++v)++M[T[v]&31];for(var f=pr(M,7),S=f.t,z=f.l,C=19;C>4&&!S[gr[C-1]];--C);var X=x+5<<3,L=ir(i,k)+ir(a,ar)+h,G=ir(i,u)+ir(a,y)+h+14+3*C+ir(M,S)+2*M[16]+3*M[17]+7*M[18];if(p>=0&&X<=L&&X<=G)return Ir(n,o,r.subarray(p,p+x));var U,w,O,F;if(K(n,o,1+(G<L)),o+=2,G<L){U=Y(u,g,0),w=u,O=Y(y,E,0),F=y;var rr=Y(S,z,0);K(n,o,A-257),K(n,o+5,Z-1),K(n,o+10,C-4),o+=14;for(var v=0;v<C;++v)K(n,o+3*v,S[gr[v]]);o+=3*C;for(var N=[q,T],j=0;j<2;++j)for(var P=N[j],v=0;v<P.length;++v){var $=P[v]&31;K(n,o,rr[$]),o+=S[$],$>15&&(K(n,o,P[v]>>5&127),o+=P[v]>>12)}}else U=Nr,w=k,O=Vr,F=ar;for(var v=0;v<c;++v){var m=e[v];if(m>255){var $=m>>18&31;er(n,o,U[$+257]),o+=w[$+257],$>7&&(K(n,o,m>>23&31),o+=fr[$]);var W=m&31;er(n,o,O[W]),o+=F[W],W>3&&(er(n,o,m>>5&8191),o+=hr[W])}else er(n,o,U[m]),o+=w[m]}return er(n,o,U[256]),o+w[256]},Jr=new xr([65540,131080,131088,131104,262176,1048704,1048832,2114560,2117632]),Br=new I(0),Kr=function(r,n,t,e,i,a){var h=a.z||r.length,c=new I(e+h+5*(1+Math.ceil(h/7e3))+i),p=c.subarray(e,c.length-i),x=a.l,o=(a.r||0)&7;if(n){o&&(p[0]=a.r>>3);for(var s=Jr[n-1],u=s>>13,g=s&8191,D=(1<<t)-1,y=a.p||new H(32768),E=a.h||new H(D+1),R=Math.ceil(t/3),q=2*R,A=function(ur){return(r[ur]^r[ur+1]<<R^r[ur+2]<<q)&D},B=new xr(25e3),T=new H(288),Z=new H(32),M=0,v=0,f=a.i||0,S=0,z=a.w||0,C=0;f+2<h;++f){var X=A(f),L=f&32767,G=E[X];if(y[L]=G,E[X]=L,z<=f){var U=h-f;if((M>7e3||S>24576)&&(U>423||!x)){o=Sr(r,p,0,B,T,Z,v,S,C,f-C,o),S=M=v=0,C=f;for(var w=0;w<286;++w)T[w]=0;for(var w=0;w<30;++w)Z[w]=0}var O=2,F=0,rr=g,N=L-G&32767;if(U>2&&X==A(f-N))for(var j=Math.min(u,U)-1,P=Math.min(32767,f),$=Math.min(258,U);N<=P&&--rr&&L!=G;){if(r[f+O]==r[f+O-N]){for(var m=0;m<$&&r[f+m]==r[f+m-N];++m);if(m>O){if(O=m,F=N,m>j)break;for(var W=Math.min(N,m-2),d=0,w=0;w<W;++w){var b=f-N+w&32767,or=y[b],sr=b-or&32767;sr>d&&(d=sr,G=b)}}}L=G,G=y[L],N+=L-G&32767}if(F){B[S++]=268435456|yr[O]<<18|Ar[F];var nr=yr[O]&31,tr=Ar[F]&31;v+=fr[nr]+hr[tr],++T[257+nr],++Z[tr],z=f+O,++M}else B[S++]=r[f],++T[r[f]]}}for(f=Math.max(f,z);f<h;++f)B[S++]=r[f],++T[r[f]];o=Sr(r,p,x,B,T,Z,v,S,C,f-C,o),x||(a.r=o&7|p[o/8|0]<<3,o-=7,a.h=E,a.p=y,a.i=f,a.w=z)}else{for(var f=a.w||0;f<h+x;f+=65535){var _=f+65535;_>=h&&(p[o/8|0]=x,_=h),o=Ir(p,o+1,r.subarray(f,_))}a.i=h}return Cr(c,0,e+zr(o)+i)};var Qr=function(r,n,t,e,i){if(!i&&(i={l:1},n.dictionary)){var a=n.dictionary.subarray(-32768),h=new I(a.length+r.length);h.set(a),h.set(r,a.length),r=h,i.w=a.length}return Kr(r,n.level==null?6:n.level,n.mem==null?i.l?Math.ceil(Math.max(8,Math.min(13,Math.log(r.length)))*1.5):20:12+n.mem,t,e,i)};function Zr(r,n){return Qr(r,n||{},0,0)}function Er(r,n){return jr(r,{i:2},n&&n.out,n&&n.dictionary)}var Xr=typeof TextDecoder<"u"&&new TextDecoder,kr=0;try{Xr.decode(Br,{stream:!0}),kr=1}catch{}return $r(dr);})();
+
+
+const PSCodecKeys = ["id", ...Object.keys(PSArchiveDefaults[1]), "nx", "ny", "verticalX", "verticalY", "outfitItemsMode", "outfitSafety"];
+const PSCodecIndex = new Map(PSCodecKeys.map((k,i) => [k,i]));
+const PSCodecDefaults = { ...PSArchiveDefaults[1], outfitItemsMode:"add", outfitSafety:"normal" };
+const PSCodecBranches = ["diceBranches","roomBranches","countBranches","playerBranches","relationBranches","lotteryBalls","callBranches"];
+function PSCodecLink(k, value, ref) {
+	if (["nextId","yesId","noId","elseId","varGtId","varLtId","varEqId","varTargetNode","lotteryEmptyId","callFallbackId"].includes(k)) return ref(value);
+	if (k === "extraIds" && Array.isArray(value)) return value.map(ref);
+	if ((k === "timeRules" || PSCodecBranches.includes(k)) && Array.isArray(value)) {
+		const prop = k === "callBranches" ? "nextId" : "nodeId";
+		return value.map(b => b && Object.hasOwn(b,prop) ? { ...b, [prop]:ref(b[prop]) } : b);
+	}
+	return value;
+}
+
+function PSCodecScript(sc) {
+	const ids = sc.nodes.map(n => n.id);
+	if (ids.some(id => typeof id !== "string" || id.length > 512)) throw Error("Invalid node ID");
+	const index = new Map(ids.map((id,i) => [id,i]));
+	const ref = value => {
+		if (typeof value === "number") throw Error("Numeric reference");
+		return index.has(value) ? index.get(value) : value;
+	};
+	const layouts = [], seen = new Map();
+	const nodes = sc.nodes.map(n => {
+		const keys = Object.keys(n);
+		const signature = JSON.stringify(keys);
+		if (!seen.has(signature)) {
+			seen.set(signature,layouts.length);
+			layouts.push(keys.map(k => PSCodecIndex.get(k) ?? k));
+		}
+		const row = [seen.get(signature)];
+		keys.forEach((k,i) => {
+			if (k === "id") return;
+			const x = n[k], d = PSCodecDefaults[k];
+			if (x === d || (d && typeof d === "object" && x && typeof x === "object" && JSON.stringify(x) === JSON.stringify(d))) return;
+			row.push(i,PSCodecLink(k,x,ref));
+		});
+		return row;
+	});
+	return [{ ...sc, nodes }, ids, layouts];
+}
+
+function PSCodecExpand(tuple, budget) {
+	const [sc,ids,layouts] = tuple;
+	if (!sc || !Array.isArray(sc.nodes) || !Array.isArray(ids) || ids.length !== sc.nodes.length ||
+		ids.some(id => typeof id !== "string" || id.length > 512) || !Array.isArray(layouts) || layouts.length > ids.length ||
+		(budget.nodes -= ids.length) < 0) throw Error("Invalid node table");
+	const keys = layouts.map(layout => {
+		if (!Array.isArray(layout) || layout.length > 256) throw Error("Invalid layout");
+		return layout.map(token => {
+			const k = typeof token === "string" ? token : Number.isInteger(token) && PSCodecKeys[token];
+			if (typeof k !== "string" || k === "__proto__" || k.length > 256) throw Error("Invalid field");
+			return k;
+		});
+	});
+	const ref = value => {
+		if (typeof value !== "number") return value;
+		if (!Number.isInteger(value) || value < 0 || value >= ids.length || (budget.links -= ids[value].length + 1) < 0) throw Error("Invalid link");
+		return ids[value];
+	};
+	sc.nodes = sc.nodes.map((row,i) => {
+		if (!Array.isArray(row) || !Number.isInteger(row[0]) || !keys[row[0]]) throw Error("Invalid row");
+		const n = {};
+		let cursor = 1;
+		keys[row[0]].forEach((k,j) => {
+			if (k === "id") n.id = ids[i];
+			else if (row[cursor] === j) {
+				n[k] = PSCodecLink(k,row[cursor+1],ref);
+				cursor += 2;
+			} else {
+				if (!Object.hasOwn(PSCodecDefaults,k)) throw Error("Missing field");
+				const d = PSCodecDefaults[k];
+				n[k] = d && typeof d === "object" ? (Array.isArray(d) ? [] : {}) : d;
+			}
+		});
+		if (cursor !== row.length || n.id !== ids[i]) throw Error("Invalid row length");
+		return n;
+	});
+	return sc;
+}
+
+
+function PSLocalBits(bytes) {
+	let out = "", bits = 0, value = 0;
+	for (const byte of bytes) {
+		value = (value << 8) | byte;
+		bits += 8;
+		if (bits >= 15) {
+			bits -= 15;
+			out += String.fromCharCode(32 + ((value >>> bits) & 32767));
+		}
+	}
+	if (bits) out += String.fromCharCode(32 + ((value << (15 - bits)) & 32767));
+	return bytes.length.toString(36) + ":" + out;
+}
+function PSLocalBytes(text) {
+	const i = text.indexOf(":"), n = parseInt(text.slice(0,i),36);
+	if (i < 1 || !(n > 0 && n <= 9000000) || Math.ceil(n*8/15) !== text.length-i-1) throw Error("Invalid local size");
+	const out = new Uint8Array(n);
+	let bits = 0, value = 0, j = 0;
+	for (let k=i+1;k<text.length;k++) {
+		const word = text.charCodeAt(k)-32;
+		if (word < 0 || word > 32767) throw Error("Invalid local data");
+		value = (value << 15) | word;
+		bits += 15;
+		while (bits >= 8 && j < n) {
+			bits -= 8;
+			out[j++] = (value >>> bits) & 255;
+		}
+	}
+	return out;
+}
+function PSCodecEncode(data, tag) {
+	try {
+		const body = JSON.parse(JSON.stringify(data));
+		if (tag !== "g3") delete body.bindings;
+		const original = JSON.stringify(body);
+		body.scripts = body.scripts.map(PSCodecScript);
+		const json = JSON.stringify(body);
+		const bytes = new TextEncoder().encode(json);
+		if (bytes.length > (tag === "g3" ? 1048576 : 8388608)) return null;
+		const compressed = PSDeflate.deflateSync(bytes,{level:6});
+		let bin = "";
+		if (tag !== "l3") for (let i=0;i<compressed.length;i+=8192) bin += String.fromCharCode(...compressed.subarray(i,i+8192));
+		const raw = tag + ":" + bytes.length.toString(36) + ":" + PSPkgHash(json) + ":" + (tag === "l3" ? PSLocalBits(compressed) : btoa(bin));
+		
+		return JSON.stringify(PSCodecDecode(raw,tag)) === original ? raw : null;
+	} catch (e) { return null; }
+}
+
+function PSCodecDecode(raw,tag) {
+	const parts = raw.split(":",4);
+	if (parts.length !== 4) throw Error("Invalid header");
+	parts[3] = raw.slice(parts[0].length+parts[1].length+parts[2].length+3);
+	const size = parseInt(parts[1],36), packet = tag === "g3";
+	if (parts[0] !== tag || !Number.isInteger(size) || parts[1] !== size.toString(36) || size <= 0 || size > (packet ? 1048576 : 8388608) ||
+		!parts[3] || parts[3].length > (packet ? 48000 : 12000000)) throw Error("Invalid compressed data");
+	const bytes = tag === "l3" ? PSLocalBytes(parts[3]) : Uint8Array.from(atob(parts[3]),c=>c.charCodeAt(0));
+	const plain = PSDeflate.inflateSync(bytes,{out:new Uint8Array(size+1)});
+	if (plain.length !== size) throw Error("Length mismatch");
+	const json = new TextDecoder("utf-8",{fatal:true}).decode(plain);
+	if (PSPkgHash(json) !== parts[2]) throw Error("Checksum mismatch");
+	const body = JSON.parse(json);
+	if (body.v !== 1 || !Array.isArray(body.scripts) || body.scripts.length > (packet ? PS_MAX_PKG_SCRIPTS : PS_MAX_SCRIPTS)) throw Error("Invalid archive");
+	const budget = { nodes:packet ? 2000 : 20000, links:packet ? 1048576 : 8388608 };
+	body.scripts = body.scripts.map(tuple => PSCodecExpand(tuple,budget));
+	return body;
+}
 
 const PSStore = {
 	cloudReady: false,
@@ -239,7 +564,7 @@ const PSStore = {
 		if (!s.itemResume || typeof s.itemResume !== "object" || Array.isArray(s.itemResume)) s.itemResume = {};
 		if (!s.itemFolderVars || typeof s.itemFolderVars !== "object" || Array.isArray(s.itemFolderVars)) s.itemFolderVars = {};
 		if (!s.itemMarks || typeof s.itemMarks !== "object" || Array.isArray(s.itemMarks)) s.itemMarks = {};
-		if (!s.bindings || typeof s.bindings !== "object" || Array.isArray(s.bindings)) s.bindings = {};
+		if (s !== this.state || !s.bindings) s.bindings = {}; 
 		
 		const rawFolders = Array.isArray(s.folders) ? s.folders : [];
 		const folders = [];
@@ -284,6 +609,7 @@ const PSStore = {
 				sc.folderId = (typeof sc.folderId === "string" && folderById[sc.folderId]) ? sc.folderId : null;
 				sc.kind = sc.kind === "item" ? "item" : "normal";
 				sc.itemBind = PSNormalizeItemBind(sc.itemBind);
+				if (sc.pkgId) sc.cloudBio = false;
 				sc.itemNoItem = sc.itemNoItem === true;
 				sc.itemEvent = PS_ITEM_EVENTS.includes(sc.itemEvent) ? sc.itemEvent : "";
 				sc.triggers = PSInitTriggers(sc.triggers);
@@ -333,7 +659,7 @@ const PSStore = {
 					? sc.nodes.filter((n) => n && typeof n.id === "string").map((n) => {
 						const ntype = PSTypeNames.includes(n.type) ? n.type : "chat";
 						
-						return Object.assign({}, n, {
+						return PSNormalizeTimeJudge(Object.assign({}, n, {
 							id: n.id,
 							type: ntype,
 							text: String(n.text ?? "").slice(0, PSNodeTextCap(ntype)),
@@ -412,7 +738,7 @@ const PSStore = {
 							lotteryResetSecs: PSClamp(Number(n.lotteryResetSecs) || 86400, 1, 315360000),
 							lotteryNextResetAt: (typeof n.lotteryNextResetAt === "number") ? n.lotteryNextResetAt : null,
 							elseId: (typeof n.elseId === "string" && n.elseId) ? n.elseId : null,
-						});
+						}));
 					})
 					: [];
 				return sc;
@@ -425,6 +751,7 @@ const PSStore = {
 		if (!Array.isArray(s.packages)) s.packages = [];
 		s.packages = s.packages.filter((p) => p && typeof p.pkgId === "string" && p.pkgId).map((p) => ({
 			pkgId: p.pkgId,
+			sid: String(p.sid || ""),
 			ver: Number(p.ver) || 1,
 			hash: String(p.hash || ""),
 			owner: Number(p.owner) || 0,
@@ -455,27 +782,44 @@ const PSStore = {
 			return this.state;
 		}
 		let raw = PSStorage.get(key);
-		if (raw === null && this.cloudReady) {
-			
-			const legacy = PSStorage.get(this.legacyKey);
-			if (legacy !== null) { raw = legacy; PSStorage.remove(this.legacyKey); }
-		}
+		const legacy = raw === null && this.cloudReady ? PSStorage.get(this.legacyKey) : null;
+		if (legacy !== null) raw = legacy;
+		this.recovered = false;
+		this.localDamaged = false;
+		this.canRepair = false;
 		if (raw !== null) {
-			try { this.state = this.normalize(this.decode(raw)); }
-			catch (e) { PSErr("数据解析失败，已重置", e); this.state = this.normalize(this.emptyState()); }
-			if (this.cloudReady) this.migrateLocal(key, raw);
+			let data = this.readCloud(raw);
+			if (!data) {
+				
+				try {
+					const old = this.decode(raw);
+					if (old && (!old.v || old.v === 1) && Array.isArray(old.scripts)) {
+						old.scripts = old.scripts.filter(s => s && typeof s.id === "string" && Array.isArray(s.nodes));
+						if (old.scripts.length) data = this.normalize(old);
+					}
+				} catch (e) {   }
+			}
+			if (data) {
+				this.state = data;
+				if (this.cloudReady && (legacy !== null || !/^(u|l3):/.test(raw) || !data.revision)) {
+					const next = this.encodeLocal(data);
+					if (this.readCloud(next) && PSStorage.set(key, next) && legacy !== null) PSStorage.remove(this.legacyKey);
+				}
+				return this.state;
+			}
+			this.localDamaged = true;
+			for (const row of this.history()) {
+				if (row.conflict) continue;
+				const saved = this.readCloud(row.raw);
+				if (saved) {
+					this.state = saved;
+					this.recovered = true;
+					return this.state;
+				}
+			}
 		}
-		if (!this.state.scripts.length) this.state.scripts = [PSMakeDemoScript()];
+		this.state.scripts = [PSMakeDemoScript()];
 		return this.state;
-	},
-
-	 
-	migrateLocal(key, raw) {
-		try {
-			if (typeof raw === "string" && raw.indexOf("u:") === 0) return;
-			const next = this.encodeCloud(this.state);
-			if (typeof next === "string" && next !== raw) PSStorage.set(key, next);
-		} catch (e) {   }
 	},
 
 	 
@@ -491,13 +835,13 @@ const PSStore = {
 
 	 
 	encodeCloud(state) {
-		const json = JSON.stringify(state);
+		const json = PSArchiveJSON(state);
 		try {
 			if (typeof LZString !== "undefined" && LZString && typeof LZString.compressToUTF16 === "function") {
 				return "u:" + LZString.compressToUTF16(json);
 			}
 		} catch (e) {   }
-		return this.encode(state);
+		return json;
 	},
 
 	
@@ -519,6 +863,7 @@ const PSStore = {
 
 	 
 	decode(raw) {
+		if (typeof raw === "string" && /^(l3|d3):/.test(raw)) return PSCodecDecode(raw,raw.slice(0,2));
 		let text = raw;
 		if (typeof raw === "string" && raw.indexOf("p:") === 0) {
 			try {
@@ -550,7 +895,102 @@ const PSStore = {
 				}
 			} catch (e) {   }
 		}
-		return JSON.parse(text);
+		return PSExpandArchive(JSON.parse(text));
+	},
+
+	
+	history() {
+		const base = this.baseKey(), rows = [];
+		if (!base) return rows;
+		for (let i = 0; i < 15; i++) {
+			const key = base + ":history:" + i;
+			try {
+				const obj = JSON.parse(PSStorage.get(key));
+				if (obj && typeof obj.raw === "string" && obj.account === this.accountNum)
+					rows.push({ ...obj, key, slot: i, conflict: i >= 12 });
+			} catch (e) {   }
+		}
+		const old = PSStorage.get(base + ":recovery");
+		if (old) rows.push({ raw: old, key: base + ":recovery", at: 0, reason: "conflict", account: this.accountNum, conflict: true });
+		return rows.sort((a,b) => b.at - a.at);
+	},
+
+	snapshot(reason, state = this.state, raw = null) {
+		const base = this.baseKey();
+		if (!base || !state) return false;
+		const conflict = reason === "conflict";
+		const rows = this.history().filter(r => r.conflict === conflict && r.slot != null);
+		const at = Math.max(PSNow(), (rows[0]?.at || 0) + 1);
+		if (reason === "auto" && rows.length && at - rows[0].at < 300000) return true;
+		raw = raw || this.encodeLocal(state);
+		if (!this.readCloud(raw)) return false;
+		if (rows[0]?.raw === raw && (reason === "auto" || reason === rows[0].reason)) return true;
+		const from = conflict ? 12 : 0, end = conflict ? 15 : 12;
+		let slot = from;
+		while (slot < end && rows.some(r => r.slot === slot)) slot++;
+		if (slot === end) slot = rows[rows.length - 1].slot;
+		const key = base + ":history:" + slot;
+		const entry = JSON.stringify({ raw, reason, at, account: this.accountNum });
+		const rest = rows.filter(r => r.slot !== slot);
+		while (!PSStorage.set(key, entry)) {
+			const idx = rest.map(r => r.reason).lastIndexOf("auto");
+			if (conflict || idx < 0 || rest.length < 2) { this.warnQuota(); return false; }
+			PSStorage.remove(rest.splice(idx, 1)[0].key);
+		}
+		
+		let units = raw.length;
+		if (!conflict) for (const r of rest) {
+			units += r.raw.length;
+			if (units > 1024 * 1024) PSStorage.remove(r.key);
+		}
+		return true;
+	},
+
+	restore(row) {
+		if (!row || row.account !== this.accountNum || (!this.canSync() && !(this.canRepair && Player.MemberNumber === this.accountNum)) ||
+			!this.history().some(r => r.key === row.key && r.raw === row.raw)) return false;
+		const next = this.readCloud(row.raw);
+		if (!next || !this.snapshot("restore")) return false;
+		if (this.canRepair) { this.cloudReady = true; this.canRepair = false; }
+		if (this.saveTimer) { clearTimeout(this.saveTimer); this.saveTimer = null; }
+		PSQueue = [];
+		if (PSRuns.size) PSAbortCore(true, "restore");
+		PSEventQueues.clear();
+		PSInEvents.clear();
+		next.revision = Math.max(Number(next.revision) || 0, Number(this.state.revision) || 0);
+		next.syncedPackages = this.state.syncedPackages || [];
+		this.state = next;
+		PSUI.selScriptId = null;
+		PSUI.selNodeId = null;
+		const ok = this.save();
+		if (ok) { this.conflict = false; this.recovered = false; this.localDamaged = false; }
+		return ok;
+	},
+
+	mergeLocalOnly(local) {
+		const remote = this.state;
+		const synced = new Set(local.syncedPackages || []);
+		const keep = (local.packages || []).filter(p => !synced.has(p.pkgId) && !remote.packages.some(q => q.pkgId === p.pkgId));
+		for (const p of keep) {
+			const folder = local.folders.find(f => f.id === p.folderId && f.kind === "hidden");
+			const scripts = local.scripts.filter(s => s.pkgId === p.pkgId && p.scripts.includes(s.id));
+			if (!folder || scripts.length !== p.scripts.length || remote.folders.length >= PS_MAX_FOLDERS ||
+				remote.folders.some(f => f.id === folder.id) || remote.scripts.some(s => p.scripts.includes(s.id))) {
+				this.writeRecovery(local);
+				continue;
+			}
+			remote.folders.push(folder);
+			remote.scripts.push(...scripts);
+			remote.packages.push(p);
+			for (const [fp, m] of Object.entries(local.itemMarks)) if (m && m.pkg === p.pkgId && !remote.itemMarks[fp]) remote.itemMarks[fp] = m;
+			for (const id of p.scripts) if (local.itemResume[id]) remote.itemResume[id] = local.itemResume[id];
+			remote.itemFolderVars = { ...local.itemFolderVars, ...remote.itemFolderVars };
+		}
+	},
+
+	writeRecovery(local) {
+		this.conflict = true;
+		return this.snapshot("conflict", local);
 	},
 
 	
@@ -566,6 +1006,9 @@ const PSStore = {
 			const userScripts = prevUnbound ? prevUnbound.filter((s) => s.id !== "demo1" || JSON.stringify(s) !== JSON.stringify(demo)) : null;
 			if (this.saveTimer) { clearTimeout(this.saveTimer); this.saveTimer = null; }
 			this.accountNum = num;
+			this.packageQueued = false;
+			this.conflict = false;
+			this.bioQueued = false;
 			this.cloudReady = ready;
 			if (!ready) {
 				this.lastLoginData = null;
@@ -573,17 +1016,42 @@ const PSStore = {
 				this.refreshCloudInfo();
 			}
 			this.load();
+			const local = this.state;
+			const raw = this.lastLoginData && this.lastLoginData[this.cloudKey];
 			const draft = !ready && this.readCloud(PSStorage.get(this.baseKey() + ":draft"));
-			if (!ready) {
-				const cache = typeof Player !== "undefined" && Player && Player.MemberNumber === num && Player.ExtensionSettings;
-				const copy = draft || (cache && this.readCache(cache[this.cacheKey]));
-				if (copy) this.state = copy;
-			}
-			if (cloudState) {
+			const cached = typeof Player !== "undefined" && Player && Player.MemberNumber === num && Player.ExtensionSettings && Player.ExtensionSettings[this.cacheKey];
+			const incoming = PSPkgHash(raw);
+			const same = local.cloudBase === incoming;
+			const bioHash = this.bioHash();
+			const hasBio = local.scripts.some(s => s.cloudBio);
+			const changedBio = hasBio && local.bioBase && local.bioBase !== bioHash;
+			const retry = ready && !this.localDamaged && same && (local.pendingCloud || (local.pendingBio && !changedBio));
+			if (this.localDamaged && !cloudState && ready) {
 				
-				this.state = this.normalize(cloudState);
-				const key = this.baseKey();
-				if (key) PSStorage.set(key, this.encodeCloud(this.state));
+				this.cloudReady = false;
+				this.canRepair = true;
+				this.conflict = true;
+				return;
+			}
+			if (draft) this.state = draft;
+			else if (!retry && (ready || !(local.pendingCloud || local.pendingBio || local.awaitingCloud))) {
+				const remote = ready ? cloudState : cached && this.readCache(cached);
+				if (remote) {
+					const uncertain = local.pendingCloud || local.pendingBio || changedBio || (hasBio && !local.bioBase && !PSBioUnpack(Player.Description || "")) ||
+						(local.awaitingCloud && !same && (Number(remote.revision) || 0) <= (Number(local.revision) || 0));
+					if (ready && uncertain && !this.writeRecovery(local)) {
+						this.cloudReady = false;
+						return;
+					}
+					if (ready && !uncertain && !same && local.revision && !this.localDamaged) this.snapshot("remote", local);
+					this.state = this.normalize(remote);
+					this.state.syncedPackages = this.state.packages.map(p => p.pkgId);
+					this.state.cloudBase = incoming;
+					this.localDamaged = false;
+					this.recovered = false;
+					this.state.bioBase = bioHash;
+					this.mergeLocalOnly(local);
+				}
 			}
 			if (userScripts && userScripts.length) {
 				const byId = {};
@@ -594,11 +1062,10 @@ const PSStore = {
 				}
 			}
 			
-			if (!draft) this.mergeBio(num);
-			
-			const raw = this.lastLoginData && this.lastLoginData[this.cloudKey];
-			const cached = typeof Player !== "undefined" && Player && Player.ExtensionSettings && Player.ExtensionSettings[this.cacheKey];
-			if (ready && cloudState && typeof raw === "string" && /^(u|c):/.test(raw) && cached && !(userScripts && userScripts.length)) {
+			if (!draft && !retry && !this.state.pendingCloud && !this.state.pendingBio) this.mergeBio(num);
+			if (ready && cloudState && !retry && typeof raw === "string" && /^(u|c|d3):/.test(raw) && (cached || this.conflict) && !(userScripts && userScripts.length)
+				&& this.state.syncedPackages.length === this.state.packages.length) {
+				this.writeLocal(this.baseKey());
 				this.refreshCloudInfo();
 			} else if (ready || (userScripts && userScripts.length)) this.save();
 		}
@@ -622,7 +1089,7 @@ const PSStore = {
 				}
 				return 0;
 			}
-			const norm = this.normalize({ v: 1, scripts: bioScripts }).scripts;
+			const norm = this.normalize({ v: 1, scripts: bioScripts, folders: this.state.folders.map(f => ({ ...f })) }).scripts;
 			const byId = {};
 			this.state.scripts.forEach((s) => { byId[s.id] = s; });
 			let merged = 0;
@@ -650,45 +1117,127 @@ const PSStore = {
 		}, PS_SAVE_DEBOUNCE_MS);
 	},
 
+	
+	cloudBudget() {
+		const snap = this.lastAccountSnapshot;
+		let used = snap ? Math.max(0, snap.total - (snap.self || 0)) : 0;
+		const ext = typeof Player !== "undefined" && Player && Player.ExtensionSettings;
+		if (ext && typeof ext === "object") {
+			const rest = { ...ext };
+			delete rest[this.cacheKey];
+			used = Math.max(0, used - (snap && snap.keys && snap.keys.ExtensionSettings || 0)) + PSUTF8Bytes(JSON.stringify(rest));
+		}
+		return Math.max(0, Math.min(this.cloudCapKB() * 1024 || Infinity, PSCloudLimit() - used - 256));
+	},
+
+	
+	cloudView(packages) {
+		const st = this.state;
+		const ids = new Set(packages.map(p => p.pkgId));
+		const dirs = new Set(packages.map(p => p.folderId));
+		const scripts = new Set(packages.flatMap(p => p.scripts));
+		const view = {
+			v: 1, revision: st.revision, modifiedAt: st.modifiedAt, ui: st.ui, cloudCapKB: st.cloudCapKB, settings: st.settings, vars: st.vars,
+			scripts: st.scripts.filter(s => s.pkgId ? ids.has(s.pkgId) && scripts.has(s.id) : !s.cloudBio && !PSScriptHidden(s)),
+			folders: st.folders.filter(f => f.kind !== "hidden" || dirs.has(f.id)),
+		};
+		if (packages.length) {
+			view.packages = packages;
+			view.itemMarks = Object.fromEntries(Object.entries(st.itemMarks || {}).filter(([, m]) => m && ids.has(m.pkg)));
+			view.itemResume = Object.fromEntries(Object.entries(st.itemResume || {}).filter(([k]) => scripts.has(k)));
+			view.itemFolderVars = st.itemFolderVars;
+		}
+		return view;
+	},
+
+	planCloud() {
+		const limit = this.cloudBudget();
+		const attempt = packages => {
+			const view = this.cloudView(packages);
+			let payload = this.encodeCloud(view);
+			let size = PSUTF8Bytes(payload);
+			
+			const compareBase64 = size * 2 > limit;
+			if (size > 4096) {
+				const packed = PSCodecEncode(view,"d3");
+				if (packed && packed.length < size) { payload = packed; size = packed.length; }
+			}
+			if (compareBase64 && typeof LZString !== "undefined" && LZString && LZString.compressToBase64) {
+				const compact = "c:" + LZString.compressToBase64(PSArchiveJSON(view));
+				if (compact.length < size) { payload = compact; size = compact.length; }
+			}
+			return { view, payload, fits: size <= limit };
+		};
+		const st = this.state;
+		const packs = this.lastAccountSnapshot && Number.isFinite(this.lastAccountSnapshot.total)
+			? (st.packages || []).filter(p => p.folderId && st.folders.some(f => f.id === p.folderId && f.kind === "hidden")
+				&& p.scripts.length && p.scripts.every(id => st.scripts.some(s => s.id === id && s.pkgId === p.pkgId && s.folderId === p.folderId))) : [];
+		const all = attempt(packs);
+		if (all.fits || !packs.length) return all;
+		let best = attempt([]);
+		if (!best.fits) return best;
+		const prior = new Set(st.syncedPackages || []);
+		packs.sort((a,b) => Number(prior.has(b.pkgId)) - Number(prior.has(a.pkgId)) || b.installedAt - a.installedAt);
+		for (const p of packs) {
+			const next = attempt([...(best.view.packages || []), p]);
+			if (next.fits) best = next;
+		}
+		return best;
+	},
+
+	encodeLocal(data) {
+		const old = this.encodeCloud(data);
+		if (old.length < 1800) return old;
+		const packed = PSCodecEncode(data,"l3");
+		return packed && packed.length < old.length ? packed : old;
+	},
+
+	writeLocal(key) {
+		const data = { ...this.state };
+		delete data.bindings;
+		const raw = this.encodeLocal(data);
+		let ok = PSStorage.set(key, raw);
+		if (!ok) {
+			for (const r of this.history().reverse()) {
+				if (r.conflict || r.reason !== "auto") continue;
+				PSStorage.remove(r.key);
+				if ((ok = PSStorage.set(key, raw))) break;
+			}
+		}
+		if (!ok) this.warnQuota();
+		else if (key === this.baseKey()) this.snapshot("auto", this.state, raw);
+		return ok;
+	},
+
+	bioHash() {
+		const desc = typeof Player !== "undefined" && Player && Player.Description;
+		return PSPkgHash(JSON.stringify(PSBioUnpack(desc || "") || []));
+	},
+
 	save() {
 		if (!this.state) return false;
 		const key = this.baseKey();
 		if (!key) return false;
-		if (!this.cloudReady) {
-			const ok = PSStorage.set(key + ":draft", this.encodeCloud(this.state));
-			if (!ok) this.warnQuota();
-			return ok;
+		if (this.saveTimer) { clearTimeout(this.saveTimer); this.saveTimer = null; }
+		const st = this.state;
+		st.revision = (Number.isSafeInteger(st.revision) ? st.revision : 0) + 1;
+		st.modifiedAt = PSNow();
+		if (!this.cloudReady) return this.writeLocal(key + ":draft");
+		const plan = this.planCloud();
+		const accepted = this.saveCloud(plan.payload, plan.view);
+		if (accepted) {
+			this.packageQueued = true;
+			st.awaitingCloud = true;
+			st.syncedPackages = (plan.view.packages || []).map(p => p.pkgId);
 		}
-		
-		const normalScripts = this.state.scripts.filter((s) => !s.cloudBio);
-		const folders = Array.isArray(this.state.folders) ? this.state.folders : [];
-		
-		const localState = { v: 1, scripts: normalScripts, folders: folders, ui: this.state.ui, cloudCapKB: this.state.cloudCapKB };
-		const hiddenFolderIds = new Set(folders.filter((f) => f && f.kind === "hidden").map((f) => f.id));
-		const cloudState = {
-			v: 1,
-			scripts: normalScripts.filter((s) => !PSScriptHidden(s)),
-			folders: folders.filter((f) => !(f && hiddenFolderIds.has(f.id))),
-			ui: this.state.ui,
-			cloudCapKB: this.state.cloudCapKB,
-		};
-		let cloudPayload = this.encodeCloud(cloudState);
-		const cap = this.cloudCapKB() * 1024;
-		
-		if (cap && PSUTF8Bytes(cloudPayload) * 2 > cap && typeof LZString !== "undefined" && LZString && typeof LZString.compressToBase64 === "function") {
-			const compact = "c:" + LZString.compressToBase64(JSON.stringify(cloudState));
-			if (compact.length < PSUTF8Bytes(cloudPayload)) cloudPayload = compact;
-		}
-		let ok = PSStorage.set(key, this.encodeCloud(localState));
-		if (!ok) {
-			
-			const compact = this.encodeCompact(localState);
-			ok = PSStorage.set(key, compact);
-		}
-		if (!ok) this.warnQuota();
-		const cloudAccepted = this.saveCloud(cloudPayload, cloudState);
-		this.saveBio(cloudAccepted);
-		return ok;
+		st.pendingCloud = !accepted;
+		st.cloudBase = PSPkgHash(this.lastLoginData && this.lastLoginData[this.cloudKey]);
+		const savedBio = this.saveBio(accepted);
+		st.pendingBio = !savedBio && st.scripts.some(s => s.cloudBio && !s.pkgId);
+		st.bioBase = this.bioHash();
+		const written = this.writeLocal(key);
+		if (typeof PSUI !== "undefined" && PSUI.cloudWin && PSUI.cloudWin.style.display !== "none") PSUICloudWinRender();
+		return written;
 	},
 
 	
@@ -703,16 +1252,15 @@ const PSStore = {
 			const capKB = this.cloudCapKB();
 			if (capKB > 0 && PSUTF8Bytes(payload) > capKB * 1024) { this.warnCloudSize(payload, capKB); return false; }
 			if (typeof Player === "undefined" || !Player || typeof Player.CharacterID !== "string" || Player.CharacterID === "") return false;
+			const budget = this.cloudBudget();
+			if (PSUTF8Bytes(payload) > budget) { this.warnCloudSize(payload, Math.floor(budget / 1024)); return false; }
 			const obj = {};
 			obj[this.cloudKey] = payload;
 			
 			const ext = Player.ExtensionSettings;
 			if (ext && typeof ext === "object") {
 				const size = PSUTF8Bytes(payload);
-				const snap = this.lastAccountSnapshot;
-				const previous = (snap && snap.self || 0) + (typeof ext[this.cacheKey] === "string" ? PSUTF8Bytes(ext[this.cacheKey]) : 0);
-				const used = Math.max(0, (snap && snap.total || 0) - previous);
-				const remaining = Math.min(capKB ? capKB * 1024 : Infinity, PSCloudLimit() - used - 256) - size;
+				const remaining = budget - size;
 				let copy = size <= remaining ? payload : null;
 				if (!copy && remaining > 0 && cloudState && typeof LZString !== "undefined" && LZString && typeof LZString.compressToBase64 === "function") {
 					try {
@@ -722,10 +1270,11 @@ const PSStore = {
 				}
 				if (copy !== null || ext[this.cacheKey] != null) {
 					obj["ExtensionSettings." + this.cacheKey] = copy;
-					ext[this.cacheKey] = copy;
+					
 				}
 			}
 			ServerAccountUpdate.QueueData(obj);
+			if (ext && ("ExtensionSettings." + this.cacheKey) in obj) ext[this.cacheKey] = obj["ExtensionSettings." + this.cacheKey];
 			
 			try {
 				if (!this.lastLoginData || typeof this.lastLoginData !== "object") this.lastLoginData = {};
@@ -769,17 +1318,21 @@ const PSStore = {
 			if (typeof Player === "undefined" || !Player) return;
 			if (typeof ServerAccountUpdate === "undefined" || !ServerAccountUpdate || typeof ServerAccountUpdate.QueueData !== "function") return;
 			if (typeof LZString === "undefined" || !LZString || typeof LZString.compressToUTF16 !== "function") return;
-			const scripts = (this.state && Array.isArray(this.state.scripts)) ? this.state.scripts.filter((s) => s && s.cloudBio) : [];
+			if (!Player.CharacterID) return false;
+			const scripts = (this.state && Array.isArray(this.state.scripts)) ? this.state.scripts.filter((s) => s && !s.pkgId && s.cloudBio) : [];
 			const cur = (typeof Player.Description === "string") ? Player.Description : "";
 			
 			
-			const oldBio = PSBioUnpack(cur) || [];
+			const parsed = PSBioUnpack(cur);
+			if (!parsed && cur.includes(PS_BIO_START)) return false;
+			const oldBio = parsed || [];
 			const removed = oldBio.filter((s) => s && s.id && !scripts.some((x) => x.id === s.id));
 			if (removed.length && !cloudAccepted) {
 				for (const s of removed) scripts.push(s);
 				this.warnBioUncheckHold();
 			}
 			const pack = PSBioPack(scripts);
+			if (scripts.length && !pack) return false;
 			const b = PSBioBlockBounds(cur);
 			let next = null;
 			if (pack) {
@@ -832,20 +1385,15 @@ const PSStore = {
 					next = beforePart + (beforePart && afterPart ? "\n" : "") + afterPart;
 				}
 			}
-			if (next == null) return;   
+			if (next == null || next === cur) return true;   
 			if (next.length > PS_BIO_MAX) { this.warnBioTooBig(); return; }
-			
-			
-			
-			try {
-				if (typeof Player.CharacterID === "string" && Player.CharacterID !== "") {
-					Player.Description = next;
-				}
-			} catch (e) {   }
 			
 			const comp = String.fromCharCode(9580) + LZString.compressToUTF16(next);
 			const payload = (comp.length < next.length || next.startsWith(String.fromCharCode(9580))) ? comp : next;
 			ServerAccountUpdate.QueueData({ Description: payload });
+			Player.Description = next;
+			this.bioQueued = true;
+			return true;
 		} catch (e) {   }
 	},
 
@@ -893,6 +1441,7 @@ function PSBioPack(scripts) {
 	} catch (e) { return ""; }
 }
 
+
  
 function PSBioBlockBounds(desc) {
 	try {
@@ -911,6 +1460,7 @@ function PSBioBlockBounds(desc) {
 		return { startIdx, packIdx, endIdx };
 	} catch (e) { return null; }
 }
+
 
  
 function PSBioUnpack(desc) {
@@ -959,6 +1509,7 @@ function PSUTF8Bytes(str) {
 	return n;
 }
 
+
  
 function PSMeasureDataSize(data) {
 	const record = {};
@@ -987,6 +1538,7 @@ function PSByteToKB(nByte) {
 	return Math.round(nByte / 100) / 10;
 }
 
+
  
 function PSCloudSelfBytes() {
 	try {
@@ -996,6 +1548,7 @@ function PSCloudSelfBytes() {
 		return PSUTF8Bytes(payload);
 	} catch (e) { return 0; }
 }
+
 
  
 function PSCloudLimit() {
@@ -1137,6 +1690,7 @@ function PSCloudDetailEntries() {
 	return out;
 }
 
+
  
 function PSCloudInfo() {
 	let snap = PSStore.lastAccountSnapshot;
@@ -1175,6 +1729,7 @@ function PSCloudInfo() {
 		extensionBytes,
 	};
 }
+
 
  
 function PSCloudBioUsage() {
@@ -1399,6 +1954,7 @@ function PSFolderMove(id, newParentId) {
 function PSFolderDelete(id) {
 	const f = PSFolderById(id);
 	if (!f) return false;
+	PSStore.snapshot("delete");
 	const parentId = f.parentId || null;
 	for (const c of PSFolderChildren(id)) c.parentId = parentId;
 	const scripts = PSStore.state && Array.isArray(PSStore.state.scripts) ? PSStore.state.scripts : [];
@@ -1463,6 +2019,7 @@ function PSAddScript(name, keyword) {
 }
 
 function PSDeleteScript(id) {
+	if (PSFindScript(id)) PSStore.snapshot("delete");
 	const before = PSStore.state.scripts.length;
 	PSStore.state.scripts = PSStore.state.scripts.filter((s) => s.id !== id);
 	if (PSStore.state.scripts.length === before) return false;
@@ -1477,20 +2034,9 @@ function PSDuplicateScript(id) {
 	if (!sc) return null;
 	if (PSStore.state.scripts.length >= PS_MAX_SCRIPTS) { PSToast(PST("toastMaxScripts", PS_MAX_SCRIPTS)); return null; }
 	const copy = PSDeepClone(sc);
-	copy.id = PSUid("s");
-	copy.name = (String(sc.name).slice(0, 50) + " 副本").slice(0, 64);
-	if (copy.kind === "item") copy.itemBind = null;   
-	
-	const idMap = new Map();
-	copy.nodes.forEach((n) => { if (n && n.id) idMap.set(n.id, PSUid("n")); });
-	const remap = (v) => (typeof v === "string" && v) ? (idMap.get(v) || v) : null;
-	copy.nodes.forEach((n) => {
-		n.id = idMap.get(n.id) || n.id;
-		PSGraphMapLinks(n, remap);
-		if (n.countScriptId === sc.id) n.countScriptId = copy.id;
-	});
-	for (const e of copy.entries || []) e.startNodeId = remap(e.startNodeId);
-	if (copy.graphEntry) copy.graphEntry.startNodeId = remap(copy.graphEntry.startNodeId);
+	const plan = PSCopyPlan(sc);
+	for (const ref of PSLinkTargets(copy,PSStore.state.scripts)) if (ref.id===sc.id) PSApplyScriptRef(ref,plan.id,plan);
+	PSApplyCopyIds(copy,plan);
 	const idx = PSStore.state.scripts.indexOf(sc);
 	PSStore.state.scripts.splice(idx + 1, 0, copy);
 	PSStore.requestSave();
@@ -1661,6 +2207,7 @@ function PSAddNode(scriptId, node, atIdx) {
 		lotteryNextResetAt: (node && typeof node.lotteryNextResetAt === "number") ? node.lotteryNextResetAt : null,
 		elseId: (node && typeof node.elseId === "string" && node.elseId) ? node.elseId : null,
 	};
+	PSNormalizeTimeJudge(n);
 	PSUIHistoryPush(sc);
 	if (sc.graphVersion === 1 && !sc.nodes.length && !sc.entries.length) sc.graphEntry.startNodeId = n.id;
 	if (atIdx === undefined || atIdx === null || atIdx < 0) sc.nodes.push(n);
@@ -1676,7 +2223,7 @@ function PSDeleteNode(scriptId, nodeId) {
 	const node = sc.nodes.find((n) => n.id === nodeId);
 	if (!node) return false;
 	
-	const sub = (node.type === "judge") ? PSJudgeBranchSubtree(sc, node) : new Set();
+	const sub = (node.type === "judge" && !(sc.graphVersion===1 && node.judgeType==="timewin")) ? PSJudgeBranchSubtree(sc, node) : new Set();
 	const before = sc.nodes.length;
 	sc.nodes = sc.nodes.filter((n) => n.id !== nodeId && !sub.has(n.id));
 	if (sc.nodes.length === before) return false;
@@ -1689,6 +2236,7 @@ function PSDeleteNode(scriptId, nodeId) {
 		if (Array.isArray(n.diceBranches)) n.diceBranches = n.diceBranches.filter((b) => b && b.nodeId && b.nodeId !== nodeId && !sub.has(b.nodeId));
 		if (Array.isArray(n.playerBranches)) n.playerBranches = n.playerBranches.filter((b) => b && b.nodeId && b.nodeId !== nodeId && !sub.has(b.nodeId));
 		if (Array.isArray(n.relationBranches)) n.relationBranches = n.relationBranches.filter((b) => b && b.nodeId && b.nodeId !== nodeId && !sub.has(b.nodeId));
+		for (const r of n.timeRules || []) if (r.nodeId===nodeId || sub.has(r.nodeId)) r.nodeId=null;
 		if (Array.isArray(n.roomBranches)) n.roomBranches = n.roomBranches.filter((b) => b && b.nodeId && b.nodeId !== nodeId && !sub.has(b.nodeId));
 		if (Array.isArray(n.countBranches)) n.countBranches = n.countBranches.filter((b) => b && b.nodeId && b.nodeId !== nodeId && !sub.has(b.nodeId));
 		if (Array.isArray(n.lotteryBalls)) n.lotteryBalls = n.lotteryBalls.filter((b) => b && b.nodeId && b.nodeId !== nodeId && !sub.has(b.nodeId));
@@ -1699,6 +2247,7 @@ function PSDeleteNode(scriptId, nodeId) {
 	PSStore.requestSave();
 	return true;
 }
+
 
  
 function PSMainChainOrder(sc) {
@@ -1721,6 +2270,7 @@ function PSMainChainOrder(sc) {
 	}
 	return out;
 }
+
 
  
 function PSMoveNode(scriptId, nodeId, dir) {
@@ -1856,6 +2406,7 @@ function PSUpdateNode(scriptId, nodeId, patch) {
 	if ("lotteryResetSecs" in patch) n.lotteryResetSecs = PSClamp(Number(patch.lotteryResetSecs) || 86400, 1, 315360000);
 	if ("lotteryNextResetAt" in patch) n.lotteryNextResetAt = (typeof patch.lotteryNextResetAt === "number") ? patch.lotteryNextResetAt : null;
 	if ("elseId" in patch) n.elseId = (patch.elseId && typeof patch.elseId === "string") ? patch.elseId : null;
+	PSNormalizeTimeJudge(n);
 	PSStore.requestSave();
 	return true;
 }
@@ -1865,8 +2416,10 @@ function PSUpdateNode(scriptId, nodeId, patch) {
  
 const PSEscapeRegExp = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+
  
 const PS_WORD_CHAR = /[\w\u4e00-\u9fff\u3400-\u4dbf\u3040-\u30ff\uac00-\ud7af]/;
+
 
  
 function PSMatchInfo(text, sc) {
@@ -1896,6 +2449,7 @@ function PSMatchInfo(text, sc) {
 function PSMatchText(text, sc) {
 	return !!PSMatchInfo(text, sc);
 }
+
 
  
 function PSTriggerTargetOf(text, sc, match) {
@@ -1950,6 +2504,7 @@ function PSTriggerTargetOf(text, sc, match) {
 	return found;
 }
 
+
  
 function PSTriggerTargetAttempt(text, sc, match) {
 	const a = String(text);
@@ -1966,90 +2521,513 @@ function PSTriggerTargetAttempt(text, sc, match) {
 
  
 
-function PSExportJSON() {
+function PSExportJSON(share = false) {
 	if (!PSStore.state) return "{}";
+	if (share) return JSON.stringify(PSShareBundle(PSStore.state.scripts.filter(s=>!s.pkgId && !PSScriptHidden(s)).map(s=>s.id),true));
 	return JSON.stringify({
 		app: "PlayScript",
 		v: 1,
 		exportedAt: PSNow(),
-		folders: Array.isArray(PSStore.state.folders) ? PSStore.state.folders : [],
+		folders: PSStore.state.folders || [],
 		scripts: PSStore.state.scripts,
 	});
 }
 
- 
-function PSExportScriptJSON(id) {
-	if (!PSStore.state) return null;
-	const sc = PSStore.state.scripts.find((s) => s.id === id);
-	if (!sc) return null;
-	return JSON.stringify({
-		app: "PlayScript",
-		v: 1,
-		exportedAt: PSNow(),
-		scripts: [sc],
-	});
+
+function PSIO(zh,en) { return PSUI.lang === "en" ? en : zh; }
+function PSIOCheck(ok, zh, en, where = "") {
+	if (!ok) throw Error((where ? where + " · " : "") + PSIO(zh,en));
 }
-
- 
-
- 
-function PSImportJSON(text) {
-	let data = null;
-	try { data = JSON.parse(String(text ?? "")); } catch (e) { return null; }
-	if (!data || typeof data !== "object") return null;
-	const arr = Array.isArray(data) ? data
-		: (Array.isArray(data.scripts) ? data.scripts
-			: (data.data && Array.isArray(data.data.scripts) ? data.data.scripts : null));
-	if (!arr) return null;
-	const state = PSStore.state;
-	if (!Array.isArray(state.folders)) state.folders = [];
-	
-	const rawFolders = Array.isArray(data.folders) ? data.folders : [];
-	for (const rf of rawFolders) {
-		if (!rf || typeof rf !== "object" || typeof rf.id !== "string" || !rf.id) continue;
-		const fname = String(rf.name ?? "").slice(0, 64) || PST("untitledFolder");
-		const existing = state.folders.find((f) => f && f.id === rf.id);
-		if (existing) {
-			existing.name = fname;
-			if (rf.kind === "hidden") existing.kind = "hidden";
-		} else if (state.folders.length < PS_MAX_FOLDERS) {
-			state.folders.push({ id: rf.id, name: fname, parentId: (typeof rf.parentId === "string" && rf.parentId) ? rf.parentId : null, kind: rf.kind === "hidden" ? "hidden" : "normal" });
-		 }
+function PSLinkTargets(sc, pool) {
+	const out = [];
+	for (const n of sc.nodes) {
+		if (n.type === "call") {
+			const name = !n.callScriptId && String(n.callScriptName || "").trim();
+			const hits = name ? pool.filter(s => s.name === name) : [];
+			if (n.callScriptId || name) out.push({ kind:"call", node:n, id:n.callScriptId || hits[0]?.id, name, ambiguous:hits.length>1 });
+		}
+		if (n.type === "judge" && n.judgeType === "count" && n.countMode === "script" && n.countScriptId)
+			out.push({ kind:"count", node:n, id:n.countScriptId });
 	}
-	
-	PSStore.normalize(state);
-	const folderIds = new Set(state.folders.map((f) => f && f.id));
-	const byId = {};
-	state.scripts.forEach((s) => { byId[s.id] = s; });
-	let added = 0, replaced = 0, bad = 0;
-	for (const raw of arr) {
-		if (!raw || typeof raw !== "object") { bad++; continue; }
-		if (typeof raw.id !== "string") raw.id = PSUid("s");   
-		const wantFolder = (typeof raw.folderId === "string" && folderIds.has(raw.folderId)) ? raw.folderId : null;
-		const norm = PSStore.normalize({ v: 1, scripts: [raw] }).scripts[0];
-		if (!norm) { bad++; continue; }
-		norm.folderId = wantFolder;
-		if (byId[norm.id]) { Object.assign(byId[norm.id], norm); replaced++; }
-		else {
-			if (state.scripts.length >= PS_MAX_SCRIPTS) { bad++; continue; }
-			state.scripts.push(norm); byId[norm.id] = norm; added++;
+	for (const owner of [sc,...(sc.entries || [])]) for (const t of owner.triggers || []) {
+		if (t.type === "script" && t.scriptId) out.push({ kind:"trigger", trigger:t, id:t.scriptId });
+	}
+	return out;
+}
+function PSVariableRefs(sc, folders) {
+	const folder = folders.find(f => f.id === sc.folderId);
+	const refs = [], scriptNames = new Set(Object.keys(sc.vars || {})), folderNames = new Set(Object.keys(folder?.vars || {}));
+	for (const n of sc.nodes) {
+		if (n.type === "var" && n.varName && n.varOp !== "resetlottery") {
+			if (n.varScope === "script") scriptNames.add(n.varName);
+			if (n.varScope === "folder") folderNames.add(n.varName);
 		}
 	}
+	for (const n of sc.nodes) {
+		const add = key => { if (n[key]) refs.push({n,key,name:n[key],scope:n.varScope || "script"}); };
+		if (n.type === "var" && n.varOp !== "resetlottery") {
+			add("varName");
+			if (n.varOp === "calc") {
+				if (n.varCalcRightKind === "var") add("varCalcRightVar");
+				if (n.varCalcRightKind === "random") {
+					if (n.varCalcMinKind === "var") add("varCalcMinVar");
+					if (n.varCalcMaxKind === "var") add("varCalcMaxVar");
+				}
+			}
+		}
+		if (n.type === "judge" && n.judgeType === "lottery") add("lotteryVar");
+		if (n.type === "judge" && n.judgeType === "var") {
+			add("varLeft"); add("varLeft2");
+			if (n.varRightKind === "var") add("varRightVar");
+		}
+		if (n.type !== "outfit") for (const m of String(n.text || "").matchAll(/\{var\.([A-Za-z0-9_]+)\}/g)) {
+			const name = m[1];
+			refs.push({n,name,scope:scriptNames.has(name) ? "script" : folderNames.has(name) ? "folder" : "auto"});
+		}
+	}
+	return refs;
+}
+function PSCallCycles(scripts) {
+	const active = new Set(), seen = new Set(), warnings = new Set();
+	const ids = new Map(scripts.map(s => [s.id,s]));
+	function visit(s) {
+		if (active.has(s.id)) { warnings.add(PSIO("循环调用","Call cycle")+" · "+s.name); return; }
+		if (seen.has(s.id)) return;
+		seen.add(s.id); active.add(s.id);
+		for (const ref of PSLinkTargets(s,scripts)) if (ref.kind === "call" && ids.has(ref.id)) visit(ids.get(ref.id));
+		active.delete(s.id);
+	}
+	for (const s of scripts) visit(s);
+	return [...warnings];
+}
+function PSShareBundle(roots, all = false) {
+	const st = PSStore.state;
+	if (!st) return null;
+	const available = st.scripts.filter(s => !s.pkgId && !PSScriptHidden(s));
+	const ids = new Map(available.map(s=>[s.id,s]));
+	const wanted = new Set(roots), warnings = new Set(), folderIds = new Set(), globals = new Set();
+	for (const id of wanted) {
+		const sc = ids.get(id);
+		if (!sc) return null;
+		let f = sc.folderId;
+		while (f && !folderIds.has(f)) {
+			const ref = st.folders.find(x => x.id === f && x.kind !== "hidden");
+			if (!ref) break;
+			folderIds.add(f); f = ref.parentId;
+		}
+		for (const ref of PSLinkTargets(sc,available)) {
+			if (ref.ambiguous) warnings.add(PSIO("调用重名","Ambiguous name")+" · "+ref.name);
+			if (ids.has(ref.id)) wanted.add(ref.id);
+			else warnings.add(PSIO("外部依赖","External dependency")+" · "+(ref.id || ref.name));
+		}
+		for (const r of PSVariableRefs(sc,st.folders))
+			if (r.scope==="global" || (r.scope==="auto" && Object.hasOwn(st.vars || {},r.name))) globals.add(r.name);
+	}
+	const scripts = [...wanted].map(id => ids.get(id));
+	const folders = st.folders.filter(f=>f.kind!=="hidden" && (all || folderIds.has(f.id)));
+	return {app:"PlayScript",v:1,exportedAt:PSNow(),roots,folders,scripts,requiredGlobals:[...globals],warnings:[...warnings,...PSCallCycles(scripts)]};
+}
+
+function PSExportScriptJSON(id) {
+	const data = PSShareBundle([id]);
+	return data ? JSON.stringify(data) : null;
+}
+
+const PSIOObject = x => !!x && typeof x === "object" && !Array.isArray(x);
+const PSIOKey = x => typeof x === "string" && !!x.trim() && x.length <= 256 && !Object.hasOwn(Object.prototype,x) && x !== "prototype" && !x.includes("::");
+function PSIOVars(vars, where) {
+	if (vars == null) return;
+	PSIOCheck(PSIOObject(vars) && Object.keys(vars).length<=100 && Object.entries(vars).every(([k,v]) => PSIOKey(k) && k.length<=32 && Number.isFinite(v)),
+		"变量名、数量或数值无效","Invalid variable name, count or value",where);
+}
+function PSIOList(obj,key,limit,where) {
+	const a = obj[key] === undefined ? [] : obj[key];
+	PSIOCheck(Array.isArray(a) && a.length <= limit && a.every(PSIOObject),"列表无效或超限","Invalid or oversized list",where+" · "+key);
+	return a;
+}
+function PSIOUnique(rows,where) {
+	const set = new Set();
+	for (const row of rows) {
+		PSIOCheck(PSIOKey(row.id) && !set.has(row.id),"ID 缺失、无效或重复","Missing, invalid or duplicate ID",where+" · "+String(row.id || "?").slice(0,64));
+		set.add(row.id);
+	}
+	return set;
+}
+function PSIOFolders(folders) {
+	PSIOUnique(folders,PSIO("目录","Folders"));
+	const byId = new Map(folders.map(f=>[f.id,f]));
+	for (const f of folders) {
+		const seen = new Set();
+		let cur = f;
+		while (cur) {
+			PSIOCheck(!seen.has(cur.id) && seen.size<PS_MAX_FOLDER_DEPTH,"目录循环或层数超限","Folder cycle or depth limit",f.name);
+			seen.add(cur.id);
+			if (!cur.parentId) break;
+			cur = byId.get(cur.parentId);
+			PSIOCheck(cur && cur.kind!=="hidden","上级目录缺失或受保护","Missing or protected parent folder",f.name);
+		}
+	}
+}
+function PSIOValidateScript(sc) {
+	const where = sc.name || sc.id;
+	PSIOCheck(!sc.pkgId && !sc.hidden && (sc.kind==null || ["normal","item"].includes(sc.kind)) && (sc.graphVersion==null || [0,1].includes(sc.graphVersion)),
+		"剧本类型或画布版本无效","Unsupported script or graph version",where);
+	PSIOCheck((sc.name==null || typeof sc.name==="string" && sc.name.length<=64) && (!sc.itemBind || PSNormalizeItemBind(sc.itemBind)),
+		"剧本名称或绑定数据无效","Invalid script name or binding",where);
+	PSIOVars(sc.vars,where);
+	PSIOCheck((sc.keyword==null || typeof sc.keyword==="string" && sc.keyword.length<=PS_MAX_KEYWORD) &&
+		(sc.cooldown==null || Number.isFinite(sc.cooldown) && sc.cooldown>=0 && sc.cooldown<=PS_MAX_DELAY) &&
+		(sc.enabled==null || typeof sc.enabled==="boolean") && (sc.folderId==null || PSIOKey(sc.folderId)),
+		"剧本属性无效","Invalid script attributes",where);
+	PSIOCheck((sc.timeRules==null || Array.isArray(sc.timeRules) && PSNormalizeTimeTriggerRules(sc.timeRules).length===sc.timeRules.length),
+		"时间触发条件无效","Invalid time trigger",where);
+	PSIOCheck(Array.isArray(sc.nodes),"缺少节点列表","Missing nodes",where);
+	const nodes = PSIOList(sc,"nodes",PS_MAX_NODES,where);
+	const ids = PSIOUnique(nodes,where);
+	const link = (id,at) => PSIOCheck(id==null || id==="" || ids.has(id),"连线目标不存在","Unknown link target",at+" → "+String(id).slice(0,64));
+	const entries = PSIOList(sc,"entries",12,where);
+	PSIOUnique(entries,where);
+	PSIOCheck(sc.graphEntry==null || PSIOObject(sc.graphEntry),"主入口无效","Invalid main entry",where);
+	link(sc.graphEntry?.startNodeId,where);
+	for (const owner of [sc,...entries]) {
+		if (owner!==sc) link(owner.startNodeId,where);
+		for (const t of PSIOList(owner,"triggers",20,where)) {
+			PSIOCheck(PS_TRIGGER_TYPES.includes(t.type) && (!t.scriptId || PSIOKey(t.scriptId) && t.scriptId.length<=64),"触发条件无效","Invalid trigger",where);
+		}
+	}
+	for (const n of nodes) {
+		const at = where+" · "+n.id;
+		PSIOCheck(PSTypeNames.includes(n.type) && (n.judgeType==null || PSNormalizeJudgeType(n.judgeType)===n.judgeType),"未知节点或判定类型","Unknown node or condition",at);
+		PSIOCheck((n.text==null || typeof n.text==="string" && n.text.length<=PSNodeTextCap(n.type)) &&
+			(n.delay==null || Number.isFinite(n.delay) && n.delay>=0 && n.delay<=PS_MAX_DELAY),"文本或延时无效","Invalid text or delay",at);
+		for (const k of PSGraphRefs) link(n[k],at);
+		for (const field of ["nx","ny","verticalX","verticalY","varValue","varRightValue","countValue","varCalcRightValue","varCalcMinValue","varCalcMaxValue"])
+			PSIOCheck(n[field]==null || Number.isFinite(n[field]),"数值字段无效","Invalid numeric field",at+" · "+field);
+		for (const field of ["enabled","stop","force","showResult","countAutoReset","lotteryAutoReset"])
+			PSIOCheck(n[field]==null || typeof n[field]==="boolean","开关字段无效","Invalid switch",at+" · "+field);
+		for (const [field,values] of Object.entries({varScope:["run","script","folder","global"],callMode:["wait","tail","parallel"],callEnv:["caller","self"],varOp:["set","add","sub","random","calc","resetlottery"]}))
+			PSIOCheck(n[field]==null || values.includes(n[field]),"选项无效","Invalid option",at+" · "+field);
+		PSIOCheck((n.callScriptName==null || typeof n.callScriptName==="string" && n.callScriptName.length<=64) &&
+			(n.callArgs==null || typeof n.callArgs==="string" && n.callArgs.length<=2000),"调用参数无效","Invalid call parameters",at);
+		PSIOCheck(n.timeRules==null || Array.isArray(n.timeRules) && PSNormalizeTimeRules(n.timeRules).length===n.timeRules.length,
+			"时间段无效","Invalid time range",at);
+		if (n.type==="judge" && n.judgeType==="timewin") {
+			for (const rule of n.timeRules || []) link(rule.nodeId,at);
+			PSIOUnique((n.timeRules || []).filter(r=>r.id!==undefined),at);
+		}
+		if (n.varTargetNode && n.varOp==="resetlottery") {
+			const dest=nodes.find(x=>x.id===n.varTargetNode);
+			PSIOCheck(dest?.type==="judge" && dest.judgeType==="lottery","抽奖重置目标无效","Invalid lottery reset target",at);
+		}
+		PSIOCheck(n.extraIds==null || Array.isArray(n.extraIds) && n.extraIds.length<=PS_MAX_NODES && n.extraIds.every(x=>ids.has(x)),
+			"并行连线无效","Invalid parallel link",at);
+		for (const field of ["callScriptId","countScriptId"]) PSIOCheck(!n[field] || PSIOKey(n[field]),"剧本引用无效","Invalid script reference",at);
+		for (const field of ["varName","varLeft","varLeft2","varRightVar","varCalcRightVar","varCalcMinVar","varCalcMaxVar","lotteryVar"])
+			PSIOCheck(!n[field] || PSIOKey(n[field]) && n[field].length<=32,"变量引用无效","Invalid variable reference",at);
+		for (const key of PSCodecBranches) {
+			const list=PSIOList(n,key,key==="callBranches"?30:PS_MAX_JUDGE_BRANCHES,at);
+			if (key!=="callBranches") PSIOUnique(list.filter(b=>b.id!==undefined),at);
+			else PSIOCheck(new Set(list.map(b=>b.exitId)).size===list.length,"返回出口重复","Duplicate return exit",at);
+			for (const b of list) {
+				if (["diceBranches","countBranches","roomBranches"].includes(key)) {
+					const min=key==="countBranches"?0:1;
+					PSIOCheck([b.from,b.to].every(x=>Number.isInteger(x)&&x>=min&&x<=100000) && b.from<=b.to,"分支区间无效","Invalid branch range",at);
+				}
+				if (key==="callBranches") PSIOCheck(PSIOKey(b.exitId),"返回出口无效","Invalid return exit",at);
+				link(key==="callBranches"?b.nextId:b.nodeId,at);
+			}
+		}
+	}
+}
+
+
+function PSShareCode(bundle) {
+	const payload=PSCodecEncode(bundle,"s1");
+	if (!payload) throw Error(PSIO("无法生成分享码，请下载 JSON 文件。","Cannot encode this selection. Download JSON instead."));
+	return "PS1:"+PSPkgHash(payload)+":"+payload;
+}
+function PSExportCode(ids) {
+	if (!Array.isArray(ids) || !ids.length) throw Error(PSIO("请选择剧本","Select scripts"));
+	const bundle=PSShareBundle([...new Set(ids)]);
+	if (!bundle) throw Error(PSIO("包含不可分享的剧本","Unavailable script"));
+	return PSShareCode(bundle);
+}
+function PSReadShareCode(text) {
+	try {
+		const code=text.replace(/\s/g,"");
+		const cut=code.indexOf(":",4), payload=code.slice(cut+1);
+		if (cut<5 || code.slice(4,cut)!==PSPkgHash(payload)) throw Error();
+		const bundle=PSCodecDecode(payload,"s1");
+		if (bundle.app!=="PlayScript" || !Array.isArray(bundle.roots)) throw Error();
+		return JSON.stringify(bundle);
+	} catch(e) {
+		throw Error(PSIO("分享码不完整或已损坏，请重新复制。","Incomplete or damaged share code. Copy it again."));
+	}
+}
+function PSReadImport(text) {
+	text=String(text).trim();
+	if (text.startsWith("PS1:")) text=PSReadShareCode(text);
+	else if (/^PS\d+:/.test(text)) throw Error(PSIO("不支持此分享码版本","Unsupported share code version"));
+	let raw;
+	try {
+		raw = JSON.parse(String(text), (k,v)=>{
+			if (k==="__proto__" || k==="prototype" || k==="constructor") throw Error();
+			return v;
+		});
+	} catch(e) { throw Error(PSIO("无法解析或包含不安全的字段","Invalid JSON or unsafe field")); }
+	const data = Array.isArray(raw) ? {scripts:raw} : (raw?.data && !raw.scripts ? raw.data : raw);
+	for (const o of [raw,data]) PSIOCheck(o && (o.app==null || o.app==="PlayScript") && (o.v==null || o.v===1),"不支持的文件或版本","Unsupported file or version");
+	PSIOCheck(Array.isArray(data.scripts),"缺少剧本列表","Missing script list");
+	const scripts = PSIOList(data,"scripts",PS_MAX_SCRIPTS,"PlayScript");
+	const folders = PSIOList(data,"folders",PS_MAX_FOLDERS,"PlayScript");
+	PSIOCheck(scripts.length || folders.length,"文件为空","Empty file");
+	for (const f of folders) {
+		PSIOCheck(!f.pkgId && (f.kind==null || f.kind==="normal") && typeof f.name==="string" && f.name.length<=64,"目录无效或受保护","Invalid or protected folder",f.id);
+		PSIOVars(f.vars,f.name);
+	}
+	PSIOFolders(folders);
+	for (const sc of scripts) if (sc.id==null) sc.id=PSUid("s");
+	PSIOUnique(scripts,PSIO("剧本","Scripts"));
+	const warnings=[];
+	for (const sc of scripts) {
+		PSIOValidateScript(sc);
+		const old=PSFindScript(sc.id);
+		PSIOCheck(!old || !old.pkgId && !PSScriptHidden(old),"不能覆盖接收包","Cannot replace a received script",sc.id);
+		if (sc.folderId && !folders.some(f=>f.id===sc.folderId)) {
+			PSIOCheck(PSIOKey(sc.folderId) && PSFolderById(sc.folderId)?.kind!=="hidden","目录引用无效或受保护","Invalid or protected folder",sc.id);
+			warnings.push(sc.name+" · "+PSIO("未附目录，将放入未分组","Folder absent, will be ungrouped"));
+		}
+	}
+	for (const f of folders) PSIOCheck(PSFolderById(f.id)?.kind!=="hidden","不能覆盖隐藏目录","Cannot replace a hidden folder",f.id);
+	const norm = PSStore.normalize(PSDeepClone({v:1,scripts,folders}));
+	for (let i=0;i<scripts.length;i++) {
+		const sc = norm.scripts[i];
+		sc.nodes.forEach((n,j)=>{
+			const orig=scripts[i].nodes[j];
+			for (const key of PSCodecBranches) PSIOCheck((orig[key] || []).length===n[key].length,"分支内容无效","Invalid branch data",sc.name+" · "+n.id);
+		});
+	}
+	const globals = new Set(Array.isArray(data.requiredGlobals) ? data.requiredGlobals.filter(x=>PSIOKey(x)&&x.length<=32) : []);
+	return {scripts:norm.scripts,folders:norm.folders,globals,warnings,account:PSStore.accountNum};
+}
+
+
+function PSCopyPlan(sc) {
+	return {id:PSUid("s"),nodes:new Map(sc.nodes.map(n=>[n.id,PSUid("n")]))};
+}
+function PSApplyCopyIds(sc, plan) {
+	const local = id => plan.nodes.get(id) || id;
+	sc.id = plan.id;
+	sc.name = (sc.name.slice(0,55)+PSIO(" 副本"," Copy")).slice(0,64);
+	sc.cloudBio = false;
+	if (sc.kind==="item") sc.itemBind=null;
+	for (const n of sc.nodes) {
+		n.id = local(n.id);
+		PSGraphMapLinks(n,local);
+		for (const key of [...PSCodecBranches,"timeRules"]) for (const b of n[key] || []) if (b.id) b.id=PSUid("b");
+	}
+	if (sc.graphEntry) sc.graphEntry.startNodeId=local(sc.graphEntry.startNodeId);
+	for (const r of sc.timeRules || []) if (r.id) r.id=PSUid("tt");
+	for (const e of sc.entries || []) {
+		e.id=PSUid("e");
+		e.startNodeId=local(e.startNodeId);
+	}
+}
+function PSApplyScriptRef(ref,id,plan) {
+	if (ref.kind==="trigger") ref.trigger.scriptId=id;
+	else if (ref.kind==="count") ref.node.countScriptId=id;
+	else {
+		ref.node.callScriptId=id;
+		ref.node.callScriptName="";
+		if (plan) for (const b of ref.node.callBranches || []) b.exitId=plan.nodes.get(b.exitId)||b.exitId;
+	}
+}
+function PSImportPlan(doc,options={}) {
+	const st = PSStore.state;
+	PSIOCheck(st && doc.account===PSStore.accountNum,"账号已切换，请重新预览","Account changed. Preview again.");
+	const locals = st.scripts.filter(s=>!s.pkgId && !PSScriptHidden(s));
+	const current = new Map(locals.map(s=>[s.id,s]));
+	const copies = new Map(), selected = new Map(), warnings=new Set(doc.warnings), errors=new Set();
+	const summary = {added:0,replaced:0,copied:0,skipped:0,bad:0,rows:[],globals:[],folderVars:[],warnings:[],errors:[]};
+	const chosen = options.choices || {};
+	const scriptList = PSDeepClone(doc.scripts);
+	for (const sc of scriptList) {
+		const old=current.get(sc.id);
+		const choice=Object.hasOwn(chosen,sc.id) ? chosen[sc.id] : options.mode;
+		const mode=choice==="copy"?"copy":choice==="skip"?"skip":!old?"add":choice==="replace"?"replace":"skip";
+		const row={id:sc.id,name:sc.name,count:sc.nodes.length,existing:!!old,mode,dependencies:[],
+			localName:old?.name,localCount:old?.nodes.length};
+		summary.rows.push(row);
+		if (mode==="skip") {summary.skipped++;continue;}
+		if (mode==="replace") {
+			summary.replaced++;
+			if (PSRunOfScript(sc.id)) errors.add(sc.name+" · "+PSIO("运行中，请先停止","Stop this running script first"));
+			if (old.nodes.length && !sc.nodes.length) warnings.add(sc.name+" · "+PSIO("空剧本将清空原有节点","Empty script will erase existing nodes"));
+		} else summary.added++;
+		if (mode==="copy") {copies.set(sc.id,PSCopyPlan(sc));summary.copied++;}
+		selected.set(sc.id,{sc,row});
+	}
+	const folders=st.folders.slice(), sourceFolders=new Map(doc.folders.map(f=>[f.id,f])), clonedFolders=new Map();
+	function ensureFolder(id,copy) {
+		if (!id) return null;
+		if (copy && clonedFolders.has(id)) return clonedFolders.get(id);
+		const src=sourceFolders.get(id);
+		if (!src) return null;
+		const existing=folders.find(f=>f.id===id);
+		if (!copy && existing) {
+			if (existing.kind==="hidden") errors.add(PSIO("目录受保护","Protected folder")+" · "+src.name);
+			else if (JSON.stringify(existing.vars)!==JSON.stringify(src.vars) || src.name!==existing.name)
+				warnings.add(src.name+" · "+PSIO("保留本机同 ID 目录及变量","Keeping local folder and variables"));
+			return id;
+		}
+		const f=PSDeepClone(src);
+		f.parentId=ensureFolder(f.parentId,copy);
+		if (copy) {
+			f.id=PSUid("f");
+			clonedFolders.set(id,f.id);
+			if (!f.parentId) f.name=f.name.slice(0,55)+PSIO(" 副本"," Copy");
+		}
+		folders.push(f);
+		return f.id;
+	}
+	if (selected.size===scriptList.length && !copies.size && options.mode!=="skip")
+		for (const f of doc.folders) ensureFolder(f.id,false);
+	const globals=new Set(), folderVars=new Set(), isolated=new Map(), vars={...st.vars};
+	const globalNames=new Set(doc.globals);
+	for (const sc of doc.scripts) for (const r of PSVariableRefs(sc,doc.folders)) if (r.scope==="global") globalNames.add(r.name);
+	const reserved=new Set([...globalNames,...Object.keys(vars)]);
+	for (const s of [...folders,...scriptList]) for (const k of Object.keys(s.vars||{})) reserved.add(k);
+	function privateGlobal(name) {
+		if (!isolated.has(name)) {
+			let key,i=1;
+			do { key=name.slice(0,22)+"_copy"+i++; } while (reserved.has(key));
+			reserved.add(key); isolated.set(name,key);
+			vars[key]=Number(st.vars?.[name]) || 0;
+		}
+		return isolated.get(name);
+	}
+	const pool=[...doc.scripts,...locals.filter(s=>!doc.scripts.some(d=>d.id===s.id))];
+	const activeTargets = new Map(current);
+	for (const [id,{sc}] of selected) activeTargets.set(id,sc);
+	const usedBinds=new Set(st.scripts.filter(s=>!selected.has(s.id)||copies.has(s.id)).map(s=>PSItemBindKey(s.itemBind)).filter(Boolean));
+	const scripts=st.scripts.slice();
+	for (const [id,{sc,row}] of selected) {
+		const plan=copies.get(id);
+		const refs=PSLinkTargets(sc,pool);
+		for (const ref of refs) {
+			const target=activeTargets.get(ref.id);
+			if (ref.ambiguous) { errors.add(sc.name+" · "+PSIO("同名调用不明确","Ambiguous call")+" · "+ref.name); continue; }
+			if (!target) { errors.add(sc.name+" · "+PSIO("缺少依赖","Missing dependency")+" · "+(ref.id||ref.name)); continue; }
+			row.dependencies.push(target.name);
+			if (!selected.has(ref.id)) warnings.add(sc.name+" → "+target.name+" · "+PSIO("沿用本机剧本","Using local dependency"));
+			if (ref.kind==="call" && !target.nodes.length) warnings.add(target.name+" · "+PSIO("被调剧本没有节点","Called script has no nodes"));
+			if (ref.kind==="call") for (const b of ref.node.callBranches || []) {
+				const src=doc.scripts.find(s=>s.id===ref.id && selected.has(ref.id)) || target;
+				if (!src.nodes.some(n=>n.id===b.exitId)) errors.add(sc.name+" → "+target.name+" · "+PSIO("返回出口不存在","Missing return exit")+" "+b.exitId);
+			}
+			const dep=copies.get(ref.id);
+			if (dep || ref.name) PSApplyScriptRef(ref,dep?.id || ref.id,dep);
+		}
+		for (const r of PSVariableRefs(sc,doc.folders)) {
+			if (r.scope==="folder") {
+				folderVars.add(r.name);
+				if (!sc.folderId) warnings.add(sc.name+" · "+PSIO("目录变量没有所属目录","No folder for variable")+" "+r.name);
+			}
+			if (r.scope!=="global" && !(r.scope==="auto" && (globalNames.has(r.name)||Object.hasOwn(vars,r.name)))) continue;
+			globals.add(r.name);
+			if (!plan) continue;
+			const name=privateGlobal(r.name);
+			if (r.key) r.n[r.key]=name;
+			else r.n.text=r.n.text.split("{var."+r.name+"}").join("{var."+name+"}");
+			if ((r.n.text || "").length>PSNodeTextCap(r.n.type)) errors.add(sc.name+" · "+PSIO("重映射后文本超长","Text too long after remapping"));
+		}
+		sc.folderId=ensureFolder(sc.folderId,!!plan);
+		if (plan) {
+			PSApplyCopyIds(sc,plan);
+			if (sc.kind==="item" && doc.scripts.find(s=>s.id===id)?.itemBind) warnings.add(sc.name+" · "+PSIO("道具副本需重新绑定","Rebind the copied item script"));
+		}
+		
+		sc.cloudBio=row.mode==="replace" && !!current.get(id).cloudBio;
+		const key=PSItemBindKey(sc.itemBind);
+		if (key && usedBinds.has(key)) errors.add(sc.name+" · "+PSIO("这件道具已绑定其他剧本","Item already bound to a different script"));
+		if (key) usedBinds.add(key);
+		row.resultId=sc.id;
+		if (row.mode==="replace") scripts[scripts.findIndex(s=>s.id===id)] = sc;
+		else scripts.push(sc);
+	}
+	if (scripts.length>PS_MAX_SCRIPTS || folders.length>PS_MAX_FOLDERS || Object.keys(vars).length>100)
+		errors.add(PSIO("超出剧本、目录或全局变量上限","Script, folder or global variable limit exceeded"));
+	PSIOUnique(scripts,"Scripts");
+	PSIOUnique(folders,"Folders");
+	PSIOFolders(folders.filter(f=>f.kind!=="hidden"));
+	const visible=scripts.filter(s=>!s.pkgId && !folders.some(f=>f.id===s.folderId && f.kind==="hidden"));
+	const replaced=new Set(summary.rows.filter(r=>r.mode==="replace").map(r=>r.id));
+	for (const sc of visible) {
+		if (sc!==current.get(sc.id)) continue;
+		for (const ref of PSLinkTargets(sc,locals)) if (ref.kind==="call" && replaced.has(ref.id)) {
+			const target=selected.get(ref.id).sc;
+			if (ref.name && target.name!==ref.name || (ref.node.callBranches||[]).some(b=>!target.nodes.some(n=>n.id===b.exitId)))
+				errors.add(sc.name+" · "+PSIO("覆盖会破坏本机调用或返回出口","Replace would break a local call or exit"));
+		}
+	}
+	const priorCycles=new Set(PSCallCycles(locals));
+	for (const msg of PSCallCycles(visible)) if (!priorCycles.has(msg)) warnings.add(msg);
+	for (const msg of PSCallCycles(doc.scripts)) warnings.add(msg);
+	for (const name of globals) if (!isolated.has(name) && !Object.hasOwn(vars,name))
+		warnings.add(PSIO("本机无此全局变量，初始读取为 0","Missing local global, initially reads as 0")+" · "+name);
+	if (isolated.size) warnings.add(PSIO("副本独立全局变量","Private global variables")+" · "+[...isolated].map(([a,b])=>a+" → "+b).join(", "));
+	summary.globals=[...globals]; summary.folderVars=[...folderVars];
+	summary.folders=folders.length-st.folders.length;
+	summary.warnings=[...warnings]; summary.errors=[...errors];
+	summary.bad=summary.errors.length;
+	summary.ok=!errors.size;
+	const bindings={...st.bindings};
+	for (const [key,b] of Object.entries(bindings)) if (replaced.has(b?.scriptId)) delete bindings[key];
+	return {summary, next:{...st,scripts,folders,vars,bindings}};
+}
+
+function PSPreviewImport(text,options) {
+	try { return PSImportPlan(PSReadImport(text),options).summary; }
+	catch(e) { return {ok:false,bad:1,errors:[e.message],warnings:[],rows:[]}; }
+}
+function PSCommitImport(plan) {
+	const {summary,next}=plan;
+	if (!summary.ok || !(summary.added || summary.replaced || summary.folders)) return summary;
+	const key=PSStore.baseKey();
+	
+	if (key) {
+		PSIOCheck(PSStore.snapshot("import"),"导入前快照写入失败，已取消","Could not save the pre-import snapshot");
+		const local={...next,pendingCloud:true,cloudBase:PSPkgHash(PSStore.lastLoginData?.[PSStore.cloudKey])};
+		delete local.bindings;
+		const raw=PSStore.encodeLocal(local);
+		PSIOCheck(PSStore.readCloud(raw) && PSStorage.set(PSStore.cloudReady?key:key+":draft",raw),
+			"本机存储不足或校验失败，未应用导入","Local storage or verification failed. Nothing imported.");
+	}
+	PSStore.state=next;
 	PSStore.requestSave();
-	return { added, replaced, bad };
+	return summary;
+}
+function PSImportJSON(text,options={}) {
+	try {
+		const result=PSCommitImport(PSImportPlan(PSReadImport(text),options));
+		return result.ok ? result : null;
+	} catch(e) { return null; }
 }
 
 function PSClearAll() {
+	PSStore.snapshot("clear");
 	PSQueue = [];
 	if (PSRuns.size) PSAbortCore(true, "clear");
 	PSStore.state.scripts = [];
 	PSStore.state.folders = (PSStore.state.folders || []).filter((f) => f && f.kind !== "hidden");
 	PSStore.state.packages = [];
+	for (const key of ["bindings", "itemMarks", "itemResume", "itemFolderVars"]) PSStore.state[key] = {};
 	PSEventQueues.clear();
 	PSInEvents.clear();
 	PSStore.requestSave();
 	PSToast(PST("toastCleared"));
 }
+
 
  
 
@@ -2158,6 +3136,7 @@ function PSPkgEncode(body) {
 function PSPkgDecode(payload) {
 	try {
 		if (typeof payload !== "string" || !payload) return null;
+		if (payload.startsWith("g3:")) return PSCodecDecode(payload,"g3");
 		if (typeof LZString === "undefined" || !LZString || typeof LZString.decompressFromBase64 !== "function") return null;
 		const json = LZString.decompressFromBase64(payload);
 		if (!json) return null;
@@ -2235,9 +3214,13 @@ function PSPkgFromScript(scriptId, items) {
 	const pkgId = "p" + hash.slice(0, 12);
 	body.pkgId = pkgId;
 	body.sid = sc.id;   
-	const payload = PSPkgEncode(body);
-	if (!payload) return { ok: false, error: "encode" };
 	const cap = PSSettings().maxPackChars;
+	let payload = PSCodecEncode(body,"g3");
+	if (!payload || payload.length > cap || payload.length < 2048) {
+		const legacy = PSPkgEncode(body);
+		if (!payload || (legacy && legacy.length < payload.length)) payload = legacy;
+	}
+	if (!payload) return { ok: false, error: "encode" };
 	if (payload.length > cap) return { ok: false, error: "toolarge", size: payload.length, cap };
 	return { ok: true, scriptId: sc.id, sid: sc.id, pkgId, hash, payload, name: body.name, items: itemList };
 }
@@ -2279,6 +3262,7 @@ function PSPkgInstall(body, owner, hash) {
 		PSRemapScriptIds(sc, prefix);
 		sc.folderId = folder.id;
 		sc.pkgId = pkgId;
+		sc.cloudBio = false;
 		sc.kind = "item";        
 		sc.enabled = true;
 		state.scripts.push(sc);
@@ -2346,7 +3330,7 @@ function PSPkgRemove(pkgId, opts) {
 	if (!opts.skipRestore) { try { PSPkgRestoreSnapshot(pkgId); } catch (e) { PSErr(e); } }
 	if (state.itemResume && Array.isArray(rec.scripts)) { for (const sid of rec.scripts) delete state.itemResume[sid]; }
 	if (state.itemMarks) { for (const k of Object.keys(state.itemMarks)) if (state.itemMarks[k] && state.itemMarks[k].pkg === pkgId) delete state.itemMarks[k]; }
-	if (state.bindings) { for (const k of Object.keys(state.bindings)) if (state.bindings[k] && state.bindings[k].pkgId === pkgId) delete state.bindings[k]; }
+	
 	state.scripts = state.scripts.filter((s) => s && s.pkgId !== pkgId && !(folder && s.folderId === folder.id));
 	state.folders = (state.folders || []).filter((f) => !(folder && f.id === folder.id));
 	state.packages.splice(idx, 1);
@@ -2369,7 +3353,10 @@ function PSPkgSnapshot(pkgId, C, groups) {
 		if (typeof g !== "string" || !g) continue;
 		if (Object.prototype.hasOwnProperty.call(rec.snaps, g)) continue;
 		const it = C.Appearance.find((x) => x && x.Asset && x.Asset.Group && x.Asset.Group.Name === g) || null;
-		rec.snaps[g] = it ? Object.assign({}, it) : null;
+		
+		rec.snaps[g] = !it ? null : JSON.parse(JSON.stringify(typeof ServerBundledItemFromAppearanceItem === "function"
+			? ServerBundledItemFromAppearanceItem(it)
+			: { Group: g, Name: it.Asset.Name, Color: it.Color, Property: it.Property, Craft: it.Craft, Difficulty: it.Difficulty }));
 		n++;
 	}
 	if (n) PSStore.requestSave();
@@ -2384,7 +3371,14 @@ function PSPkgRestoreSnapshot(pkgId) {
 	if (!C || !Array.isArray(C.Appearance)) return 0;
 	let n = 0;
 	for (const g of Object.keys(rec.snaps)) {
-		const snap = rec.snaps[g];
+		let snap = rec.snaps[g];
+		if (snap && !snap.Asset) {
+			if (snap.Group !== g || !snap.Name) continue;
+			snap = typeof ServerBundledItemToAppearanceItem === "function"
+				? ServerBundledItemToAppearanceItem(C.AssetFamily || "Female3DCG", snap)
+				: { ...snap, Asset: { Name: snap.Name, Group: { Name: g } } };
+			if (!snap || !snap.Asset) continue;
+		}
 		const idx = C.Appearance.findIndex((x) => x && x.Asset && x.Asset.Group && x.Asset.Group.Name === g);
 		if (snap && snap.Asset) {
 			if (idx >= 0) C.Appearance[idx] = Object.assign({}, snap);
@@ -2475,7 +3469,6 @@ function PSBindingSet(target, scriptId, pkgId, items) {
 		at: PSNow(),
 	};
 	PSStore.state.bindings[key] = rec;
-	PSStore.requestSave();
 	return rec;
 }
 function PSBindingGet(target, scriptId) {
@@ -2866,7 +3859,7 @@ function PSPkgProbe(target, pkgId, hash, cb) {
 		PSPending.delete(rid);
 		if (cb) cb({ ok: false, why: "no-response" });
 	}, PS_HELLO_TIMEOUT_MS);
-	PSPktEnqueue(target, { k: "hello", rid: rid, v: PS_VERSION, caps: ["pack"], probe: [{ pkg: pkgId, h: hash }] });
+	PSPktEnqueue(target, { k: "hello", rid: rid, v: PS_VERSION, caps: ["pack","g3"], probe: [{ pkg: pkgId, h: hash }] });
 	return rid;
 }
 
@@ -3027,7 +4020,7 @@ function PSOnHello(pkt, sender) {
 		k: "ack",
 		rid: String(pkt.rid || ""),
 		v: PS_VERSION,
-		caps: ["pack"],
+		caps: ["pack","g3"],
 		acceptMode: PSSettings().acceptMode,
 		maxBytes: PSSettings().maxPackChars,
 		scanning: false,
@@ -3052,6 +4045,7 @@ function PSOnAck(pkt, sender) {
 	const caps = Array.isArray(pkt.caps) ? pkt.caps : [];
 	if (caps.indexOf("pack") < 0) {
 		PSPending.delete(p.rid);
+		delete PSPushing[p.built.pkgId];
 		if (p.cb) p.cb({ ok: false, why: "unsupported", ack: pkt });
 		if (p.done) p.done({ ok: false, why: "unsupported" });
 		return;
@@ -3061,15 +4055,33 @@ function PSOnAck(pkt, sender) {
 	const already = haveList.find((x) => x && x.pkg === p.built.pkgId && x.h === p.built.hash && x.state !== "missing");
 	if (already) {
 		PSPending.delete(p.rid);
+		delete PSPushing[p.built.pkgId];
 		if (p.built) PSMarkDelegated(p, sender);
 		if (p.cb) p.cb({ ok: true, status: "ok", already: true, pkgId: p.built.pkgId });
 		if (p.done) p.done({ ok: true, already: true });
+		return;
+	}
+	
+	let payload = p.built.payload;
+	if (payload.startsWith("g3:") && !caps.includes("g3")) {
+		const body = PSPkgDecode(payload);
+		payload = body && PSPkgEncode(body);
+	}
+	const cap = Math.min(PSSettings().maxPackChars, Number(pkt.maxBytes) > 0 ? Number(pkt.maxBytes) : PS_MAX_PACK_CHARS);
+	if (!payload || payload.length > cap) {
+		clearTimeout(p.timer);
+		PSPending.delete(p.rid);
+		delete PSPushing[p.built.pkgId];
+		const err = { ok:false, why: payload ? "toolarge" : "encode", size:payload ? payload.length : 0, cap };
+		if (p.cb) p.cb(err);
+		if (p.done) p.done(err);
 		return;
 	}
 	p.stage = "pack";
 	p.ack = pkt;
 	p.timer = setTimeout(() => {
 		PSPending.delete(p.rid);
+		delete PSPushing[p.built.pkgId];
 		if (p.cb) p.cb({ ok: false, why: "timeout", stage: "pack" });
 		if (p.done) p.done({ ok: false, why: "timeout" });
 	}, PS_PACK_TIMEOUT_MS);
@@ -3079,7 +4091,7 @@ function PSOnAck(pkt, sender) {
 		pkg: p.built.pkgId,
 		h: p.built.hash,
 		name: p.built.name,
-		payload: p.built.payload,
+		payload: payload,
 		interaction: p.interaction,
 	});
 }
@@ -3231,10 +4243,10 @@ function PSPkgPush(scriptId, target, cb, opts, done) {
 	}
 	const built = PSPkgFromScript(scriptId, specs);
 	if (!built.ok) { if (cb) cb({ ok: false, why: built.error, size: built.size, cap: built.cap }); return built; }
-	PSPushing[built.pkgId] = true;
 	const rid = PSUid("rid");
 	const denyKey = target + ":" + built.pkgId + ":" + built.hash;
 	if (PSDenied[denyKey]) { if (cb) cb({ ok: false, why: "denied" }); return { ok: false, error: "denied" }; }
+	PSPushing[built.pkgId] = true;
 	const p = { rid: rid, target: target, cb: cb, done: done, timer: null, stage: "hello", interaction: opts.interaction, built: built };
 	PSPending.set(rid, p);
 	p.timer = setTimeout(() => {
@@ -3243,7 +4255,7 @@ function PSPkgPush(scriptId, target, cb, opts, done) {
 		if (cb) cb({ ok: false, why: "no-response", stage: "hello" });
 		if (p.done) p.done({ ok: false, why: "no-response" });
 	}, PS_HELLO_TIMEOUT_MS);
-	PSPktEnqueue(target, { k: "hello", rid: rid, v: PS_VERSION, caps: ["pack"], probe: [{ pkg: built.pkgId, h: built.hash }] });
+	PSPktEnqueue(target, { k: "hello", rid: rid, v: PS_VERSION, caps: ["pack","g3"], probe: [{ pkg: built.pkgId, h: built.hash }] });
 	return built;
 }
 
@@ -3865,6 +4877,7 @@ function PSAskAccept(body, owner, cb) {
 	PSUIAskAcceptNext();
 }
 
+
  
 
 let PSActive = null;        
@@ -3983,6 +4996,7 @@ function PSTriggerName(num) {
 	return n || "我";
 }
 
+
  
 function PSApplyTokens(text, triggerNum, targetNum, timeRules, rollLabel) {
 	let t = String(text ?? "");
@@ -4053,6 +5067,7 @@ function PSTimeRuleMinutes(tz) {
 	} catch (e) { return null; }
 }
 
+
  
 function PSTimeRuleMatch(rules, nowMin) {
 	if (!Array.isArray(rules)) return null;
@@ -4075,6 +5090,7 @@ function PSTimeRuleText(rules, nowMin) {
 	return (r && typeof r.text === "string" && r.text.trim()) ? r.text : null;
 }
 
+
  
 function PSNormalizeTimeRules(arr) {
 	if (!Array.isArray(arr)) return [];
@@ -4090,9 +5106,39 @@ function PSNormalizeTimeRules(arr) {
 			to: String(r.to).trim(),
 			tz: String(r.tz ?? "").trim().slice(0, 64),
 			text: String(r.text ?? "").trim().slice(0, 200),
+			...(Object.hasOwn(r,"nodeId") ? {nodeId:typeof r.nodeId==="string" && r.nodeId || null} : {}),
 		});
 	}
 	return out;
+}
+
+
+function PSNormalizeTimeJudge(n) {
+	if (!Array.isArray(n.timeRules)) {
+		if (n.type!=="judge" || n.judgeType!=="timewin") return n;
+		n.timeRules=[];
+	}
+	if (n.type === "judge" && n.judgeType === "timewin") {
+		const used = new Set();
+		for (const r of n.timeRules) {
+			if (!r.id || used.has(r.id)) r.id=PSUid("tr");
+			used.add(r.id);
+			if (!Object.hasOwn(r,"nodeId")) r.nodeId=n.yesId || null;
+		}
+		n.elseId=n.noId || n.elseId || null;
+		n.yesId=n.noId=null;
+	} else {
+		for (const r of n.timeRules) if (r && Object.hasOwn(r,"nodeId")) delete r.nodeId;
+	}
+	return n;
+}
+function PSTimeBranchLabel(r) {
+	return r ? r.from+"–"+r.to : PST("judgeTimeOther");
+}
+function PSTimeBranchResult(node, minute) {
+	const hit=PSTimeRuleMatch(node.timeRules,minute);
+	const targetId=hit ? (Object.hasOwn(hit,"nodeId") ? hit.nodeId : node.yesId) : node.elseId || node.noId;
+	return {yes:!!hit,label:PSTimeBranchLabel(hit),targetId:targetId || null};
 }
 
  
@@ -4113,6 +5159,7 @@ function PSNormalizeTimeTriggerRules(arr) {
 	}
 	return out;
 }
+
 
  
 function PSTimeTriggerScan() {
@@ -4186,6 +5233,7 @@ function PSNormalizePlayerIds(arr) {
 	return out;
 }
 
+
  
 function PSNormalizePlayerBranches(arr) {
 	if (!Array.isArray(arr)) return [];
@@ -4209,6 +5257,7 @@ function PSPortTarget(node, port) {
 	if (port === "yes") return node.yesId || null;
 	if (port === "no") return node.noId || null;
 	if (port === "else") return node.elseId || null;
+	if (String(port).startsWith("time:")) return node.timeRules?.find(r=>r.id===port.slice(5))?.nodeId || null;
 	const pm = /^player:(.+)$/.exec(String(port));
 	if (pm && Array.isArray(node.playerBranches)) {
 		const b = node.playerBranches.find((x) => x.id === pm[1]);
@@ -4268,6 +5317,7 @@ function PSNormalizeRelationBranches(arr) {
 	return out;
 }
 
+
  
 function PSAFCIsExtendedLover(C) {
 	try {
@@ -4288,6 +5338,7 @@ function PSAFCIsExtendedLover(C) {
 	} catch (e) {   }
 	return false;
 }
+
 
  
 function PSRelationSet(C) {
@@ -4322,6 +5373,7 @@ function PSRelationSet(C) {
 function PSRelationOf(C) {
 	return PSRelationSet(C)[0] || "none";
 }
+
 
  
 function PSJudgeRoll(node, targetNum, scriptId) {
@@ -4362,9 +5414,7 @@ function PSJudgeRoll(node, targetNum, scriptId) {
 			return { yes: false, label: count + "次", targetId: br ? br.nodeId : null };
 		}
 		if (node && node.judgeType === "timewin") {
-			const rules = Array.isArray(node.timeRules) ? node.timeRules : [];
-			const hit = PSTimeRuleMatch(rules);
-			return { yes: !!hit, label: hit ? PST("judgeTimeHit") : PST("judgeTimeMiss") };
+			return PSTimeBranchResult(node);
 		}
 		if (node && node.judgeType === "lottery") {
 			const drawn = PSLotteryDraw(scriptId, node.id);
@@ -4635,7 +5685,7 @@ function PSNormalizeLotteryBalls(arr) {
 
 function PSNormalizeLotteryDrawn(v) {
 	const out = {};
-	if (v && typeof v === "object") {
+	if (v && typeof v === "object" && Object.keys(v).length) {
 		for (const c of PS_LOTTERY_COLORS) {
 			out[c] = Math.max(0, Number(v[c]) || 0);
 		}
@@ -4762,6 +5812,7 @@ function PSJudgeAddPlayerBranch(scriptId, nodeId) {
 	return branch;
 }
 
+
  
 function PSJudgeAddRelationBranch(scriptId, nodeId) {
 	const sc = PSFindScript(scriptId);
@@ -4799,6 +5850,7 @@ function PSJudgeAddRoomBranch(scriptId, nodeId) {
 	return branch;
 }
 
+
  
 function PSJudgeBranchSubtree(sc, judge) {
 	const byId = new Map(sc.nodes.map((n) => [n.id, n]));
@@ -4811,6 +5863,7 @@ function PSJudgeBranchSubtree(sc, judge) {
 	if (Array.isArray(judge.playerBranches)) judge.playerBranches.forEach((b) => { if (b && b.nodeId) push(b.nodeId); });
 	if (Array.isArray(judge.relationBranches)) judge.relationBranches.forEach((b) => { if (b && b.nodeId) push(b.nodeId); });
 	if (Array.isArray(judge.roomBranches)) judge.roomBranches.forEach((b) => { if (b && b.nodeId) push(b.nodeId); });
+	if (Array.isArray(judge.timeRules)) judge.timeRules.forEach((b) => { if (b && b.nodeId) push(b.nodeId); });
 	if (Array.isArray(judge.countBranches)) judge.countBranches.forEach((b) => { if (b && b.nodeId) push(b.nodeId); });
 	if (Array.isArray(judge.lotteryBalls)) judge.lotteryBalls.forEach((b) => { if (b && b.nodeId) push(b.nodeId); });
 	if (judge.lotteryEmptyId) push(judge.lotteryEmptyId);
@@ -4832,6 +5885,7 @@ function PSJudgeBranchSubtree(sc, judge) {
 			if (Array.isArray(n.playerBranches)) n.playerBranches.forEach((b) => { if (b && b.nodeId) push(b.nodeId); });
 			if (Array.isArray(n.relationBranches)) n.relationBranches.forEach((b) => { if (b && b.nodeId) push(b.nodeId); });
 			if (Array.isArray(n.roomBranches)) n.roomBranches.forEach((b) => { if (b && b.nodeId) push(b.nodeId); });
+			if (Array.isArray(n.timeRules)) n.timeRules.forEach((b) => { if (b && b.nodeId) push(b.nodeId); });
 			if (Array.isArray(n.countBranches)) n.countBranches.forEach((b) => { if (b && b.nodeId) push(b.nodeId); });
 			if (Array.isArray(n.lotteryBalls)) n.lotteryBalls.forEach((b) => { if (b && b.nodeId) push(b.nodeId); });
 			if (n.lotteryEmptyId) push(n.lotteryEmptyId);
@@ -4841,6 +5895,7 @@ function PSJudgeBranchSubtree(sc, judge) {
 	return out;
 }
 
+
  
 function PSJudgeSwitchType(scriptId, nodeId, newType) {
 	const sc = PSFindScript(scriptId);
@@ -4848,7 +5903,21 @@ function PSJudgeSwitchType(scriptId, nodeId, newType) {
 	const node = sc.nodes.find((n) => n.id === nodeId);
 	if (!node || node.type !== "judge") return false;
 	if (node.judgeType === newType) return true;
-	const sub = PSJudgeBranchSubtree(sc, node);
+	if (newType === "timewin") {
+		
+		const rules=node.timeRules?.length ? node.timeRules : [{from:"10:00",to:"11:00",tz:"local"}];
+		PSHistoryTouch(sc,"node:"+sc.id+":"+nodeId);
+		for (const [id,ph,label] of [[node.yesId,"judgeYesPh",PST("judgeBranchPh",1)],[node.noId,"judgeNoPh",PST("judgeTimeOther")]]) {
+			const target=sc.nodes.find(n=>n.id===id);
+			if (target && target.text===PST(ph)) target.text=label;
+		}
+		return PSUpdateNode(sc.id,nodeId,{
+			judgeType:newType,timeRules:rules,yesId:node.yesId,noId:node.noId,elseId:node.elseId,
+			diceBranches:[],playerBranches:[],relationBranches:[],roomBranches:[],countBranches:[],lotteryBalls:[],lotteryEmptyId:null,
+			varGtId:null,varLtId:null,varEqId:null
+		});
+	}
+	const sub = node.judgeType==="timewin" && sc.graphVersion===1 ? new Set() : PSJudgeBranchSubtree(sc, node);
 	if (sub.size) {
 		sc.nodes = sc.nodes.filter((n) => !sub.has(n.id));
 		
@@ -4859,6 +5928,7 @@ function PSJudgeSwitchType(scriptId, nodeId, newType) {
 			if (Array.isArray(n.diceBranches)) n.diceBranches = n.diceBranches.filter((b) => b && b.nodeId && !sub.has(b.nodeId));
 			if (Array.isArray(n.playerBranches)) n.playerBranches = n.playerBranches.filter((b) => b && b.nodeId && !sub.has(b.nodeId));
 			if (Array.isArray(n.relationBranches)) n.relationBranches = n.relationBranches.filter((b) => b && b.nodeId && !sub.has(b.nodeId));
+			for (const r of n.timeRules || []) if (sub.has(r.nodeId)) r.nodeId=null;
 			if (Array.isArray(n.roomBranches)) n.roomBranches = n.roomBranches.filter((b) => b && b.nodeId && !sub.has(b.nodeId));
 			if (Array.isArray(n.countBranches)) n.countBranches = n.countBranches.filter((b) => b && b.nodeId && !sub.has(b.nodeId));
 			if (Array.isArray(n.lotteryBalls)) n.lotteryBalls = n.lotteryBalls.filter((b) => b && b.nodeId && !sub.has(b.nodeId));
@@ -4955,6 +6025,7 @@ function PSJudgeSwitchType(scriptId, nodeId, newType) {
 	return true;
 }
 
+
  
 function PSNodeEdges(nodes) {
 	const byId = new Map(nodes.map((n) => [n.id, n]));
@@ -4968,6 +6039,7 @@ function PSNodeEdges(nodes) {
 			if (Array.isArray(n.playerBranches)) n.playerBranches.forEach((b) => { if (b && b.nodeId && byId.has(b.nodeId)) edges.get(n.id).push(b.nodeId); });
 			if (Array.isArray(n.relationBranches)) n.relationBranches.forEach((b) => { if (b && b.nodeId && byId.has(b.nodeId)) edges.get(n.id).push(b.nodeId); });
 			if (Array.isArray(n.roomBranches)) n.roomBranches.forEach((b) => { if (b && b.nodeId && byId.has(b.nodeId)) edges.get(n.id).push(b.nodeId); });
+			if (Array.isArray(n.timeRules)) n.timeRules.forEach((b) => { if (b && b.nodeId && byId.has(b.nodeId)) edges.get(n.id).push(b.nodeId); });
 			if (Array.isArray(n.countBranches)) n.countBranches.forEach((b) => { if (b && b.nodeId && byId.has(b.nodeId)) edges.get(n.id).push(b.nodeId); });
 			if (Array.isArray(n.lotteryBalls)) n.lotteryBalls.forEach((b) => { if (b && b.nodeId && byId.has(b.nodeId)) edges.get(n.id).push(b.nodeId); });
 			if (n.lotteryEmptyId && byId.has(n.lotteryEmptyId)) edges.get(n.id).push(n.lotteryEmptyId);
@@ -4998,6 +6070,7 @@ function PSNodeConnectionWouldCycle(nodes, fromId, toId, explicit) {
 	return false;
 }
 
+
  
 function PSBranchNodeSet(nodes) {
 	const byId = new Map(nodes.map((n) => [n.id, n]));
@@ -5017,6 +6090,7 @@ function PSBranchNodeSet(nodes) {
 			if (Array.isArray(n.playerBranches)) n.playerBranches.forEach((b) => { if (b && b.nodeId) walk(b.nodeId); });
 			if (Array.isArray(n.relationBranches)) n.relationBranches.forEach((b) => { if (b && b.nodeId) walk(b.nodeId); });
 			if (Array.isArray(n.roomBranches)) n.roomBranches.forEach((b) => { if (b && b.nodeId) walk(b.nodeId); });
+			if (Array.isArray(n.timeRules)) n.timeRules.forEach((b) => { if (b && b.nodeId) walk(b.nodeId); });
 			if (Array.isArray(n.countBranches)) n.countBranches.forEach((b) => { if (b && b.nodeId) walk(b.nodeId); });
 			if (Array.isArray(n.lotteryBalls)) n.lotteryBalls.forEach((b) => { if (b && b.nodeId) walk(b.nodeId); });
 			if (n.lotteryEmptyId) walk(n.lotteryEmptyId);
@@ -5028,6 +6102,7 @@ function PSBranchNodeSet(nodes) {
 	});
 	return set;
 }
+
 
  
 function PSNodeConnect(scriptId, nodeId, port, targetId) {
@@ -5044,6 +6119,11 @@ function PSNodeConnect(scriptId, nodeId, port, targetId) {
 	if (port === "yes") patch = { yesId: targetId };
 	else if (port === "no") patch = { noId: targetId };
 	else if (port === "else") patch = { elseId: targetId };
+	else if (typeof port==="string" && port.startsWith("time:")) {
+		const id=port.slice(5);
+		if (node.judgeType!=="timewin" || !node.timeRules.some(r=>r.id===id)) return {ok:false,why:"bad"};
+		patch={timeRules:node.timeRules.map(r=>r.id===id?{...r,nodeId:targetId}:r)};
+	}
 	else if (typeof port === "string" && port.indexOf("player:") === 0) {
 		const bid = port.slice("player:".length);
 		const branches = PSNormalizePlayerBranches(node.playerBranches);
@@ -5088,6 +6168,11 @@ function PSNodeDisconnect(scriptId, nodeId, port) {
 	if (port === "yes") patch = { yesId: null };
 	else if (port === "no") patch = { noId: null };
 	else if (port === "else") patch = { elseId: null };
+	else if (typeof port==="string" && port.startsWith("time:")) {
+		const id=port.slice(5);
+		if (node.judgeType!=="timewin" || !node.timeRules.some(r=>r.id===id)) return false;
+		patch={timeRules:node.timeRules.map(r=>r.id===id?{...r,nodeId:null}:r)};
+	}
 	else if (typeof port === "string" && port.indexOf("player:") === 0) {
 		const bid = port.slice("player:".length);
 		const branches = PSNormalizePlayerBranches(node.playerBranches);
@@ -5134,6 +6219,7 @@ function PSNodePreviousOf(nodes, nodeId) {
 	return null;
 }
 
+
  
 function PSNodeIncomingInfos(nodes, nodeId) {
 	if (!Array.isArray(nodes)) return [];
@@ -5144,7 +6230,8 @@ function PSNodeIncomingInfos(nodes, nodeId) {
 	const branchLabel = (judge, port) => {
 		if (port === "yes") return PST("connectYes");
 		if (port === "no") return PST("connectNo");
-		if (port === "else") return PST("judgePlayerElse");
+		if (port === "else") return PST(judge.judgeType==="timewin"?"judgeTimeOther":"judgePlayerElse");
+		if (port.startsWith("time:")) return PSTimeBranchLabel(judge.timeRules.find(r=>r.id===port.slice(5)));
 		if (port === "lotteryEmpty") return PST("lotteryEmptyLabel");
 		const m = /^(\w+):(.+)$/.exec(String(port));
 		if (!m) return port;
@@ -5176,7 +6263,7 @@ function PSNodeIncomingInfos(nodes, nodeId) {
 		if (n.type === "judge") {
 			const checks = [["yes", n.yesId], ["no", n.noId], ["else", n.elseId], ["lotteryEmpty", n.lotteryEmptyId]];
 			for (const [port, id] of checks) { if (id === nodeId) out.push({ kind: "branch", judge: n, port, label: branchLabel(n, port) }); }
-			const arrays = [["diceBranches", "dice"], ["playerBranches", "player"], ["relationBranches", "relation"], ["roomBranches", "room"], ["countBranches", "count"], ["lotteryBalls", "lottery"]];
+			const arrays = [["timeRules","time"], ["diceBranches", "dice"], ["playerBranches", "player"], ["relationBranches", "relation"], ["roomBranches", "room"], ["countBranches", "count"], ["lotteryBalls", "lottery"]];
 			for (const [field, prefix] of arrays) {
 				const arr = n[field];
 				if (Array.isArray(arr)) {
@@ -5226,6 +6313,7 @@ function PSNodeDisconnectPrevious(scriptId, nodeId) {
 	if (!prev) return false;
 	return PSUpdateNode(sc.id, prev.id, { nextId: null, stop: true });
 }
+
 
  
 function PSAddNodeAfter(scriptId, nodeId, opts, autoPlace = false) {
@@ -5286,6 +6374,7 @@ function PSChatReplyId() {
 	return undefined;
 }
 
+
  
 function PSSendEmoteDirect(content) {
 	if (!content || !PSCanSend()) return false;
@@ -5340,6 +6429,7 @@ function PSSendAction(text) {
  
 let PSLeaveNodeActive = false;
 
+
  
 function PSSendLeave(node) {
 	const force = !!(node && node.force);
@@ -5377,6 +6467,7 @@ function PSSendLeave(node) {
 
 const PSSendByType = { chat: PSSendChat, rp: PSSendRp, narr: PSSendNarr, action: PSSendAction, leave: PSSendLeave, outfit: PSSendOutfit };
 
+
  
 function PSSendJudge(node) {
 	const A = PSRunContext();
@@ -5398,6 +6489,7 @@ PSSendByType.judge = PSSendJudge;
 
  
 
+
  
 function PSOutfitClassOf(b, family) {
 	let g = null;
@@ -5413,6 +6505,7 @@ function PSOutfitClassOf(b, family) {
 	if (g.Category === "Item" && !g.BodyCosplay) return "items";
 	return "none";
 }
+
 
  
 function PSOutfitFlagsFromNode(n) {
@@ -5441,6 +6534,7 @@ function PSOutfitClassAllowed(cls, flags) {
 	return false;   
 }
 
+
  
 function PSDecodeOutfitCode(code) {
 	let text = String(code || "").trim();
@@ -5468,6 +6562,7 @@ function PSDecodeOutfitCode(code) {
 		return out.length ? out : null;
 	} catch (e) { PSErr("PSDecodeOutfitCode", e); return null; }
 }
+
 
  
 function PSOutfitRemoveDependents(C, removed, fromSelf, params) {
@@ -5510,6 +6605,7 @@ function PSOutfitRemoveDependents(C, removed, fromSelf, params) {
 	C.Appearance = C.Appearance.filter((x) => !removedSet.has(x));
 	return Array.from(removedSet);
 }
+
 
  
 function PSApplyOutfit(C, bundle, opts) {
@@ -5696,6 +6792,7 @@ function PSApplyOutfit(C, bundle, opts) {
 	return blocked > 0 ? "partial" : "full";
 }
 
+
  
 
  
@@ -5829,10 +6926,12 @@ function PSSendNode(node) {
 	catch (e) { PSErr("PSSendNode", e); return "blocked"; }
 }
 
+
  
 function PSPlayableNode(n) {
 	return n.enabled !== false && (["leave","judge","call","var"].includes(n.type) || !!PSNormalizeText(n.text));
 }
+
 
 function PSGraphPlan(sc, opts) {
 	const entries = PSEntriesOf(sc);
@@ -6116,10 +7215,12 @@ function PSRun(s, nodes, triggerNum, targetNum, opts) {
 	return A;
 }
 
+
  
 function PSNodeNext(A, cur) {
 	if (cur.type === "judge") {
 		const j = A.lastJudge || { yes: false };
+		if (cur.judgeType === "timewin" && !j.targetId) return null;
 		if (j.targetId) return A.nodes.find((n) => n.id === j.targetId) || null;   
 		const id = j.yes ? cur.yesId : cur.noId;
 		return id ? (A.nodes.find((n) => n.id === id) || null) : null;
@@ -6523,7 +7624,7 @@ function PSCallExitsOf(scriptId) {
 		if (n.yesId && byId[n.yesId]) outs.push(n.yesId);
 		if (n.noId && byId[n.noId]) outs.push(n.noId);
 		if (n.elseId && byId[n.elseId]) outs.push(n.elseId);
-		for (const key of ["roomBranches", "playerBranches", "relationBranches", "diceBranches", "countBranches"]) {
+		for (const key of ["roomBranches", "playerBranches", "relationBranches", "diceBranches", "countBranches", "timeRules"]) {
 			const arr = n[key];
 			if (Array.isArray(arr)) for (const b of arr) if (b && b.nodeId && byId[b.nodeId]) outs.push(b.nodeId);
 		}
@@ -6663,6 +7764,7 @@ function PSStop() {
 	return PSAbortCore(false, "manual");
 }
 
+
  
 function PSScriptUsesTarget(sc) {
 	if (!sc || !Array.isArray(sc.nodes)) return false;
@@ -6672,6 +7774,7 @@ function PSScriptUsesTarget(sc) {
 		return false;
 	});
 }
+
 
  
 function PSTriggerFromText(text, senderNum) {
@@ -6700,6 +7803,7 @@ function PSTriggerFromText(text, senderNum) {
 		PSFire(sc.id, { senderNum, targetNum: target ? target.num : undefined });
 	}
 }
+
 
  
 
@@ -6770,6 +7874,7 @@ function PSInteractHas(sc, group, action) {
 	return sc.interactActions.some((x) => x && x.g === group && x.a === action);
 }
 
+
  
 function PSInteractActivityNames(baseGroup) {
 	const family = (typeof Player !== "undefined" && Player && typeof Player.AssetFamily === "string" && Player.AssetFamily) ? Player.AssetFamily : "Female3DCG";
@@ -6838,6 +7943,7 @@ function PSInteractActivityLabel(baseGroup, activityName) {
 	} catch (e) { return activityName; }
 }
 
+
  
 function PSActEntriesFor(C) {
 	const out = [];
@@ -6880,8 +7986,10 @@ function PSActEntriesFor(C) {
 	return out;
 }
 
+
  
 const PS_ACTIVITY_BTN_BLANK = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP" + "/" + "/" + "/" + "yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+
 
  
 function PSInstallActivityButtonHook(mod) {
@@ -6911,6 +8019,7 @@ function PSInstallActivityButtonHook(mod) {
 		return button;
 	});
 }
+
 
  
 
@@ -6988,6 +8097,7 @@ function PSInputClear(input) {
 	}
 }
 
+
  
 function PSHookWhen(mod, name, prio, hook) {
 	const attempt = () => {
@@ -7061,6 +8171,7 @@ function PSActivityDispatch(content, sender, forceSelf) {
 	const isSelf = forceSelf === true || p.isSelf || (Number.isInteger(s) && s === me);
 	PSDispatchTriggered({ type: "action", char: Number.isInteger(s) ? s : me, data: { name: p.name, group: p.group, isSelf: isSelf } });
 }
+
 
 	PSHookWhen(mod, "ChatRoomMessage", 10, (args, next) => {
 		const res = next(args);
@@ -7181,7 +8292,7 @@ function PSActivityDispatch(content, sender, forceSelf) {
 				const wasBound = PSStore.accountNum === Player.MemberNumber && PSStore.cloudReady;
 				if (!ready) PSStore.cloudReady = false;
 				PSStore.ensureAccount(Player.MemberNumber, cloudState, ready);
-				if (wasBound && ready) {
+				if (wasBound && ready && !PSStore.state.pendingBio && !PSStore.state.pendingCloud) {
 					const merged = PSStore.mergeBio(Player.MemberNumber);
 					if (merged > 0) {
 						PSStore.save();
@@ -7453,6 +8564,10 @@ function PSMain() {
 	};
 	tryRegister(0);
 }
+
+
+
+
 
  
 
@@ -7897,8 +9012,7 @@ trigInteractPick: "选择互动动作…",
 interactNoActions: "这个部位没有可用动作（或游戏数据未加载）。",
 		interactTargetAny: "两边都行",
 		judgeTimeWin: "时间区间判定",
-judgeTimeHit: "在时间段内",
-judgeTimeMiss: "不在时间段内",
+		judgeTimeOther: "其他时间",
 judgeRulesSuffix: " 段",
 		trigTimeRepeat: "时间窗内允许重复触发",
 trigTimeRepeatSec: "重复间隔（秒，0=每 15 秒检查一次）",
@@ -8000,7 +9114,7 @@ trigValueAny: "（空=任意）",
 		moveDown: "下移",
 		delNode: "删除",
 		delNodeConfirm: "确认删除",
-		nodeHint: "点流程里的节点卡片编辑台词；没有台词时点「在后面插入」添加。",
+		nodeHint: "点击节点卡片编辑台词，点「添加节点」新建。",
 		triggerLabel: "触发",
 		delayNow: "立刻",
 		delayChip: "{0}秒",
@@ -8013,7 +9127,7 @@ trigValueAny: "（空=任意）",
 		statusRunningMore: "（并行 {0} 个）",
 		statusQueued: "排队中：还有 {0} 个剧本待演",
 		importTitle: "导入剧本",
-		importHint: "粘贴导出的 JSON 文本，或选择 .txt 文件；与现有剧本合并（同 id 覆盖）",
+		importHint: "粘贴 JSON 或选择文件，检查预览后确认导入。",
 		importFromText: "从文本导入",
 		importFile: "选择文件",
 		importClose: "关闭",
@@ -8036,6 +9150,9 @@ recvReject: "拒绝：不接收，并回信让对方终止演出",
 recvPassive: "被动：不接收，由对方的 PlayScript 演出",
 recvMaxPack: "单包上限（字符）",
 recvPkgs: "已安装的剧本包",
+recvLocalOnly: "仅本机",
+recvCloud: "账号存档",
+recvQueued: "已排队同步",
 recvNoPkg: "暂无已安装的剧本包",
 recvRemove: "移除",
 recvRemoveConfirm: "移除这个剧本包？对方放在你身上的道具演出会随之停止。",
@@ -8551,8 +9668,7 @@ trigInteractPick: "Pick interactions…",
 interactNoActions: "No available actions for this part (or game data not loaded).",
 		interactTargetAny: "Both",
 		judgeTimeWin: "Time window",
-judgeTimeHit: "inside",
-judgeTimeMiss: "outside",
+		judgeTimeOther: "Other times",
 judgeRulesSuffix: " ranges",
 		trigTimeRepeat: "Allow repeat within window",
 trigTimeRepeatSec: "Repeat interval (sec, 0 = every 15s)",
@@ -8654,7 +9770,7 @@ trigValueAny: "(empty = any)",
 		moveDown: "Move down",
 		delNode: "Delete",
 		delNodeConfirm: "Confirm delete",
-		nodeHint: "Click a node card in the flow to edit its line. If empty, use Insert after.",
+		nodeHint: "Click a node card in the flow to edit its line. Use Add node to create a new one.",
 		triggerLabel: "Trigger",
 		delayNow: "now",
 		delayChip: "{0}s",
@@ -8667,7 +9783,7 @@ trigValueAny: "(empty = any)",
 		statusRunningMore: "(+{0} more)",
 		statusQueued: "Queued: {0} script(s) waiting",
 		importTitle: "Import scripts",
-		importHint: "Paste exported JSON or choose a .txt file; merges with existing scripts (same id = replace)",
+		importHint: "Paste JSON or select a file, then review and confirm.",
 		importFromText: "Import from text",
 		importFile: "Choose file",
 		importClose: "Close",
@@ -8690,6 +9806,9 @@ recvReject: "Reject: decline and tell the sender to stop the show",
 recvPassive: "Passive: decline; the sender performs it themselves",
 recvMaxPack: "Max package size (chars)",
 recvPkgs: "Installed packages",
+recvLocalOnly: "Local only",
+recvCloud: "Account storage",
+recvQueued: "Sync queued",
 recvNoPkg: "No packages installed",
 recvRemove: "Remove",
 recvRemoveConfirm: "Remove this package? The item show on you will stop with it.",
@@ -8777,6 +9896,7 @@ function PST(key, ...args) {
 	}
 	return t;
 }
+
 
  
 
@@ -8883,25 +10003,39 @@ function PSSmallBtn(label, onClick, opts) {
 }
 
  
-function PSArm(key, el, confirmLabel, action) {
-	if (PSUI.armed[key]) {
-		const a = PSUI.armed[key];
-		clearTimeout(a.t);
-		delete PSUI.armed[key];
-		action();
-		return;
+function PSArm(key, el, confirmLabel, action, cancelOutside = false) {
+	const pending = PSUI.armed[key];
+	if (pending) {
+		pending.cancel();
+		if (pending.el === el && Date.now() < pending.until) {
+			action();
+			return;
+		}
 	}
 	const origText = el.textContent;
 	const origBg = el.style.background || "";
 	const origBorder = el.style.borderColor || "";
 	el.textContent = confirmLabel;
 	PSStyle(el, { background: "#e74c3c", borderColor: "#ffb3b3" });
-	const t = setTimeout(() => {
+	function outside(e) {
+		if (!el.contains(e.target)) cancel();
+	}
+	function cancel() {
+		clearTimeout(t);
+		if (cancelOutside) {
+			document.removeEventListener("pointerdown", outside, true);
+			document.removeEventListener("click", outside, true);
+		}
 		delete PSUI.armed[key];
 		el.textContent = origText;
 		PSStyle(el, { background: origBg, borderColor: origBorder });
-	}, 3000);
-	PSUI.armed[key] = { t, el, origText, origBg, origBorder };
+	}
+	const t = setTimeout(cancel, 3000);
+	PSUI.armed[key] = { el, cancel, until: Date.now() + 3000 };
+	if (cancelOutside) {
+		document.addEventListener("pointerdown", outside, true);
+		document.addEventListener("click", outside, true);
+	}
 }
 
  
@@ -9111,7 +10245,8 @@ function PSUIRoot() {
 	PSUI.btnDraft = PSBigBtn(PST("exportDraft"), () => {
 		const draft = PSStore.readCloud(PSStorage.get(PSStore.baseKey() + ":draft"));
 		if (!draft) return PSToast(PST("toastExportFail"));
-		PSUIExportDeliver(JSON.stringify({ app: "PlayScript", v: 1, scripts: draft.scripts, folders: draft.folders }), "PlayScript-draft-" + PSStore.accountNum + ".txt");
+		const hidden=new Set(draft.folders.filter(f=>f.kind==="hidden").map(f=>f.id));
+		PSUIExportDeliver(JSON.stringify({ app:"PlayScript",v:1,scripts:draft.scripts.filter(s=>!s.pkgId&&!hidden.has(s.folderId)),folders:draft.folders.filter(f=>!hidden.has(f.id)) }), "PlayScript-draft-" + PSStore.accountNum + ".txt");
 	});
 	bar.appendChild(PSUI.btnDraft);
 	bar.appendChild(clearBtn);
@@ -9247,6 +10382,7 @@ function PSUIRoot() {
 					[PSUI.recvWin, PSUIRecvWinClose], [PSUI.connectWin, PSUIConnectWinClose],
 				].find(([win]) => win && win.style.display !== "none");
 				if (dialog) dialog[1]();
+				else if (PSUI.open && PSUI.closeExport) PSUI.closeExport();
 				else if (PSUI.open && PSUI.importEl && PSUI.importEl.style.display === "flex") PSUIImportToggle();
 				else if (PSUI.outfitOpen) PSUIOutfitWinClose();
 
@@ -9636,6 +10772,7 @@ function PSUIListBuild() {
 	for (const sc of scripts) if (!sc.folderId || !PSFolderById(sc.folderId)) box.appendChild(PSUIScriptRow(sc, 0));
 	for (const f of PSFolderChildren(null)) if (f.kind !== "hidden") box.appendChild(PSUIFolderRow(f, 0));
 }
+
 
  
 
@@ -10258,6 +11395,7 @@ function PSUITriggerDialog(sc, entryId, editIndex) {
 		refresh();
 	}
 
+
 	const btns = PSEl("div", { display: "flex", gap: "8px", justifyContent: "flex-end", marginTop: "10px" });
 	const cancel = PSEl("button", { padding: "8px 12px", background: "#3a4257", color: "#fff", border: "0", borderRadius: "8px", cursor: "pointer" }, PSEsc(PST("cancelBtn")));
 	cancel.addEventListener("click", close);
@@ -10381,6 +11519,7 @@ function PSAssetFieldsOf(group, name) {
 	} catch (e) { return ["type.g", "prop.Intensity", "prop.AutoPunish", "prop.AutoPunishUndoTimeSetting", "prop.AutoPunishUndoTime", "prop.InflateLevel"]; }
 }
 
+
 function PSPickerItems(group) {
 	const rows = new Map(), variants = PSVariantGroupsOf(group);
 	const family = typeof Player!=="undefined" && Player?.AssetFamily || "Female3DCG";
@@ -10438,6 +11577,7 @@ function PSJudgeBranchArray(n) {
 	if (n.judgeType === "dice") return { key: "diceBranches", list: Array.isArray(n.diceBranches) ? n.diceBranches : [] };
 	if (n.judgeType === "player") return { key: "playerBranches", list: Array.isArray(n.playerBranches) ? n.playerBranches : [] };
 	if (n.judgeType === "relation") return { key: "relationBranches", list: Array.isArray(n.relationBranches) ? n.relationBranches : [] };
+	if (n.judgeType === "timewin") return {key:"timeRules",list:n.timeRules || []};
 	if (n.judgeType === "room") return { key: "roomBranches", list: Array.isArray(n.roomBranches) ? n.roomBranches : [] };
 	if (n.judgeType === "count") return { key: "countBranches", list: Array.isArray(n.countBranches) ? n.countBranches : [] };
 	if (n.judgeType === "lottery") return { key: "lotteryBalls", list: Array.isArray(n.lotteryBalls) ? n.lotteryBalls : [] };
@@ -10449,9 +11589,10 @@ function PSJudgePorts(n) {
 	if (!n || n.type !== "judge") return [];
 	const jb = PSJudgeBranchArray(n);
 	const outs = [];
-	if (jb && jb.list.length) {
+	if (jb && (jb.list.length || n.judgeType === "timewin")) {
 		jb.list.forEach((b, bi) => outs.push({ kind: "jbr:" + bi, label: PSJudgeBranchLabel(n, b), color: "#7ee0c8", id: b && b.nodeId }));
-		if (n.judgeType === "player" || n.elseId) outs.push({ kind: "else", label: PST("portElse"), color: "#f0b3ff", id: n.elseId });
+		if (n.judgeType === "timewin") outs.push({kind:"else",label:PST("judgeTimeOther"),color:"#f0b3ff",id:n.elseId});
+		else if (n.judgeType === "player" || n.elseId) outs.push({ kind: "else", label: PST("portElse"), color: "#f0b3ff", id: n.elseId });
 		if (n.judgeType === "lottery") outs.push({ kind: "lotteryEmpty", label: PST("lotteryEmptyLabel"), color: "#f0b3ff", id: n.lotteryEmptyId });
 		return outs;
 	}
@@ -10461,7 +11602,7 @@ function PSJudgePorts(n) {
 		outs.push({ kind: "eq", label: PST("portEq"), color: "#f0b3ff", id: n.varEqId });
 		return outs;
 	}
-	if (n.judgeType === "coin" || n.judgeType === "timewin") {
+	if (n.judgeType === "coin") {
 		outs.push({ kind: "yes", label: PST("portYes"), color: "#7ee0c8", id: n.yesId });
 		outs.push({ kind: "no", label: PST("portNo"), color: "#f08080", id: n.noId });
 		return outs;
@@ -10474,6 +11615,7 @@ function PSJudgePorts(n) {
 
 function PSJudgeBranchLabel(n, b) {
 	if (!b) return "?";
+	if (n.judgeType === "timewin") return PSTimeBranchLabel(b);
 	if (n.judgeType === "dice") return (Number(b.from) === Number(b.to)) ? String(b.from) : (String(b.from) + "-" + String(b.to));
 	if (n.judgeType === "player") return (Array.isArray(b.ids) && b.ids.length) ? b.ids.slice(0, 2).join("/") : "ID";
 	if (n.judgeType === "relation") return String(b.relation || b.name || b.mode || "?");
@@ -10550,6 +11692,7 @@ function PSGraphPorts(n) {
 	return ports.concat({ kind: "extra", label: PST("graphParallel"), color: "#b398ff" });
 }
 
+
 function PSGraphVertical() { return PSStorage.get("PlayScriptGraphDirection") === "vertical"; }
 function PSGraphSetPos(sc,a,vertical) {
 	const target = a.n || (a.en.id ? a.en : sc.graphEntry);
@@ -10559,7 +11702,7 @@ function PSGraphLayout(sc, reset, vertical = PSGraphVertical()) {
 	const nodes = new Map(), entries = [], links = [];
 	sc.nodes.forEach((n, i) => {
 		const ports = PSGraphPorts(n);
-		nodes.set(n.id, { n, i, ports, w: vertical ? Math.max(PS_GRAPH_W,ports.length*66) : PS_GRAPH_W, h: vertical ? 116 : 84 + 22 * ports.length, depth: 0, parents: [], kids: [] });
+		nodes.set(n.id, { n, i, ports, w: vertical ? Math.max(PS_GRAPH_W,ports.length*(n.type==="judge" && n.judgeType==="timewin"?96:66)) : PS_GRAPH_W, h: vertical ? 116 : 84 + 22 * ports.length, depth: 0, parents: [], kids: [] });
 	});
 	const add = (a, b, port, index) => {
 		if (!b || a === b) return;
@@ -10666,7 +11809,7 @@ const PSGraphRefs = ["nextId","yesId","noId","elseId","varGtId","varLtId","varEq
 function PSGraphMapLinks(node, map) {
 	for (const key of PSGraphRefs) if (node[key]) node[key] = map(node[key]);
 	node.extraIds = (node.extraIds || []).map(map).filter(Boolean);
-	for (const key of ["diceBranches","playerBranches","relationBranches","roomBranches","countBranches","lotteryBalls"]) {
+	for (const key of ["diceBranches","playerBranches","relationBranches","roomBranches","countBranches","lotteryBalls","timeRules"]) {
 		for (const branch of node[key] || []) if (branch && branch.nodeId) branch.nodeId = map(branch.nodeId);
 	}
 	for (const branch of node.callBranches || []) if (branch && branch.nextId) branch.nextId = map(branch.nextId);
@@ -10703,6 +11846,7 @@ function PSGraphEdit(sc, graph, selected, copy) {
 	PSStore.requestSave();
 	PSUIRenderAll();
 }
+
 
 const PSHistories = new WeakMap();
 function PSHistoryTouch(sc, key) {
@@ -10927,6 +12071,7 @@ function PSGraphPath(x, y, X, Y, lane) {
 }
 
 function PSUICanvasBuild(box, sc, toolbar, btn) {
+	PSUI.armed.canvasDelete?.cancel();
 	const view = PSGraphView(sc);
 	const graph = PSGraphLayout(sc);
 	const { nodes, links, all, vertical } = graph;
@@ -10992,7 +12137,11 @@ function PSUICanvasBuild(box, sc, toolbar, btn) {
 	const multi = el(toolbar,"div",{display:"flex",marginLeft:"auto",gap:"5px",alignItems:"center"});
 	const count = el(multi,"span",{color:"#93e5db",padding:"0 5px",fontSize:"12px"});
 	action(multi,PST("graphCopy"),()=>PSGraphEdit(sc,graph,selected,true),"Ctrl+D");
-	action(multi,PST("delNode"),()=>PSGraphEdit(sc,graph,selected,false),"Delete").style.color="#ffa6af";
+	const del = action(multi,PST("delNode"),()=>{
+		PSArm("canvasDelete",del,PST("delNodeConfirm"),()=>PSGraphEdit(sc,graph,selected,false),true);
+	},"Delete");
+	del.id = "ps-canvas-delete";
+	PSStyle(del,{color:"#fff",background:"#7a2c3a",minWidth:PSUI.lang==="en"?"9em":"6em"});
 	const mini = el(wrap,"div",{position:"absolute",right:"10px",bottom:"10px",width:"136px",height:"86px",border:"1px solid #404862",borderRadius:"7px",overflow:"hidden",cursor:"crosshair",background:"#171d2bf2"});
 	mini.id = "ps-minimap";
 	const map = svg(mini,"svg",{width:136,height:86});
@@ -11167,6 +12316,7 @@ function PSUICanvasBuild(box, sc, toolbar, btn) {
 		});
 	}
 	function select(id,en) {
+		PSUI.armed.canvasDelete?.cancel();
 		PSUI.selNodeId = id || null;
 		PSUI.selTrigger = !!en;
 		view.entry = en && en.id;
@@ -11542,7 +12692,9 @@ function PSUIFlowBuild() {
 			const cols = PSEl("div", { display: "flex", gap: "8px", alignItems: "flex-start", flexWrap: "nowrap" });
 			
 			let branchDefs;
-			if (n.judgeType === "dice" && Array.isArray(n.diceBranches) && n.diceBranches.length) {
+			if (n.judgeType === "timewin") {
+				branchDefs=PSJudgePorts(n).map(p=>({label:p.label,nodeId:p.id,color:"#3f8f86"}));
+			} else if (n.judgeType === "dice" && Array.isArray(n.diceBranches) && n.diceBranches.length) {
 				branchDefs = n.diceBranches.map((b) => ({ label: b.from + "~" + b.to, nodeId: b.nodeId, color: "#4e7fb0" }));
 			} else if (n.judgeType === "player") {
 				const pbs = Array.isArray(n.playerBranches) ? n.playerBranches : [];
@@ -11600,6 +12752,7 @@ function PSUINodePreview(text) {
 
  
 function PSUIJudgePreview(n) {
+	if (n?.judgeType === "timewin") return PSJudgeSummary(n);
 	if (n && n.judgeType === "relation") {
 		const rbs = PSNormalizeRelationBranches(n.relationBranches);
 		const parts = rbs.map((b) => PSRelationLabel(b.rel));
@@ -11687,6 +12840,7 @@ function PSUINodeDragStart(scriptId, nodeId, fromIdx) {
  
 const PS_ACT_ALIASES = { "ItemHandheld":"ItemHands", "ItemPenis":"ItemVulva", "ItemGlans":"ItemVulvaPiercings" };
 
+
  
 function PSActBaseGroup(name) {
 	const n = String(name || "");
@@ -11720,6 +12874,7 @@ function PSActZoneHitTest(x,y,cw,ch,groups=PSActZones()) {
 	}
 	return null;
 }
+
 
  
 function PSActZonesAll() {
@@ -11795,6 +12950,7 @@ function PSPreviewDrawChar(canvas, bundle) {
 	return drawn;
 }
 
+
  
 function PSPreviewDrawZones(canvas, colorOf, zonesList) {
 	const g = canvas.getContext ? canvas.getContext("2d") : null;
@@ -11813,6 +12969,7 @@ function PSPreviewDrawZones(canvas, colorOf, zonesList) {
 		}
 	}
 }
+
 
 const PSPickerDictionaries=new Map();
 function PSPickerDictionary(item) {
@@ -11840,6 +12997,7 @@ function PSPickerDictionary(item) {
 	}
 	return PSPickerDictionaries.get(key);
 }
+
 
 function PSPickerOpen(opts) {
 	if (typeof document==="undefined" || !document.body) return;
@@ -12494,6 +13652,7 @@ function PSUIEditorBuild() {
 	box.appendChild(PSEl("div", { color: PS_TEXT_DIM, padding: "14px 10px", textAlign: "center" }, PSEsc(PST("editorHint"))));
 }
 
+
  
 function PSUITriggerSection(box, sc) {
 	const sec1 = PSEl("div", { padding: "10px", borderRadius: "8px", background: PS_PANEL, marginBottom: "10px" });
@@ -13144,36 +14303,27 @@ function PSUINodeEditor(box, sc, node) {
 	sec2.appendChild(enRow);
 
 	const nbtnRow = PSEl("div", { display: "flex", gap: "6px", flexWrap: "wrap" });
-	const idx = sc.nodes.indexOf(node);
-	const canMove = sc.graphVersion !== 1 && node.type !== "judge" && new Set(PSMainChainOrder(sc)).has(node.id);
-	nbtnRow.appendChild(PSSmallBtn(PST("insBefore"), () => {
-		const n = PSAddNode(sc.id, { type: node.type === "judge" && sc.graphVersion === 1 ? "narr" : node.type, text: "", delay: 0, enabled: true }, idx);
-		if (n && sc.graphVersion === 1) {
-			for (const old of sc.nodes) {
-				if (old === n) continue;
-				const dataTarget = old.varTargetNode;
-				PSGraphMapLinks(old,id=>id===node.id?n.id:id);
-				old.varTargetNode = dataTarget;
-			}
-			for (const en of [...sc.entries,sc.graphEntry]) if (en.startNodeId===node.id) en.startNodeId=n.id;
-			n.nextId=node.id;
+	if (!PSUIDefaultViewFor(sc)) {
+		const opts = { type: node.type, text: "", delay: 0, enabled: true };
+		const selectInserted = n => {
+			if (!n) return;
+			PSUI.selNodeId = n.id;
+			PSUI.focusRequest = true;
+			PSUIRenderAll();
+		};
+		nbtnRow.appendChild(PSSmallBtn(PST("insBefore"), () => selectInserted(PSAddNode(sc.id, opts, sc.nodes.indexOf(node)))));
+		nbtnRow.appendChild(PSSmallBtn(PST("insAfter"), () => selectInserted(PSAddNodeAfter(sc.id, node.id, opts))));
+		if (node.type !== "judge" && new Set(PSMainChainOrder(sc)).has(node.id)) {
+			nbtnRow.appendChild(PSSmallBtn(PST("moveUp"), () => { PSMoveNode(sc.id, node.id, -1); PSUIRenderAll(); }));
+			nbtnRow.appendChild(PSSmallBtn(PST("moveDown"), () => { PSMoveNode(sc.id, node.id, +1); PSUIRenderAll(); }));
 		}
-		if (n) { PSUI.selNodeId = n.id; PSUI.focusRequest = true; PSUIRenderAll(); }
-	}));
-	nbtnRow.appendChild(PSSmallBtn(PST("insAfter"), () => {
-		
-		const n = PSAddNodeAfter(sc.id, node.id, { type: node.type, text: "", delay: 0, enabled: true }, PSUI.canvasMode);
-		if (n) { PSUI.selNodeId = n.id; PSUI.focusRequest = true; PSUIRenderAll(); }
-	}));
-	if (canMove) {
-		nbtnRow.appendChild(PSSmallBtn(PST("moveUp"), () => { PSMoveNode(sc.id, node.id, -1); PSUIRenderAll(); }));
-		nbtnRow.appendChild(PSSmallBtn(PST("moveDown"), () => { PSMoveNode(sc.id, node.id, +1); PSUIRenderAll(); }));
 	}
 	const delNodeBtn = PSSmallBtn(PST("delNode"), () => PSArm("delnode:" + node.id, delNodeBtn, PST("delNodeConfirm"), () => { PSDeleteNode(sc.id, node.id); PSUIRenderAll(); }), { bg: "#7a2c3a" });
 	nbtnRow.appendChild(delNodeBtn);
 	sec2.appendChild(nbtnRow);
 	box.appendChild(sec2);
 }
+
 
  
  
@@ -13412,7 +14562,7 @@ function PSUIJudgeEditor(box, sc, node) {
 		const lotteryHint = PSEl("div", { fontSize: "12px", color: PS_TEXT_DIM, marginBottom: "8px" });
 		lotteryHint.textContent = PST("judgeLotteryHint");
 		sec.appendChild(lotteryHint);
-	} else {
+	} else if (node.judgeType === "coin") {
 		const coinSel = PSUISelect(node.coinYesIs === "tails" ? "tails" : "heads", [
 			'<option value="heads">' + PSEsc(PST("judgeCoinHeads")) + "</option>",
 			'<option value="tails">' + PSEsc(PST("judgeCoinTails")) + "</option>",
@@ -13467,7 +14617,7 @@ function PSUIJudgeEditor(box, sc, node) {
 		};
 		trow.appendChild(PSSmallBtn(PST("insertNick"), () => ins(PS_NICK_TOKEN)));
 		trow.appendChild(PSSmallBtn(PST("insertTarget"), () => ins(PS_TARGET_TOKEN)));
-		trow.appendChild(PSSmallBtn(PST("insertTime"), () => { ins(PS_TIME_TOKEN); PSUIRenderAll(); }));
+		if (node.judgeType!=="timewin") trow.appendChild(PSSmallBtn(PST("insertTime"), () => { ins(PS_TIME_TOKEN); PSUIRenderAll(); }));
 		trow.appendChild(PSSmallBtn(PST("insertRoll"), () => { ins(PS_ROLL_TOKEN); PSUIRenderAll(); }));
 		sec.appendChild(trow);
 	}
@@ -13484,12 +14634,72 @@ function PSUIJudgeEditor(box, sc, node) {
 	} else if (node.judgeType === "count") {
 		PSUIJudgeCountBranches(sec, sc, node);
 	} else if (node.judgeType === "timewin") {
-		PSUITimeRuleSection(sec, sc, node);
+		PSUIJudgeTimeBranches(sec, sc, node);
 	} else if (node.judgeType === "lottery") {
 		PSUIJudgeLotteryBranches(sec, sc, node);
 	} else {
 		sec.appendChild(PSEl("div", { fontSize: "12px", color: PS_TEXT_DIM, lineHeight: "1.5" }, PSEsc(PST("judgeConnectByPorts"))));
 	}
+	box.appendChild(sec);
+}
+
+function PSUIJudgeTimeBranches(box, sc, node) {
+	const sec=PSEl("div",{padding:"8px",borderRadius:"7px",background:"#141a2c",fontSize:"12px"});
+	sec.id="ps-time-branches";
+	const hint=PSEl("div",{color:PS_TEXT_DIM,lineHeight:"1.5",marginBottom:"8px"});
+	hint.textContent=PSIO("按顺序取首个命中区间，含开始、不含结束。可跨午夜。未命中走「其他时间」，未连线则结束。","First match wins. Start inclusive, end exclusive. Overnight ranges supported. Unconnected outputs stop.");
+	sec.appendChild(hint);
+	const row=()=>PSEl("div",{display:"flex",alignItems:"center",gap:"5px",marginBottom:"6px"});
+	function commit(rules) {
+		PSUpdateNode(sc.id,node.id,{timeRules:rules});
+		PSUIRenderAll();
+	}
+	function connection(port,target) {
+		const line=row();
+		const info=PSEl("span",{flex:"1",minWidth:"0",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",color:target?PS_ACCENT:PS_TEXT_DIM});
+		info.textContent=target?PSUINodeTargetLabel(sc,target):PSIO("未连接","Unconnected");
+		info.title=info.textContent;
+		line.appendChild(info);
+		line.appendChild(PSSmallBtn(PST(target?"connectDisconnect":"connectBtn"),()=>{
+			if (target) {PSNodeDisconnect(sc.id,node.id,port);PSUIRenderAll();}
+			else PSUIConnectWinOpen(sc.id,node.id,port);
+		}));
+		sec.appendChild(line);
+	}
+	node.timeRules.forEach((r,i)=>{
+		const fields=row();
+		function field(key,title) {
+			const inp=PSUIInput(r[key] || (key==="tz"?"local":""),v=>{
+				const value=v.trim();
+				const current=node.timeRules.find(x=>x.id===r.id);
+				if (!current) return;
+				const valid=key==="tz" ? (value.length<=64 && PSTimeRuleMinutes(value)!=null) : PSTimeHMToMin(value)!=null;
+				if (!valid) {
+					inp.value=current[key];
+					PSToast(PSIO("时间或时区无效，已保留原值","Invalid time or time zone. Previous value retained."));
+					return;
+				}
+				const next=node.timeRules.map(x=>x.id===r.id?{...x,[key]:value}:x);
+				PSUpdateNode(sc.id,node.id,{timeRules:next});
+				PSUIFlowBuild();
+			});
+			inp.title=PST(title);
+			inp.style.padding="6px 4px";
+			inp.style.flex=key==="tz"?"1 1 80px":"0 1 52px";
+			fields.appendChild(inp);
+		}
+		fields.appendChild(PSEl("span",{color:PS_ACCENT},String(i+1)));
+		field("from","timeRuleFrom");
+		fields.appendChild(PSEl("span",{},"–"));
+		field("to","timeRuleTo");
+		field("tz","timeRuleTz");
+		fields.appendChild(PSSmallBtn("✕",()=>commit(node.timeRules.filter(x=>x.id!==r.id)),{bg:"#682c3b",title:PSIO("移除时间段","Remove time range")}));
+		sec.appendChild(fields);
+		connection("time:"+r.id,r.nodeId);
+	});
+	sec.appendChild(PSSmallBtn(PST("timeRuleAdd"),()=>commit([...node.timeRules,{from:"10:00",to:"11:00",tz:"local",nodeId:null}])));
+	sec.appendChild(PSEl("div",{margin:"10px 0 4px",color:"#f0b3ff",fontWeight:"bold"},PST("judgeTimeOther")));
+	connection("else",node.elseId);
 	box.appendChild(sec);
 }
 
@@ -13535,6 +14745,7 @@ function PSUIJudgeDiceBranches(box, sc, node) {
 	}
 	box.appendChild(sec);
 }
+
 
  
 function PSUIJudgePlayerBranches(box, sc, node) {
@@ -13595,6 +14806,7 @@ function PSUIJudgePlayerBranches(box, sc, node) {
 	box.appendChild(sec);
 }
 
+
  
 function PSUIJudgeRelationBranches(box, sc, node) {
 	const sec = PSEl("div", { padding: "8px", borderRadius: "6px", background: "#141a2c", border: "1px solid " + PS_BORDER, marginBottom: "8px" });
@@ -13635,6 +14847,7 @@ function PSUIJudgeRelationBranches(box, sc, node) {
 
 	box.appendChild(sec);
 }
+
 
  
 function PSUIJudgeRoomBranches(box, sc, node) {
@@ -14051,75 +15264,148 @@ function PSUIRenderStatus() {
 		html = PST("statusIdle");
 	}
 	if (PSStore.accountNum && !PSStore.cloudReady) html = PSEsc(PST("localDraft"));
+	if (PSStore.conflict) html += " · " + (PSUI.lang === "en" ? "Review local history" : "请查看本机历史");
 	PSUI.statusEl.innerHTML = html;
 }
 
  
 
+function PSImportStamp() {
+	const st=PSStore.state;
+	return PSPkgHash(JSON.stringify([PSStore.accountNum,PSStore.cloudReady,st.scripts,st.folders,st.vars]));
+}
 function PSUIImportBuild(root) {
-	const overlay = PSEl("div", {
-		position: "absolute", left: "0", top: "0", right: "0", bottom: "0",
-		background: "rgba(10,12,20,.92)", zIndex: "5", display: "none",
-		padding: "24px", overflowY: "auto",
-	});
-	const panel = PSEl("div", {
-		maxWidth: "560px", margin: "0 auto", padding: "16px", borderRadius: "10px",
-		background: PS_PANEL, border: "1px solid #ffffff",
-	});
-	panel.appendChild(PSEl("div", { fontWeight: "700", fontSize: "16px", marginBottom: "8px", color: PS_ACCENT }, PSEsc(PST("importTitle"))));
-	panel.appendChild(PSEl("div", { color: PS_TEXT_DIM, fontSize: "13px", marginBottom: "10px" }, PSEsc(PST("importHint"))));
-	const ta = document.createElement("textarea");
-	ta.rows = 8;
-	PSStyle(ta, {
-		width: "100%", boxSizing: "border-box", padding: "10px", fontSize: "12px", borderRadius: "6px",
-		background: "#10141f", color: PS_TEXT, border: "1px solid " + PS_BORDER,
-		fontFamily: "monospace", resize: "vertical", marginBottom: "10px",
-	});
-	panel.appendChild(ta);
-	const fileInp = document.createElement("input");
-	fileInp.type = "file";
-	fileInp.accept = ".txt,.json";
-	fileInp.style.marginBottom = "10px";
-	fileInp.addEventListener("change", () => {
-		const f = fileInp.files && fileInp.files[0];
-		if (!f) return;
-		try {
-			if (typeof FileReader === "function") {
-				const fr = new FileReader();
-				fr.onload = () => { ta.value = String(fr.result || ""); PSUIImportApply(ta.value); };
-				fr.readAsText(f);
-			} else {
-				PSUI.importFileEl = f;
-			}
-		} catch (e) { PSErr("读取文件失败", e); }
-	});
-	panel.appendChild(fileInp);
-	const btnRow = PSEl("div", { display: "flex", gap: "8px" });
-	const goBtn = PSBigBtn(PST("importFromText"), () => PSUIImportApply(ta.value), { bg: "#2c7a70" });
-	const closeBtn = PSBigBtn(PST("importClose"), PSUIImportToggle);
-	btnRow.appendChild(goBtn);
-	btnRow.appendChild(closeBtn);
-	panel.appendChild(btnRow);
+	const t=PSIO;
+	const overlay=PSEl("div",{position:"absolute",inset:"0",background:"rgba(9,13,24,.93)",zIndex:"5",display:"none",padding:"14px",overflowY:"auto",alignItems:"flex-start"});
+	overlay.id="ps-import";
+	const panel=PSEl("div",{width:"100%",boxSizing:"border-box",maxWidth:"670px",margin:"auto",padding:"16px",borderRadius:"12px",background:PS_PANEL,border:"1px solid "+PS_BORDER});
+	const header=PSEl("div",{display:"flex",alignItems:"center",gap:"10px",marginBottom:"12px"});
+	const title=PSEl("strong",{flex:"1",fontSize:"16px",color:PS_ACCENT});
+	header.appendChild(title);
+	header.appendChild(PSSmallBtn("✕",PSUIImportToggle));
+	panel.appendChild(header);
+	const source=PSEl("div",{}), preview=PSEl("div",{});
+	preview.id="ps-import-preview";
+	const hint=PSEl("div",{fontSize:"13px",color:PS_TEXT_DIM,lineHeight:"1.5",marginBottom:"10px"});
+	const ta=PSEl("textarea",{width:"100%",boxSizing:"border-box",padding:"10px",fontSize:"12px",borderRadius:"7px",background:"#10141f",color:PS_TEXT,border:"1px solid "+PS_BORDER,fontFamily:"monospace",resize:"vertical",marginBottom:"8px"});
+	ta.rows=7;
+	const file=document.createElement("input");
+	file.type="file"; file.accept=".txt,.json"; file.style.maxWidth="100%";
+	const error=PSEl("div",{whiteSpace:"pre-wrap",overflowWrap:"anywhere",color:"#ffad99",fontSize:"13px",margin:"9px 0"});
+	const actions=PSEl("div",{display:"flex",gap:"8px",flexWrap:"wrap"});
+	const back=PSBigBtn("",()=>doc?reset(false):PSUIImportToggle());
+	const action=PSBigBtn("",()=>doc?commit():parse(),{bg:"#286b64"});
+	action.id="ps-import-action";
+	actions.appendChild(action); actions.appendChild(back);
+	for (const el of [hint,ta,file]) source.appendChild(el);
+	for (const el of [source,preview,error,actions]) panel.appendChild(el);
 	overlay.appendChild(panel);
 	root.appendChild(overlay);
-	PSUI.importEl = overlay;
-	PSUI.importTextEl = ta;
-	PSUI.importFileEl = fileInp;
+	let doc=null, choices=Object.create(null), stamp="", ticket=0;
+	function reset(clear) {
+		ticket++; doc=null; choices=Object.create(null);
+		error.textContent=""; file.value="";
+		if (clear) ta.value="";
+		source.style.display="block"; preview.style.display="none"; preview.innerHTML="";
+		title.textContent=t("导入剧本","Import scripts");
+		hint.textContent=t("选择文件或粘贴分享码、JSON，核对内容后再确认。个人快照请从「本机历史」载入。","Choose a file or paste a share code or JSON, then review. Use Local history for private snapshots.");
+		ta.placeholder=t("粘贴 PS1 分享码或 JSON…","Paste PS1 code or JSON…");
+		action.textContent=t("预览导入","Preview import");
+		action.disabled=false;
+		action.style.opacity="1";action.style.cursor="pointer";
+		back.textContent=t("取消","Cancel");
+	}
+	function parse() {
+		try {
+			doc=PSReadImport(ta.value);
+			stamp=PSImportStamp();
+			render();
+		} catch(e) {reset(false);error.textContent=e.message;}
+	}
+	function render() {
+		const y=preview.scrollTop;
+		let summary;
+		try { summary=PSImportPlan(doc,{choices}).summary; }
+		catch(e) { reset(false); error.textContent=e.message; return; }
+		source.style.display="none";preview.style.display="block";preview.innerHTML="";
+		title.textContent=t("导入预览","Import preview")+" · "+doc.scripts.length+t(" 个剧本"," scripts")+" / "+doc.folders.length+t(" 个目录"," folders");
+		back.textContent=t("返回","Back");
+		action.textContent=t("确认导入","Confirm import");
+		action.disabled=!summary.ok || !(summary.added || summary.replaced || summary.folders);
+		action.style.opacity=action.disabled?"0.5":"1";
+		action.style.cursor=action.disabled?"not-allowed":"pointer";
+		error.textContent=summary.errors.join("\n");
+		const note=(text,color=PS_TEXT_DIM)=>preview.appendChild(PSEl("div",{fontSize:"12px",lineHeight:"1.55",overflowWrap:"anywhere",color,margin:"6px 0"},PSEsc(text)));
+		const bar=PSEl("div",{display:"flex",gap:"6px",alignItems:"center",flexWrap:"wrap"});
+		bar.appendChild(PSEl("span",{fontSize:"12px",color:PS_TEXT_DIM},t("整组处理","All scripts")));
+		for (const [mode,label] of [["default",t("跳过冲突","Skip conflicts")],["copy",t("全部作为副本","Copy all")],["replace",t("覆盖冲突","Replace conflicts")]]) {
+			const b=PSSmallBtn(label,()=>{
+				choices=Object.create(null);
+				for (const sc of doc.scripts) choices[sc.id]=mode;
+				render();
+			});
+			b.id="ps-import-"+mode;
+			bar.appendChild(b);
+		}
+		preview.appendChild(bar);
+		note(t("同 ID 默认跳过。确认前不会写入，导入前自动留存快照。","Matching IDs are skipped by default. A snapshot is saved before import."));
+		const rows=PSEl("div",{maxHeight:"min(34vh,320px)",overflowY:"auto",display:"grid",gap:"5px"});
+		rows.id="ps-import-rows";
+		const labels={add:t("新增","Add"),replace:t("覆盖","Replace"),copy:t("作为副本","Copy"),skip:t("跳过","Skip")};
+		for (const row of summary.rows) {
+			const line=PSEl("div",{display:"flex",alignItems:"center",flexWrap:"wrap",gap:"8px",padding:"8px",background:"#182134",borderRadius:"7px",borderLeft:"3px solid "+(row.mode==="replace"?"#ffa874":row.mode==="skip"?PS_BORDER:PS_ACCENT)});
+			const info=PSEl("div",{flex:"1 1 155px",minWidth:"0",overflowWrap:"anywhere"});
+			const name=PSEl("div",{fontSize:"13px",fontWeight:"600",color:PS_TEXT},PSEsc(row.name));
+			name.title=row.id;info.appendChild(name);
+			const detail=[row.existing?t("同 ID 已存在","Matching ID"):t("新剧本","New"),row.count+t(" 个节点"," nodes")];
+			if (row.existing) detail.push(t("本机","Local")+" "+row.localName+" ("+row.localCount+")");
+			if (row.dependencies.length) detail.push("→ "+[...new Set(row.dependencies)].join(", "));
+			info.appendChild(PSEl("div",{fontSize:"11px",color:PS_TEXT_DIM,marginTop:"3px"},PSEsc(detail.join(" · "))));
+			const opts=[row.existing?"replace":"add","copy","skip"].map(k=>'<option value="'+k+'">'+labels[k]+'</option>').join("");
+			const sel=PSUISelect(row.mode,opts,value=>{choices[row.id]=value;const pos=rows.scrollTop;render();const list=document.getElementById("ps-import-rows");if(list)list.scrollTop=pos;});
+			sel.style.flex="0 0 112px";
+			sel.title=row.name;
+			line.appendChild(info);line.appendChild(sel);rows.appendChild(line);
+		}
+		preview.appendChild(rows);
+		if (summary.copied) note(t("副本会保留触发条件，原稿和副本可能同时触发。","Copies retain triggers. Both versions may run."),"#ffcc8b");
+		if (summary.folderVars.length) note(t("目录变量","Folder variables")+" · "+summary.folderVars.join(", "));
+		if (summary.globals.length) note(t("全局变量（不导入来源账号的值）","Global variables (no source values)")+" · "+summary.globals.join(", "));
+		for (const w of summary.warnings) note("⚠ "+w,"#ffcc8b");
+		note(t("新增 ","Add ")+summary.added+t("（含副本 "," (copies ")+summary.copied+t("） · 覆盖 ",") · Replace ")+summary.replaced+t(" · 跳过 "," · Skip ")+summary.skipped+t(" · 新目录 "," · New folders ")+summary.folders,PS_ACCENT);
+		preview.scrollTop=y;
+	}
+	function commit() {
+		try {
+			if (stamp!==PSImportStamp()) {
+				reset(false);error.textContent=t("本机内容已变化，请重新预览。","Local data changed. Preview again.");return;
+			}
+			const plan=PSImportPlan(doc,{choices});
+			if (!plan.summary.ok) {render();return;}
+			const r=PSCommitImport(plan);
+			if (r.replaced) {PSUI.selScriptId=null;PSUI.selNodeId=null;}
+			PSUIImportToggle();
+			PSUIRenderAll();
+			PSToast(t("已导入 ","Added ")+r.added+t(" · 覆盖 "," · Replaced ")+r.replaced+t(" · 跳过 "," · Skipped ")+r.skipped);
+		} catch(e) { error.textContent=e.message; }
+	}
+	file.addEventListener("change",()=>{
+		const f=file.files?.[0]; if (!f) return;
+		const gen=++ticket;
+		const reader=new FileReader();
+		reader.onload=()=>{if(gen===ticket){ta.value=String(reader.result||"");parse();}};
+		reader.onerror=()=>{if(gen===ticket)error.textContent=t("文件读取失败","Could not read file");};
+		reader.readAsText(f);
+	});
+	ta.addEventListener("input",()=>{ticket++;error.textContent="";});
+	PSUI.importEl=overlay;PSUI.importTextEl=ta;PSUI.importFileEl=file;PSUI.resetImport=reset;
+	reset(true);
 }
-
-function PSUIImportApply(text) {
-	if (!String(text || "").trim()) { PSToast(PST("toastImportBad")); return; }
-	const r = PSImportJSON(text);
-	if (!r) { PSToast(PST("toastImportBad")); return; }
-	PSToast(PST("toastImported", r.added, r.replaced));
-	PSUIImportToggle();
-	PSUIRenderAll();
-}
-
 function PSUIImportToggle() {
 	if (!PSUI.importEl) return;
-	const show = PSUI.importEl.style.display !== "flex";
-	PSUI.importEl.style.display = show ? "flex" : "none";
+	const show=PSUI.importEl.style.display!=="flex";
+	PSUI.resetImport(true);
+	PSUI.importEl.style.display=show?"flex":"none";
 }
 
  
@@ -14158,31 +15444,126 @@ function PSUIExportDeliver(text, fileName) {
 	PSToast(copied ? PST("toastExported") : PST("toastExportFail"));
 }
 
-function PSUIExport() {
-	let text;
-	try { text = PSExportJSON(); } catch (e) { PSErr("导出失败", e); PSToast(PST("toastExportFail")); return; }
-	PSUIExportDeliver(text, "PlayScript-backup-" + new Date().toISOString().slice(0, 10) + ".txt");
-}
+function PSUIExport() { PSOpenExportCenter(null); }
+function PSUIExportScript(id) { PSOpenExportCenter(id); }
 
- 
-function PSUIExportScript(id) {
-	const sc = PSFindScript(id);
-	if (!sc) { PSToast(PST("toastNoSelScript")); return; }
-	let text;
-	try { text = PSExportScriptJSON(id); } catch (e) { PSErr("导出失败", e); PSToast(PST("toastExportFail")); return; }
-	if (!text) { PSToast(PST("toastNoSelScript")); return; }
-	
-	let safeName = "";
-	const BAD_NAME_CHARS = '\\/:*?"<>| \t\n\r';
-	const rawName = String(sc.name || "script").slice(0, 40);
-	for (let i = 0; i < rawName.length; i++) {
-		const c = rawName[i];
-		safeName += (BAD_NAME_CHARS.indexOf(c) >= 0) ? "_" : c;
+function PSOpenExportCenter(id) {
+	const t=PSIO, st=PSStore.state;
+	if (!st || !PSUI.el) return;
+	const scripts=st.scripts.filter(sc=>!sc.pkgId && !PSScriptHidden(sc));
+	if (!scripts.length || (id!==null && !scripts.some(sc=>sc.id===id))) {
+		PSToast(t("没有可分享的剧本","No scripts available to share")); return;
 	}
-	while (safeName.charAt(0) === "_") safeName = safeName.slice(1);
-	while (safeName.charAt(safeName.length - 1) === "_") safeName = safeName.slice(0, -1);
-	if (!safeName) safeName = "script";
-	PSUIExportDeliver(text, "PlayScript-" + safeName + "-" + new Date().toISOString().slice(0, 10) + ".txt");
+	PSUI.closeExport?.();
+	const stamp=PSImportStamp(), selected=new Set(id===null?scripts.map(sc=>sc.id):[id]);
+	const overlay=PSEl("div",{position:"absolute",inset:"0",background:"rgba(9,13,24,.93)",zIndex:"5",padding:"14px",overflowY:"auto",display:"flex",alignItems:"flex-start"});
+	overlay.id="ps-export";
+	const panel=PSEl("div",{width:"100%",maxWidth:"720px",margin:"auto",boxSizing:"border-box",background:PS_PANEL,border:"1px solid "+PS_BORDER,borderRadius:"12px",padding:"16px",fontSize:"13px",lineHeight:"1.5"});
+	const row=()=>PSEl("div",{display:"flex",gap:"8px",flexWrap:"wrap",alignItems:"center"});
+	const header=row(), tools=row(), actions=row();
+	function close() { overlay.remove(); PSUI.closeExport=null; }
+	PSUI.closeExport=close;
+	header.appendChild(PSEl("strong",{flex:"1",fontSize:"16px",color:PS_ACCENT},t("导出中心","Export scripts")));
+	header.appendChild(PSSmallBtn("✕",close));
+	const field={boxSizing:"border-box",padding:"8px",color:PS_TEXT,background:"#10141f",border:"1px solid "+PS_BORDER,borderRadius:"6px"};
+	const search=PSEl("input",{...field,flex:"1",minWidth:"130px"});
+	search.type="search"; search.placeholder=t("搜索剧本名或目录路径","Search scripts or folders");
+	tools.style.margin="12px 0";
+	tools.appendChild(search);
+	const list=PSEl("div",{maxHeight:"min(27vh,250px)",overflowY:"auto",border:"1px solid "+PS_BORDER,borderRadius:"7px"});
+	const rows=scripts.map(sc=>{
+		const label=PSEl("label",{display:"flex",gap:"8px",alignItems:"center",padding:"6px 9px",cursor:"pointer",borderBottom:"1px solid "+PS_BORDER});
+		const box=PSEl("input",{accentColor:PS_ACCENT});
+		box.type="checkbox";
+		const name=PSEl("span",{flex:"1",overflowWrap:"anywhere"}), folder=PSEl("span",{maxWidth:"45%",color:PS_TEXT_DIM,overflowWrap:"anywhere"});
+		name.textContent=sc.name;
+		folder.textContent=PSFolderPathLabel(sc.folderId);
+		label.title=sc.id;
+		for (const el of [box,name,folder]) label.appendChild(el);
+		list.appendChild(label);
+		box.addEventListener("change",()=>{choose(sc.id,box.checked);render();});
+		return {id:sc.id,box,label,key:(name.textContent+" "+folder.textContent).toLowerCase()};
+	});
+	search.addEventListener("input",()=>{
+		const q=search.value.trim().toLowerCase();
+		for (const r of rows) r.label.style.display=r.key.includes(q)?"flex":"none";
+	});
+	function choose(key,on) { if (on) selected.add(key); else selected.delete(key); }
+	function batch(on) {
+		for (const r of rows) if (r.label.style.display!=="none") choose(r.id,on);
+		render();
+	}
+	tools.appendChild(PSSmallBtn(t("全选匹配","Select matches"),()=>batch(true)));
+	tools.appendChild(PSSmallBtn(t("取消匹配","Deselect matches"),()=>batch(false)));
+	tools.appendChild(PSSmallBtn(t("清空","Clear"),()=>{selected.clear();render();}));
+	const full=PSEl("input",{accentColor:PS_ACCENT});
+	full.type="checkbox"; full.checked=id===null;
+	const folders=PSEl("label",{display:"block",marginTop:"8px",cursor:"pointer"});
+	folders.appendChild(full);
+	folders.appendChild(PSEl("span",{},t(" 附带全部可见目录及变量（含空目录）"," Include all visible folders and variables, even empty folders")));
+	full.addEventListener("change",render);
+	const summary=PSEl("div",{color:PS_ACCENT,fontWeight:"bold",marginTop:"10px"});
+	const details=PSEl("div",{margin:"5px 0 10px",overflowWrap:"anywhere",maxHeight:"18vh",overflowY:"auto",whiteSpace:"pre-wrap"});
+	const privacy=PSEl("div",{color:PS_TEXT_DIM,marginBottom:"10px"},t("包含剧本与目录变量值。全局变量只附名称。分享码可离线解码，请先核对内容。","Script and folder values are included. Globals are names only. Codes can be decoded offline."));
+	const status=PSEl("div",{marginTop:"6px",color:"#ffd499"});
+	const output=PSEl("textarea",{...field,width:"100%",display:"none",fontFamily:"monospace"});
+	output.readOnly=true; output.rows=3;
+	let bundle, json, generation=0;
+	function current() {
+		if (bundle && stamp===PSImportStamp()) return true;
+		status.textContent=t("本机内容已变化，请重新打开导出中心。","Data changed. Reopen the export panel.");
+		output.value=""; output.style.display="none"; return false;
+	}
+	const download=PSBigBtn(t("下载 JSON","Download JSON"),()=>{
+		if (!current()) return;
+		const name=selected.size===1?bundle.scripts[0].name.replace(/[\\/:*?\x22<>|\s]/g,"_").slice(0,40):"scripts";
+		const ok=PSUIDownloadText("PlayScript-"+name+"-"+new Date().toISOString().slice(0,10)+".json",json,"application/json");
+		status.textContent=ok?t("已请求下载","Download requested"):t("下载失败","Download failed");
+	});
+	const copy=PSBigBtn(t("复制分享码","Copy share code"),async()=>{
+		if (!current()) return;
+		const gen=++generation;
+		try {output.value=PSShareCode(bundle);}
+		catch(e) {status.textContent=e.message;return;}
+		output.style.display="block";
+		const size=" · "+output.value.length+t(" 字符"," characters");
+		try {
+			await navigator.clipboard.writeText(output.value);
+			if (gen===generation) status.textContent=t("分享码已复制","Code copied")+size;
+		} catch(e) {
+			if (gen!==generation) return;
+			status.textContent=t("未能自动复制，请手动复制下方分享码","Copy the selected code manually")+size;
+			output.focus();output.select();
+		}
+	},{bg:"#176d69"});
+	actions.appendChild(download); actions.appendChild(copy); actions.appendChild(PSSmallBtn(t("完成","Done"),close));
+	function render() {
+		generation++;
+		output.style.display="none"; output.value=""; status.textContent=""; details.textContent="";
+		for (const r of rows) {
+			r.box.checked=selected.has(r.id);
+			r.label.style.background=r.box.checked?"#203d48":"transparent";
+		}
+		full.disabled=selected.size!==rows.length;
+		if (full.disabled) full.checked=false;
+		bundle=selected.size?PSShareBundle([...selected],full.checked):null;
+		for (const b of [download,copy]) {b.disabled=!bundle;b.style.opacity=bundle?"1":".45";}
+		if (!bundle) {summary.textContent=t("请选择要分享的剧本","Select scripts to share");return;}
+		json=JSON.stringify(bundle);
+		const extra=bundle.scripts.filter(sc=>!selected.has(sc.id));
+		summary.textContent=t("已选 ","Selected ")+selected.size+t(" · 自动附带 "," · Dependencies ")+extra.length+t(" · 共 "," · Total ")+bundle.scripts.length+t(" 个剧本"," scripts")+" · JSON "+(new TextEncoder().encode(json).length/1024).toFixed(1)+" KiB";
+		const lines=[];
+		const show=(title,items)=>{if(items.length) lines.push(title+" · "+items.join("、"));};
+		show(t("选中","Selected"),bundle.scripts.slice(0,selected.size).map(sc=>sc.name));
+		show(t("自动附带","Dependencies"),extra.map(sc=>sc.name));
+		show(t("目录","Folders"),bundle.folders.map(f=>PSFolderPathLabel(f.id)));
+		show(t("全局变量","Globals"),bundle.requiredGlobals);
+		details.textContent=[...bundle.warnings.map(w=>"⚠ "+w),...lines].join("\n");
+		details.scrollTop=0;
+	}
+	for (const el of [header,tools,list,folders,summary,details,privacy,actions,status,output]) panel.appendChild(el);
+	overlay.appendChild(panel);PSUI.el.appendChild(overlay);
+	render();
 }
 
  
@@ -14240,7 +15621,10 @@ function PSUIConnectWinRender() {
 	let portLabel = PST("connectNext");
 	if (port === "yes") portLabel = PST("connectYes");
 	else if (port === "no") portLabel = PST("connectNo");
-	else if (port === "else") portLabel = PST("judgePlayerElse");
+	else if (port === "else" || String(port).startsWith("time:")) {
+		const src=sc.nodes.find(n=>n.id===PSUI.connectNodeId);
+		portLabel=src?.judgeType==="timewin" ? PSTimeBranchLabel(src.timeRules.find(r=>"time:"+r.id===port)) : PST("judgePlayerElse");
+	}
 	else if (port === "prev") portLabel = PST("connectPrev");
 	else if (typeof port === "string" && port.indexOf("player:") === 0) {
 		const bid = port.slice("player:".length);
@@ -14633,6 +16017,9 @@ function PSUIRecvWinRender() {
 		const mid = PSEl("div", { flex: "1", minWidth: "0" });
 		mid.appendChild(PSEl("div", { fontSize: "13px", fontWeight: "700" }, PSEsc(p.name || PST("pkgUntitled"))));
 		mid.appendChild(PSEl("div", { fontSize: "11px", color: PS_TEXT_DIM }, PSEsc(PST("pkgFrom", p.owner || 0)) + " · " + PSEsc(PST("pkgScripts", (p.scripts || []).length))));
+		const stored = (PSStore.state.syncedPackages || []).includes(p.pkgId);
+		mid.appendChild(PSEl("div", { fontSize: "11px", color: stored ? "#8fd3ff" : "#ffc478" },
+			PSEsc(PST(stored ? (PSStore.packageQueued ? "recvQueued" : "recvCloud") : "recvLocalOnly"))));
 		const binds = (Array.isArray(p.items) ? p.items : []).map((it) => String(it.assetName || "") + (it.craft ? ("（" + it.craft + "）") : "")).filter(Boolean);
 		if (binds.length) mid.appendChild(PSEl("div", { fontSize: "11px", color: "#8fd3ff" }, PSEsc(PST("pkgBound", binds.join("、")))));
 		row.appendChild(mid);
@@ -14683,6 +16070,8 @@ function PSUICloudWinOpen() {
 	PSUICloudWinBuild();
 	if (!PSUI.cloudWin) return;
 	PSRaiseWin(PSUI.cloudWin);
+	PSUI.historyOpen = !!PSStore.conflict;
+	PSUI.cloudWin.style.width = "min(480px, 94vw)";
 	PSUI.cloudWin.style.display = "block";
 	PSUICloudWinRender();
 }
@@ -14730,10 +16119,10 @@ function PSUICloudDetailWinClose() {
 
  
 
-function PSUIDownloadText(filename, text) {
+function PSUIDownloadText(filename, text, mime = "text/markdown;charset=utf-8") {
 	try {
 		if (typeof document === "undefined" || typeof Blob === "undefined") return false;
-		const blob = new Blob([text], { type: "text/markdown;charset=utf-8" });
+		const blob = new Blob([text], { type: mime });
 		const url = URL.createObjectURL(blob);
 		const a = document.createElement("a");
 		a.href = url;
@@ -14807,6 +16196,9 @@ function PSCloudDetailParseBackup(text) {
  
 function PSCloudDetailDecode(v) {
 	if (typeof v !== "string") return { value: v, encoding: "object" };
+	if (v.startsWith("d3:")) {
+		try { return { value: PSCodecDecode(v,"d3"), encoding:"d3" }; } catch (e) {   }
+	}
 	
 	try {
 		if (v.length > 0 && v.charCodeAt(0) === 9580 && typeof LZString !== "undefined" && LZString && typeof LZString.decompressFromUTF16 === "function") {
@@ -14868,6 +16260,7 @@ function PSCloudDetailDecode(v) {
 function PSCloudDetailEncode(value, encoding) {
 	try {
 		if (encoding === "object") return value;
+		if (encoding === "d3") return PSCodecEncode(value,"d3") || PSStore.encodeCloud(value);
 		if (encoding === "json") return JSON.stringify(value);
 		const json = typeof value === "string" ? value : JSON.stringify(value);
 		if (encoding === "desc") {
@@ -14903,6 +16296,9 @@ function PSCloudDetailRestore(e, value) {
 	try {
 		if (!PSStore.lastLoginData || typeof PSStore.lastLoginData !== "object") PSStore.lastLoginData = {};
 		const top = e.top, sub = e.sub;
+		if (top === PSStore.cloudKey && !sub) {
+			if (!PSStore.readCloud(value) || !PSStore.snapshot("import")) return false;
+		}
 		if (sub) {
 			if (!PSStore.lastLoginData[top] || typeof PSStore.lastLoginData[top] !== "object") PSStore.lastLoginData[top] = {};
 			PSStore.lastLoginData[top][sub] = value;
@@ -14992,6 +16388,81 @@ function PSUICloudDetailWinRender() {
 	}
 }
 
+function PSUILocalVersions(box) {
+	const en = PSUI.lang === "en";
+	const t = (zh, eng) => en ? eng : zh;
+	const label = {
+		auto:t("自动保存","Auto"), manual:t("手动保存","Manual"), conflict:t("冲突副本","Conflict"),
+		remote:t("账号更新前","Before sync"), delete:t("删除前","Before delete"), clear:t("清空前","Before clear"),
+		import:t("导入前","Before import"), restore:t("恢复前","Before restore"), file:t("从文件载入","From file")
+	};
+	const st = PSStore, account = st.accountNum;
+	const note = (text,color=PS_TEXT_DIM) => box.appendChild(PSEl("div",{fontSize:"12px",lineHeight:"1.5",color,margin:"7px 0"},PSEsc(text)));
+	const tools = PSEl("div",{display:"flex",gap:"6px",flexWrap:"wrap",marginTop:"10px"});
+	box.appendChild(tools);
+	const toggle = PSSmallBtn((PSUI.historyOpen ? "▾ " : "▸ ") + t("本机历史","Local history"),()=>{
+		PSUI.historyOpen = !PSUI.historyOpen;
+		PSUICloudWinRender();
+	});
+	toggle.id = "ps-history-toggle";
+	tools.appendChild(toggle);
+	if (st.state?.pendingBio) note(t("简介尚未保存，最新版本保留在本机。","BIO pending. Latest version kept locally."),"#ffd18b");
+	if (st.conflict) note(st.canRepair ? t("本机主存档损坏，已暂停同步。请选择可用版本恢复。","Damaged local save. Sync paused. Select a version to restore.") :
+		t("存档有差异。可保留当前版本，或查看并恢复冲突副本。","Versions differ. Keep the current save or review a conflict copy."),"#ffd18b");
+	if (!PSUI.historyOpen || !account) return;
+	const fail = () => PSToast(t("操作失败，请检查存档、登录状态和本机空间。","Check the save, login and local space."));
+	tools.appendChild(PSSmallBtn(t("保存快照","Snapshot"),()=>{
+		if (account !== st.accountNum || !st.snapshot("manual")) return fail();
+		PSUICloudWinRender();
+	}));
+	tools.appendChild(PSSmallBtn(t("载入快照文件","Load snapshot"),()=>PSUIPickTextFile(text=>{
+		try {
+			const doc = JSON.parse(text);
+			if (account !== st.accountNum || doc.app !== "PlayScript-local" || doc.account !== account ||
+				doc.version !== 1 || typeof doc.raw !== "string" || !st.readCloud(doc.raw) || PSPkgHash(doc.raw) !== doc.hash) return fail();
+			if (!confirm(t("仅载入本人可信的快照。添加到本机历史？当前存档不会被替换。","Only use your own trusted snapshot. Add to history without replacing the current save?"))) return;
+			if (!st.snapshot("file", st.state, doc.raw)) return fail();
+			PSUICloudWinRender();
+		} catch (e) { fail(); }
+	})));
+	if (st.conflict && st.canSync()) tools.appendChild(PSSmallBtn(t("保留当前版本","Keep current"),()=>{
+		st.conflict = false;
+		PSUIRenderAll();
+	}));
+	const list = st.history();
+	note(t("仅限本浏览器 · 最多 12 份历史和 3 份冲突副本。清除站点数据前请导出。","This browser only · Up to 12 versions and 3 conflicts. Export before clearing site data."));
+	const group = PSEl("div",{display:"grid",gap:"7px"});
+	group.id = "ps-history-list";
+	box.appendChild(group);
+	if (!list.length) note(t("暂无历史版本","No snapshots yet"));
+	for (const r of list) {
+		const data = st.readCloud(r.raw);
+		const color = r.conflict ? "#ffd18b" : PS_ACCENT;
+		const card = PSEl("div",{padding:"9px",background:"#1c2436",border:"1px solid "+PS_BORDER,borderRadius:"8px",minWidth:"0"});
+		group.appendChild(card);
+		const line = PSEl("div",{display:"flex",alignItems:"center",gap:"6px",flexWrap:"wrap"});
+		card.appendChild(line);
+		line.appendChild(PSEl("strong",{fontSize:"13px",color},PSEsc(label[r.reason] || label.auto)));
+		line.appendChild(PSEl("span",{fontSize:"11px",flex:"1",color:PS_TEXT_DIM},PSEsc(r.at ? new Date(r.at).toLocaleString() : "—")));
+		if (!data) { card.appendChild(PSEl("span",{color:"#ffab98"},t("校验失败","Invalid snapshot"))); continue; }
+		const details = PSEl("details",{fontSize:"12px",marginTop:"6px",lineHeight:"1.6",overflowWrap:"anywhere"});
+		const desc = "R"+(data.revision||0)+" · "+data.scripts.length+t(" 剧本"," scripts")+" · "+data.packages.length+t(" 接收包"," packages")+" · "+(r.raw.length/512).toFixed(1)+" KiB";
+		details.appendChild(PSEl("summary",{cursor:"pointer",color:PS_TEXT_DIM},PSEsc(desc)));
+		for (const sc of data.scripts) details.appendChild(PSEl("div",{},PSEsc((sc.pkgId ? "◇ " : "• ")+sc.name+" ("+sc.nodes.length+")")));
+		card.appendChild(details);
+		line.appendChild(PSSmallBtn(t("导出","Export"),()=>{
+			if (account !== st.accountNum || !PSUIDownloadText("PlayScript-local-"+account+"-"+r.at+".txt",
+				JSON.stringify({app:"PlayScript-local",version:1,account,hash:PSPkgHash(r.raw),raw:r.raw}))) fail();
+		}));
+		if (st.canSync() || st.canRepair) line.appendChild(PSSmallBtn(t("恢复","Restore"),()=>{
+			if (!confirm(t("将替换当前全部剧本、设置和接收包，并按正常规则同步。恢复前会保存当前版本。继续？","Replace scripts, settings and packages, then sync? The current version will be saved first."))) return;
+			if (!st.restore(r)) return fail();
+			PSUIRenderAll();
+			PSToast(t("已恢复到本机，请核对同步状态。","Restored locally. Check sync status."));
+		}));
+	}
+}
+
 function PSUICloudWinRender() {
 	const box = PSUI.cloudBodyEl;
 	if (!box) return;
@@ -15024,6 +16495,16 @@ function PSUICloudWinRender() {
 	detailBtn.style.width = "100%";
 	detailBtn.style.marginTop = "10px";
 	box.appendChild(detailBtn);
+	const st = PSStore.state;
+	if (st) {
+		const en = PSUI.lang === "en";
+		const status = !PSStore.cloudReady ? (en ? "Paused" : "同步暂停") :
+			st.pendingCloud ? (en ? "Local only" : "仅本机") :
+			st.awaitingCloud ? (en ? "Queued, unverified" : "已排队，待重登核对") : (en ? "Read from account" : "已从账号读回");
+		row(en ? "Current revision" : "当前修订", "R"+(st.revision||0)+" · "+status);
+		if (st.modifiedAt) row(en ? "Last saved" : "上次保存", new Date(st.modifiedAt).toLocaleString());
+		PSUILocalVersions(box);
+	}
 }
 
 function PSUIRenderAll() {
@@ -15048,7 +16529,7 @@ function PSUIRenderAll() {
 		PSUI.btnDraft.textContent = PST("exportDraft");
 		PSUI.btnDraft.style.display = PSStore.cloudReady && PSStorage.get(PSStore.baseKey() + ":draft") ? "" : "none";
 	}
-	if (PSUI.btnCloud) PSUI.btnCloud.textContent = PST("cloudCheckBtn");
+	if (PSUI.btnCloud) PSUI.btnCloud.textContent = PST("cloudCheckBtn") + (PSStore.conflict ? " !" : "");
 	if (PSUI.btnRecv) PSUI.btnRecv.textContent = PST("recvBtn");
 	if (PSUI.cloudCapInp && PSStore.state) PSUI.cloudCapInp.value = String(PSStore.cloudCapKB());
 	if (PSUI.btnClear && !PSUI.armed["clearall"]) PSUI.btnClear.textContent = PST("clearAll");
@@ -15094,6 +16575,8 @@ function PlayScriptClose() {
 	PSUIActWinClose();
 	PSUI.triggerDialog?.close();
 	if (!PSUI.open) return;
+	PSUI.closeExport?.();
+	PSUI.armed.canvasDelete?.cancel();
 	PSUI.open = false;
 	if (PSUI.graphResize) { PSUI.graphResize.disconnect(); PSUI.graphResize=null; }
 	if (PSUI.tickId) { clearInterval(PSUI.tickId); PSUI.tickId = null; }
@@ -15185,6 +16668,7 @@ function PSUITestRun() {
 	if (r && r.ok) PSUIRenderStatus();
 }
 
+
  
 
 function PSExposeAPI() {
@@ -15269,6 +16753,8 @@ function PSExposeAPI() {
 		},
 		Export: PSExportJSON,
 		ExportScript: PSExportScriptJSON,
+		ExportCode: PSExportCode,
+		PreviewImport: PSPreviewImport,
 		Import: PSImportJSON,
 		Clear: PSClearAll,
 	};
@@ -15278,7 +16764,9 @@ function PSExposeAPI() {
 	g.PlayScriptToggle = PlayScriptToggle;
 }
 
+
  
+
 
 if (typeof window !== "undefined" && typeof window.document !== "undefined") {
 	PSMain();
@@ -15292,14 +16780,14 @@ if (typeof module !== "undefined" && module.exports) {
 		PSMoveScriptTo, PSCopyScriptTo, PSScriptHidden, PS_MAX_FOLDERS, PS_MAX_FOLDER_DEPTH,
 		PSMatchText, PSMatchInfo, PSTriggerTargetOf, PSTriggerTargetAttempt, PSScriptUsesTarget, PSAddScript, PSNormalizeItemBind, PSItemBindKey, PSItemBindScriptOf, PSCraftRecipes, PSDeleteScript, PSDuplicateScript, PSUpdateScript,
 		PSAddNode, PSDeleteNode, PSMoveNode, PSMoveNodeTo, PSUpdateNode,
-		PSExportJSON, PSExportScriptJSON, PSImportJSON, PSClearAll,
+		PSExportJSON, PSExportScriptJSON, PSExportCode, PSImportJSON, PSPreviewImport, PSClearAll,
 		PSNormalizeText, PSNodeTextCap, PSNormalizeCode, PSSendChat, PSSendRp, PSSendNarr, PSSendAction, PSSendNode,
 		PSSendLeave, PSSendOutfit,
 		PSDecodeOutfitCode, PSApplyOutfit, PSOutfitRemoveDependents, PSOutfitClassOf, PSOutfitFlagsFromNode, PSOutfitClassAllowed, PSOutfitPrepareBundle,
 		PSSendEmoteDirect, PSEmoteBlocked, PSChatReplyId,
 		PS_NICK_TOKEN, PSCharDisplayName, PSCharObjectOf, PSTriggerName, PSApplyTokens,
 		PS_TARGET_TOKEN, PSCharIsSelf, PSTargetInRoom,
-		PS_TIME_TOKEN, PSTimeHMToMin, PSTimeRuleMinutes, PSTimeRuleMatch, PSTimeRuleText, PSNormalizeTimeRules, PSNormalizeTimeTriggerRules, PSTimeTriggerScan,
+		PS_TIME_TOKEN, PSTimeBranchResult, PSTimeHMToMin, PSTimeRuleMinutes, PSTimeRuleMatch, PSTimeRuleText, PSNormalizeTimeRules, PSNormalizeTimeTriggerRules, PSTimeTriggerScan,
 		PS_ROLL_TOKEN, PSJudgeRoll, PSNormalizeDiceBranches, PSJudgeAddDiceBranch, PSJudgeBranchSubtree, PSJudgeSwitchType, PSNodeEdges, PSNodeConnectionWouldCycle, PSBranchNodeSet, PSNodeConnect, PSNodeDisconnect, PSNodePreviousOf, PSNodeIncomingInfo, PSNodeIncomingInfos, PSNodeConnectPrevious, PSNodeDisconnectPrevious, PSMainChainOrder, PSAddNodeAfter, PSValidDiceExpr, PSNormalizeJudgeType, PSNormalizePlayerIds, PSNormalizePlayerBranches, PSJudgeAddPlayerBranch, PSPortTarget,
 		PS_RELATION_ORDER, PSRelationLabel, PSNormalizeRelationBranches, PSJudgeAddRelationBranch, PSRelationOf, PSAFCIsExtendedLover,
 		PSRoomPlayerCount, PSNormalizeRoomBranches, PSJudgeAddRoomBranch,
