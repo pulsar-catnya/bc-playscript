@@ -14,7 +14,7 @@ const PSErr = (...a) => console.error("[PlayScript]", ...a);
  
 const PS_SAVE_DEBOUNCE_MS = 400;
  
-const PS_VERSION = "1.14.325.1.132";   
+const PS_VERSION = "1.14.325.1.133";   
  
 let PSLastOutfitBlocked = [];
  
@@ -3642,6 +3642,7 @@ function PSTriggerMatches(t, ev) {
 				}
 			}
 		}
+		
 		if (t.asset && String(t.asset) !== String(d.asset)) return false;
 		if (t.craft && String(t.craft) !== String(d.craft || "")) return false;
 		if (t.field && String(t.field) !== String(d.field)) return false;
@@ -3696,7 +3697,7 @@ function PSTriggerMatches(t, ev) {
 		if (ev.type !== "action") return false;
 		const d = ev.data || {};
 		if (t.name && t.name !== d.name) return false;
-		if (t.group && t.group !== "any" && t.group !== d.group) return false;
+		if (t.group && t.group !== "any" && PSActBaseGroup(t.group) !== PSActBaseGroup(d.group)) return false;
 		if (t.target && t.target !== "any" && d.isSelf !== undefined) {
 			const want = t.target === "self";
 			if (!!d.isSelf !== want) return false;
@@ -3710,7 +3711,7 @@ function PSTriggerMatches(t, ev) {
 		const who = d.target || "self";
 		if (tgt !== "any" && tgt !== who) return false;
 		const acts = Array.isArray(t.actions) ? t.actions : [];
-		if (acts.length && !acts.some((a) => a && a.g === d.group && a.a === d.action)) return false;
+		if (acts.length && !acts.some((a) => a && PSActBaseGroup(a.g) === PSActBaseGroup(d.group) && a.a === d.action)) return false;
 		return true;
 	}
 	if (type === "wear" || type === "remove" || type === "orgasm" || type === "orgasm_ruined" || type === "duration" || type === "script") {
@@ -6188,7 +6189,7 @@ function PSAdvanceRun(A) {
 		} else { PSCallNode(A, next); }
 		return;
 	}
-	
+
 	A.idx = A.nodes.indexOf(next);
 	const waitMs = PSGateWaitMs(Math.max(0, (Number(next.delay) || 0) * 1000));
 	A.nextAt = PSNow() + waitMs;
@@ -6723,7 +6724,11 @@ const PS_ACTION_GROUPS = [
 
 function PSActGroupLabel(name) {
 	const g = PS_ACTION_GROUPS.find((x) => x.name === name);
-	if (!g) return name;
+	if (!g) {
+		if (name==="ItemHandheld") return PSUI.lang==="en" ? "Handheld" : "手持";
+		if (/\d+$/.test(name)) return PSActGroupLabel(name.replace(/\d+$/,""))+" "+name.match(/\d+$/)[0];
+		return (typeof AssetGroup!=="undefined" && Array.isArray(AssetGroup) && AssetGroup.find(x=>x.Name===name)?.Description) || name;
+	}
 	return PSUI && PSUI.lang === "en" ? g.en : g.zh;
 }
 
@@ -6781,10 +6786,12 @@ function PSInteractActivityNames(baseGroup) {
 		}
 	}
 	if (!actual.length) actual.push(baseGroup);
-	for (const gname of actual) {
+	
+	const aliases=Object.keys(PS_ACT_ALIASES).filter(key=>PS_ACT_ALIASES[key]===baseGroup);
+	for (const gname of new Set([...actual,...aliases])) {
 		try {
 			if (typeof AssetActivitiesForGroup === "function") {
-				const acts = AssetActivitiesForGroup(family, gname, "other") || [];
+				const acts = AssetActivitiesForGroup(family, gname, "any") || [];
 				for (const a of acts) push(a && a.Name);
 			}
 		} catch (e) {   }
@@ -6793,7 +6800,7 @@ function PSInteractActivityNames(baseGroup) {
 	
 	try {
 		if (typeof ActivityAllowedForGroup === "function" && typeof Player !== "undefined" && Player) {
-			const allowed = ActivityAllowedForGroup(Player, baseGroup) || [];
+			const allowed = actual.flatMap(g=>{ try { return ActivityAllowedForGroup(Player,g) || []; } catch { return []; } });
 			for (const e of allowed) {
 				if (!e || e.__psCustom) continue;
 				if (e.Activity) push(e.Activity.Name);
@@ -6818,10 +6825,14 @@ function PSInteractActivityLabel(baseGroup, activityName) {
 		try {
 			if (typeof Player !== "undefined" && Player && typeof Player.HasPenis === "function" && Player.HasPenis() && map[gname]) realGroup = map[gname];
 		} catch (e) {}
-		const tag = "Label-ChatOther-" + realGroup + "-" + activityName;
 		if (typeof ActivityDictionaryText === "function") {
-			const txt = ActivityDictionaryText(tag);
-			if (txt && typeof txt === "string" && txt.length && txt !== tag) return txt;
+			for (const g of new Set([realGroup,...PSVariantGroupsOf(baseGroup),map[gname]].filter(Boolean))) {
+				for (const prefix of ["Label-ChatOther-","Label-ChatSelf-"]) {
+					const tag = prefix+g+"-"+activityName;
+					const txt = ActivityDictionaryText(tag);
+					if (typeof txt==="string" && txt && txt!==tag && !/MISSING TEXT|TEXT NOT FOUND/i.test(txt)) return txt;
+				}
+			}
 		}
 		return activityName;
 	} catch (e) { return activityName; }
@@ -8780,15 +8791,11 @@ const PSUI = {
 	textareaEl: null,  
 	flowCards: [],     
 	flowToolbarEl: null,   
-	actWin: null, actOpen: false, actScriptId: null, actCanvas: null, actHover: null, actAllZones: false,
-	actTitleEl: null, actChipEl: null,
+	actWin:null, actCanvas:null, actChipEl:null, actOpen:false, picker:null,
 	outfitWin: null, outfitOpen: false, outfitScriptId: null, outfitNodeId: null,
 	outfitCodeGroups: [], outfitPickable: [], outfitBundle: [], outfitSel: [], outfitHover: null,
 	outfitTitleEl: null, outfitChipEl: null, outfitCanvas: null,
-	interactWin: null, interactOpen: false, interactScriptId: null, interactCanvas: null, interactHover: null,
-	interactTitleEl: null, interactChipEl: null, interactKind: "script", interactNodeId: null,
-	interactActWin: null, interactActOpen: false, interactActGroup: null, interactActList: [],
-	interactActTitleEl: null, interactActChipEl: null, interactActListEl: null,
+	interactScriptId:null, interactKind:"script", interactNodeId:null,
 	scriptPickWin: null, scriptPickListEl: null, scriptPickScriptId: null, scriptPickNodeId: null,
 	countScriptId: null, countNodeId: null, countValueEl: null,
 	connectWin: null, connectTitleEl: null, connectListEl: null, connectScriptId: null, connectNodeId: null, connectPort: "next",
@@ -9233,7 +9240,7 @@ function PSUIRoot() {
 			if (e.key === "Escape") {
 				if (e.isComposing || e.defaultPrevented) return;
 				const dialog = [
-					[PSUI.menuEl, PSUIMenuClose], [PSUI.confirmWin, PSUIConfirmClose],
+					[PSUI.actWin, PSUIActWinClose], [PSUI.triggerDialog?.overlay, PSUI.triggerDialog?.close], [PSUI.menuEl, PSUIMenuClose], [PSUI.confirmWin, PSUIConfirmClose],
 					[PSUI.textWin, PSUITextDialogClose], [PSUI.folderPickWin, PSUIFolderPickClose],
 					[PSUI.scriptPickWin, PSUIScriptPickClose], [PSUI.cloudDetailWin, PSUICloudDetailWinClose],
 					[PSUI.cloudWin, PSUICloudWinClose], [PSUI.warnWin, PSUIWarnWinClose],
@@ -9241,10 +9248,8 @@ function PSUIRoot() {
 				].find(([win]) => win && win.style.display !== "none");
 				if (dialog) dialog[1]();
 				else if (PSUI.open && PSUI.importEl && PSUI.importEl.style.display === "flex") PSUIImportToggle();
-				else if (PSUI.interactActOpen) PSInteractActClose();
-				else if (PSUI.interactOpen) PSInteractWinClose();
 				else if (PSUI.outfitOpen) PSUIOutfitWinClose();
-				else if (PSUI.actOpen) PSUIActWinClose();
+
 				else if (PSUI.open) PlayScriptClose();
 				else return;
 				e.preventDefault();
@@ -9972,7 +9977,11 @@ function PSUITriggerDialog(sc, entryId, editIndex) {
 		color: "#ffffff", fontFamily: "sans-serif", boxShadow: "0 8px 30px rgba(0,0,0,0.5)",
 	});
 	box.appendChild(PSEl("div", { fontSize: "16px", fontWeight: "700", marginBottom: "10px" }, PSEsc(PST("triggerAdd"))));
-	const close = () => { try { document.body.removeChild(overlay); } catch (e) {   } };
+	const close = () => {
+		overlay.remove();
+		PSUI.triggerDialog=null;
+	};
+	PSUI.triggerDialog={overlay,close};
 
 	const typeSel = PSUISelect("keyword", [
 		'<option value="keyword">' + PSEsc(PST("trigKeyword")) + "</option>",
@@ -9999,7 +10008,7 @@ function PSUITriggerDialog(sc, entryId, editIndex) {
 
 	 
 	const secProp = mk("prop");
-	let propGroup = "ItemArms";
+	let propGroup = "";
 	let assetCraft = "";
 	const assetInp = PSUIInput("", () => {}, { placeholder: PST("triggerAsset") });
 	const assetRow = PSEl("div", { display: "flex", gap: "6px", alignItems: "center" });
@@ -10011,19 +10020,20 @@ function PSUITriggerDialog(sc, entryId, editIndex) {
 	});
 	assetRow.appendChild(assetInp);
 	const assetBtn = PSSmallBtn(PST("pickItem"), () => {
-		PSUIActWinOpen((group) => {
-			PSUIItemListOpen(group, (name, defs, assetGroup, craft) => {
-				assetInp.value = name;
-				assetCraft = String(craft || "");
-				propGroup = assetGroup || group;
-				fillFieldDefs((defs && defs.length) ? defs : PSAssetFieldDefs(propGroup, name));
-			});
-		}, { all: true });
+		PSUIItemListOpen(propGroup || "ItemArms", (name, defs, assetGroup, craft) => {
+			assetInp.value = name;
+			assetCraft = craft || "";
+			propGroup = assetGroup;
+			fillFieldDefs(defs);
+		},assetInp.value,assetCraft);
 	});
 	assetRow.appendChild(assetBtn);
 	secProp.appendChild(PSUIEditorRow(PST("triggerAsset"), assetRow));
 	const fieldSel = PSUISelect("", [""].map((f) => '<option value="">' + PSEsc(PST("triggerFieldAny")) + "</option>").join(""), () => {});
+	const itemSource=PSEl("div",{margin:"0 0 8px",color:"#83e4d5",fontSize:"12px",overflowWrap:"anywhere"});
+	secProp.appendChild(itemSource);
 	const fillFieldDefs = (defs) => {
+		itemSource.textContent=assetInp.value?[propGroup?PSActGroupLabel(propGroup):"",assetCraft?"Craft · "+assetCraft:""].filter(Boolean).join("  /  "):"";
 		const opts = ["", ].concat((defs || []).map((d) => d.key));
 		const labels = {};
 		for (const d of (defs || [])) labels[d.key] = d.label;
@@ -10074,9 +10084,7 @@ function PSUITriggerDialog(sc, entryId, editIndex) {
 	const durAssetRow = PSEl("div", { display: "flex", gap: "6px", alignItems: "center" });
 	durAssetRow.appendChild(durAssetInp);
 	const durAssetBtn = PSSmallBtn(PST("pickItem"), () => {
-		PSUIActWinOpen((group) => {
-			PSUIItemListOpen(group, (name) => { durAssetInp.value = name; });
-		});
+		PSUIItemListOpen(PSGroupOfAsset(durAssetInp.value), name=>{ durAssetInp.value=name; },durAssetInp.value,"",true);
 	});
 	durAssetRow.appendChild(durAssetBtn);
 	secMin.appendChild(PSUIEditorRow(PST("triggerAsset"), durAssetRow));
@@ -10152,7 +10160,7 @@ function PSUITriggerDialog(sc, entryId, editIndex) {
 	let actGroup = "any";
 	const actGroupRow = PSEl("div", { display: "flex", gap: "6px", alignItems: "center" });
 	const actPickBtn = PSSmallBtn(PST("actPick"), () => {
-		PSUIActWinOpen((group) => { actGroup = group || "any"; actGroupChip.textContent = PSActGroupLabel(actGroup); });
+		PSUIActWinOpen((group) => { actGroup = group || "any"; actGroupChip.textContent = PSActGroupLabel(actGroup); }, {group:actGroup});
 	});
 	actGroupRow.appendChild(actPickBtn);
 	actGroupRow.appendChild(actGroupChip);
@@ -10177,20 +10185,17 @@ function PSUITriggerDialog(sc, entryId, editIndex) {
 	const renderIntChips = () => {
 		intChipsEl.innerHTML = "";
 		intActions.forEach((a, i) => {
-			const chip = PSEl("span", { padding: "2px 6px", borderRadius: "4px", background: "#2c3350", fontSize: "11px", color: "#d8dcf0" }, PSEsc(a.g + ":" + a.a + " ×"));
+			const chip = PSEl("span", { padding: "2px 6px", borderRadius: "4px", background: "#2c3350", fontSize: "11px", color: "#d8dcf0" }, PSEsc(PSActGroupLabel(a.g) + " · " + PSInteractActivityLabel(a.g,a.a) + " ×"));
 			chip.style.cursor = "pointer";
 			chip.addEventListener("click", () => { intActions.splice(i, 1); renderIntChips(); });
 			intChipsEl.appendChild(chip);
 		});
 	};
 	const intPickBtn = PSSmallBtn(PST("trigInteractPick"), () => {
-		PSUIActWinOpen((group) => {
-			PSUIInteractActionPick(group, intActions, (next) => {
-				intActions.length = 0;
-				for (const a of next) intActions.push(a);
-				renderIntChips();
-			});
-		});
+		PSPickerOpen({mode:"interact", actions:intActions, limit:50, save:next=>{
+			intActions.splice(0,intActions.length,...next);
+			renderIntChips();
+		}});
 	});
 	secInteract.appendChild(PSUIEditorRow(PST("interactActionsLabel"), intChipsEl));
 	secInteract.appendChild(PSEl("div", { display: "flex", gap: "6px", alignItems: "center", marginBottom: "4px" }, PSEsc("")));
@@ -10236,7 +10241,7 @@ function PSUITriggerDialog(sc, entryId, editIndex) {
 		if (existing.type === "item_prop") {
 			assetInp.value = existing.asset || "";
 			assetCraft = String(existing.craft || "");
-			propGroup = PSGroupOfAsset(existing.asset) || propGroup;
+			propGroup = existing.group || PSGroupOfAsset(existing.asset) || propGroup;
 			fillFieldDefs(PSAssetFieldDefs(propGroup, String(existing.asset || "")));
 			if (existing.field) {
 				fieldSel.value = existing.field;
@@ -10262,7 +10267,7 @@ function PSUITriggerDialog(sc, entryId, editIndex) {
 		if (typeSel.value === "item_prop") {
 			const asset = String(assetInp.value || "").trim();
 			const field = String(fieldSel.value || "").trim();
-			if (asset) t.asset = asset;
+			if (asset) { t.asset = asset; if(propGroup) t.group = propGroup; }
 			if (asset && assetCraft) t.craft = assetCraft;
 			if (field) t.field = field;
 			if (opSel.value !== "any") t.op = opSel.value;
@@ -10315,6 +10320,7 @@ function PSVariantGroupsOf(group) {
 		}
 	} catch (e) {   }
 	if (out.indexOf(base) < 0) out.unshift(base);
+	if (out.includes(group)) return [group,...out.filter(g=>g!==group)];
 	return out;
 }
  
@@ -10375,131 +10381,57 @@ function PSAssetFieldsOf(group, name) {
 	} catch (e) { return ["type.g", "prop.Intensity", "prop.AutoPunish", "prop.AutoPunishUndoTimeSetting", "prop.AutoPunishUndoTime", "prop.InflateLevel"]; }
 }
 
- 
-function PSUIInteractActionPick(group, selected, cb) {
-	const overlay = PSEl("div", { position: "fixed", inset: "0", background: "rgba(0,0,0,0.65)", zIndex: PSNextZ(), display: "flex", alignItems: "center", justifyContent: "center" });
-	const box = PSEl("div", { background: "#20263a", border: "1px solid " + PS_BORDER, borderRadius: "10px", padding: "14px", width: "min(92vw, 420px)", maxHeight: "80vh", overflowY: "auto", color: "#fff", fontFamily: "sans-serif" });
-	const close = () => { try { document.body.removeChild(overlay); } catch (e) {   } };
-	box.appendChild(PSEl("div", { fontSize: "15px", fontWeight: "700", marginBottom: "8px" }, PSEsc(PSActGroupLabel(group))));
-	const names = (typeof PSInteractActivityNames === "function") ? PSInteractActivityNames(group) : [];
-	const chosen = new Set((selected || []).filter((a) => a && a.g === group).map((a) => a.a));
-	if (!names.length) box.appendChild(PSEl("div", { fontSize: "12px", color: PS_TEXT_DIM, marginBottom: "8px" }, PSEsc(PST("interactNoActions"))));
-	for (const nm of names) {
-		const row = PSEl("label", { display: "flex", alignItems: "center", gap: "6px", fontSize: "12px", padding: "4px 2px", cursor: "pointer" });
-		const cb2 = document.createElement("input");
-		cb2.type = "checkbox";
-		cb2.checked = chosen.has(nm);
-		cb2.addEventListener("change", () => { if (cb2.checked) chosen.add(nm); else chosen.delete(nm); });
-		row.appendChild(cb2);
-		row.appendChild(PSEl("span", {}, PSEsc(PSInteractActivityLabel(group, nm))));
-		box.appendChild(row);
+function PSPickerItems(group) {
+	const rows = new Map(), variants = PSVariantGroupsOf(group);
+	const family = typeof Player!=="undefined" && Player?.AssetFamily || "Female3DCG";
+	const assets = typeof AssetGroup!=="undefined" && Array.isArray(AssetGroup) ? AssetGroup : [];
+	const catalog = new Map();
+	for (const g of variants) {
+		for (const a of assets.find(x=>x.Name===g)?.Asset || []) {
+			if (a?.Name && !a.IsCharacter) catalog.set(g+"|"+a.Name,a);
+		}
 	}
-	const btns = PSEl("div", { display: "flex", gap: "8px", justifyContent: "flex-end", marginTop: "10px" });
-	const cancel = PSEl("button", { padding: "8px 12px", background: "#3a4257", color: "#fff", border: "0", borderRadius: "8px", cursor: "pointer" }, PSEsc(PST("cancelBtn")));
-	cancel.addEventListener("click", close);
-	const ok = PSEl("button", { padding: "8px 12px", background: "#4ea1ff", color: "#10141f", border: "0", borderRadius: "8px", cursor: "pointer", fontWeight: "700" }, PSEsc(PST("saveBtn")));
-	ok.addEventListener("click", () => {
-		const next = (selected || []).filter((a) => a && a.g !== group).slice();
-		for (const nm of chosen) next.push({ g: group, a: nm });
-		close();
-		cb(next);
-	});
-	btns.appendChild(cancel); btns.appendChild(ok);
-	box.appendChild(btns);
-	overlay.appendChild(box);
-	overlay.addEventListener("click", (ev) => { if (ev && ev.target === overlay) close(); });
-	try { document.body.appendChild(overlay); } catch (e) {   }
+	function add(g,name,craft="",source="",asset) {
+		if (!name || PSActBaseGroup(g)!==PSActBaseGroup(group)) return;
+		const id=JSON.stringify([g,name,craft]);
+		if (!rows.has(id)) {
+			const a=asset || catalog.get(g+"|"+name);
+			rows.set(id,{id,group:g,name,craft,asset:a,title:a?.Description || name});
+		}
+		if (source) rows.get(id)[source]=true;
+	}
+	function collect(c,source) {
+		for (const it of c?.Appearance || []) {
+			const a=it?.Asset;
+			if (a?.Group?.Name) add(a.Group.Name,a.Name,it.Craft?.Name || "",source,a);
+		}
+	}
+	const player=typeof Player!=="undefined" ? Player : null;
+	collect(player,"worn");
+	for (const c of typeof ChatRoomCharacter!=="undefined" && Array.isArray(ChatRoomCharacter)?ChatRoomCharacter:[]) if (c!==player) collect(c,"room");
+	for (const c of typeof Character!=="undefined" && Array.isArray(Character)?Character:[]) if (c!==player) collect(c,"seen");
+	for (const craft of player?.Crafting || []) {
+		if (!craft?.Name || !craft.Item) continue;
+		const candidates=typeof CraftingAssets!=="undefined" && CraftingAssets?.[craft.Item];
+		if (Array.isArray(candidates) && candidates.length) {
+			for (const a of candidates) if (a?.Group) add(a.Group.Name,craft.Item,craft.Name,"recipe",a);
+		} else for (const g of variants) {
+			let a=catalog.get(g+"|"+craft.Item);
+			try { if (!a && typeof AssetGet==="function") a=AssetGet(family,g,craft.Item); } catch {}
+			if (a) add(g,craft.Item,craft.Name,"recipe",a);
+		}
+	}
+	for (const [key,a] of catalog) add(key.split("|")[0],a.Name,"","catalog",a);
+	const score = r=>(r.group===group?0:10)+(r.worn?0:r.craft?1:r.room?2:3);
+	return [...rows.values()].sort((a,b)=>score(a)-score(b));
 }
 
-function PSUIItemListOpen(group, cb) {
-	const overlay = PSEl("div", { position: "fixed", inset: "0", background: "rgba(0,0,0,0.65)", zIndex: PSNextZ(), display: "flex", alignItems: "center", justifyContent: "center" });
-	const box = PSEl("div", { background: "#20263a", border: "1px solid " + PS_BORDER, borderRadius: "10px", padding: "14px", width: "min(92vw, 420px)", maxHeight: "80vh", overflowY: "auto", color: "#fff", fontFamily: "sans-serif" });
-	const close = () => { try { document.body.removeChild(overlay); } catch (e) {   } };
-	box.appendChild(PSEl("div", { fontSize: "15px", fontWeight: "700", marginBottom: "8px" }, PSEsc(PSActGroupLabel(group))));
-	const assets = PSAssetsOfGroup(group);
-	if (!assets.length) box.appendChild(PSEl("div", { fontSize: "12px", color: PS_TEXT_DIM, marginBottom: "8px" }, PSEsc(PST("pickItemEmpty"))));
-	for (const a of assets) {
-		const b = PSEl("button", { display: "block", width: "100%", textAlign: "left", padding: "7px 10px", marginBottom: "4px", background: "#2c3350", color: "#fff", border: "1px solid " + PS_BORDER, borderRadius: "6px", cursor: "pointer", fontSize: "12px" }, PSEsc(a.Description && typeof a.Description === "string" ? a.Description : a.Name));
-		b.addEventListener("click", () => { close(); cb(a.Name, PSAssetFieldDefs(group, a.Name)); });
-		box.appendChild(b);
-	}
-	
-	const manualRow = PSEl("div", { display: "flex", gap: "6px", alignItems: "center", margin: "10px 0 6px" });
-	const manualInp = PSUIInput("", () => {}, { placeholder: PST("pickItemManualPh") });
-	manualRow.appendChild(PSEl("span", { fontSize: "12px", color: PS_TEXT_DIM }, PSEsc(PST("pickItemManual"))));
-	manualRow.appendChild(manualInp);
-	manualRow.appendChild(PSSmallBtn(PST("pickItemUse"), () => {
-		const nm = String(manualInp.value || "").trim();
-		if (!nm) return;
-		close();
-		const gname = PSAssetGroupName(group, nm);
-		assetCraft = "";
-		cb(nm, PSAssetFieldDefs(gname, nm), gname, "");
-	}));
-	box.appendChild(manualRow);
-	
-	const seen = new Set(assets.map((a) => a.Name));
-	const extras = [];
-	const collect = (C) => {
-		if (!C || !Array.isArray(C.Appearance)) return;
-		for (const it of C.Appearance) {
-			if (!it || !it.Asset || !it.Asset.Group) continue;
-			const gname = it.Asset.Group.Name;
-			if (PSActBaseGroup(gname) !== PSActBaseGroup(group)) continue;
-			const nm = it.Asset.Name;
-			if (!nm) continue;
-			const craft = (it.Craft && it.Craft.Name) ? String(it.Craft.Name) : "";
-			const key = nm + "|" + craft;
-			if (seen.has(key)) continue;
-			seen.add(key);
-			extras.push({ name: nm, group: gname, craft: craft });
-		}
-	};
-	try { collect(typeof Player !== "undefined" ? Player : null); } catch (e) {   }
-	try { for (const C of (typeof Character !== "undefined" && Array.isArray(Character) ? Character : [])) collect(C); } catch (e) {   }
-	try { for (const C of (typeof ChatRoomCharacter !== "undefined" && Array.isArray(ChatRoomCharacter) ? ChatRoomCharacter : [])) collect(C); } catch (e) {   }
-	
-	try {
-		const recipes = (typeof Player !== "undefined" && Player && Array.isArray(Player.Crafting)) ? Player.Crafting : [];
-		const allAssets = (typeof CraftingAssets !== "undefined" && CraftingAssets && typeof CraftingAssets === "object") ? CraftingAssets : null;
-		for (const craft of recipes) {
-			if (!craft || !craft.Item || !craft.Name) continue;
-			const candidates = [];
-			if (allAssets && Array.isArray(allAssets[craft.Item])) {
-				for (const a of allAssets[craft.Item]) if (a && a.Group && a.Group.Name) candidates.push(a.Group.Name);
-			}
-			if (!candidates.length && typeof AssetGet === "function") {
-				for (const g of PSVariantGroupsOf(group)) {
-					const a = AssetGet("Female3DCG", g, craft.Item);
-					if (a && a.Group && a.Group.Name) { candidates.push(a.Group.Name); break; }
-				}
-			}
-			for (const gname of candidates) {
-				if (PSActBaseGroup(gname) !== PSActBaseGroup(group)) continue;
-				if (extras.some((e) => e && e.name === craft.Item && e.craft === String(craft.Name))) continue;
-				const key = craft.Item + "|" + craft.Name + "|recipe";
-				if (seen.has(key)) continue;
-				seen.add(key);
-				extras.push({ name: craft.Item, group: gname, craft: String(craft.Name), recipe: true });
-			}
-		}
-	} catch (e) {   }
-	if (extras.length) {
-		box.appendChild(PSEl("div", { fontSize: "12px", color: "#8fd3ff", margin: "8px 0 4px" }, PSEsc(PST("pickItemWorn"))));
-		for (const ex of extras) {
-			const label = ex.craft ? (ex.name + "（" + ex.craft + (ex.recipe ? " · 未穿" : "") + "）") : ex.name;
-			const b = PSEl("button", { display: "block", width: "100%", textAlign: "left", padding: "7px 10px", marginBottom: "4px", background: "#2c3350", color: "#fff", border: "1px solid " + PS_BORDER, borderRadius: "6px", cursor: "pointer" }, PSEsc(label));
-			b.addEventListener("click", () => { close(); cb(ex.name, PSAssetFieldDefs(ex.group, ex.name), ex.group, ex.craft); });
-			box.appendChild(b);
-		}
-	}
-	const cancel = PSEl("button", { padding: "8px 12px", background: "#3a4257", color: "#fff", border: "0", borderRadius: "8px", cursor: "pointer", marginTop: "6px" }, PSEsc(PST("cancelBtn")));
-	cancel.addEventListener("click", close);
-	box.appendChild(cancel);
-	overlay.appendChild(box);
-	overlay.addEventListener("click", (ev) => { if (ev && ev.target === overlay) close(); });
-	try { document.body.appendChild(overlay); } catch (e) {   }
+function PSUIItemListOpen(group,cb,name="",craft="",duration=false) {
+	PSPickerOpen({mode:"item",group,name,craft,duration,save:r=>{
+		cb(r.name,PSAssetFieldDefs(r.group,r.name),r.group,r.craft);
+	}});
 }
+
  
 function PSJudgeBranchArray(n) {
 	if (!n || n.type !== "judge") return null;
@@ -11146,7 +11078,7 @@ function PSUICanvasBuild(box, sc, toolbar, btn) {
 		l.path = svg(wires,"path",{fill:"none",stroke:p.color,"stroke-width":2.7,"stroke-dasharray":p.kind==="extra"?"7 5":"none","stroke-linecap":"round"});
 		l.arrow = svg(wires,"path",{d:"M-7 -5 L1 0 L-7 5 Z",fill:p.color});
 		l.hit = svg(wires,"path",{fill:"none",stroke:"transparent","stroke-width":14,"data-wire":p.kind});
-		
+
 		l.hit.style.pointerEvents="stroke";
 		l.hit.style.cursor="pointer";
 		svg(l.hit,"title",{}).textContent=PST("wireDeleteHint");
@@ -11753,36 +11685,23 @@ function PSUINodeDragStart(scriptId, nodeId, fromIdx) {
  
 
  
-const PS_ACT_ALIASES = { "ItemHandheld": "ItemHands" };
+const PS_ACT_ALIASES = { "ItemHandheld":"ItemHands", "ItemPenis":"ItemVulva", "ItemGlans":"ItemVulvaPiercings" };
 
  
 function PSActBaseGroup(name) {
 	const n = String(name || "");
-	if (PS_ACT_ALIASES[n]) return PS_ACT_ALIASES[n];
+	if (Object.prototype.hasOwnProperty.call(PS_ACT_ALIASES,n)) return PS_ACT_ALIASES[n];
 	return n.replace(/\d+$/, "");
 }
 
  
 function PSActZones() {
-	const out = [];
-	const byName = {};
-	if (typeof AssetGroup === "undefined" || !Array.isArray(AssetGroup)) return out;
-	for (const g of AssetGroup) {
-		try { if (!g || typeof g.IsItem !== "function" || !g.IsItem()) continue; } catch (e) { continue; }
-		if (!g.Name || !Array.isArray(g.Zone) || !g.Zone.length) continue;
-		const base = PSActBaseGroup(g.Name);
-		if (!byName[base]) {
-			byName[base] = { name: base, zones: [], hitZones: [] };
-			out.push(byName[base]);
-		}
-		if (g.Name === base) {
-			
-			for (const z of g.Zone) byName[base].zones.push(z);
-		}
-		
-		for (const z of g.Zone) byName[base].hitZones.push(z);
+	const groups = new Map();
+	for (const g of PSActZonesAll()) {
+		const base = PSActBaseGroup(g.name);
+		if (!groups.has(base) || g.name === base) groups.set(base,{name:base,zones:g.zones});
 	}
-	return out.filter((e) => e.hitZones.length);
+	return [...groups.values()];
 }
 
  
@@ -11791,13 +11710,12 @@ function PSActCanvasMap(cw, ch) {
 	return { s, ox: (cw - 500 * s) / 2, oy: (ch - 1000 * s) / 2 };
 }
 
- 
-function PSActZoneHitTest(x, y, cw, ch) {
-	const { s, ox, oy } = PSActCanvasMap(cw, ch);
-	const ix = (x - ox) / s, iy = (y - oy) / s;
-	for (const g of PSActZones()) {
-		for (const z of g.hitZones) {
-			if (ix >= z[0] && ix <= z[0] + z[2] && iy >= z[1] && iy <= z[1] + z[3]) return g.name;
+function PSActZoneHitTest(x,y,cw,ch,groups=PSActZones()) {
+	const {s,ox,oy} = PSActCanvasMap(cw,ch);
+	const ix = (x-ox)/s, iy = (y-oy)/s;
+	for (const group of groups) {
+		for (const [left,top,w,h] of group.zones) {
+			if (ix>=left && iy>=top && ix<left+w && iy<top+h) return group.name;
 		}
 	}
 	return null;
@@ -11816,15 +11734,8 @@ function PSActZonesAll() {
 }
 
  
-function PSActZoneHitTestAll(x, y, cw, ch) {
-	const { s, ox, oy } = PSActCanvasMap(cw, ch);
-	const ix = (x - ox) / s, iy = (y - oy) / s;
-	for (const g of PSActZonesAll()) {
-		for (const z of g.zones) {
-			if (ix >= z[0] && ix <= z[0] + z[2] && iy >= z[1] && iy <= z[1] + z[3]) return g.name;
-		}
-	}
-	return null;
+function PSActZoneHitTestAll(x,y,cw,ch) {
+	return PSActZoneHitTest(x,y,cw,ch,PSActZonesAll());
 }
 
  
@@ -11903,153 +11814,344 @@ function PSPreviewDrawZones(canvas, colorOf, zonesList) {
 	}
 }
 
- 
-function PSUIActSelectedGroup() {
-	const sc = PSFindScript(PSUI.actScriptId);
-	return (sc && sc.actionGroup) ? sc.actionGroup : "any";
+const PSPickerDictionaries=new Map();
+function PSPickerDictionary(item) {
+	const key=item?"Assets/Female3DCG":"Screens/Character/Preference/ActivityDictionary";
+	if (!PSPickerDictionaries.has(key)) {
+		const load=async suffix=>{
+			const res=await fetch(key+suffix,{mode:"same-origin"});
+			if(!res.ok) throw Error("Missing dictionary");
+			return res.text();
+		};
+		const pending=Promise.all([load(".csv"),load("_CN.txt")]).then(([csv,txt])=>{
+			const cn=new Map(),dict=new Map(),words=TranslationParseTXT(txt);
+			for(let i=0;i+1<words.length;i+=2) cn.set(words[i],words[i+1]);
+			for(const row of CommonParseCSV(csv)){
+				if(item){
+					const [group,name,en]=row;
+					if(name && en) dict.set(group+"|"+name,{en,zh:cn.get(en)});
+				} else if(row[0]?.startsWith("Label-Chat") && row[1]){
+					dict.set(row[0],{en:row[1],zh:cn.get(row[0])});
+				}
+			}
+			return dict;
+		}).catch(()=>new Map());
+		PSPickerDictionaries.set(key,pending);
+	}
+	return PSPickerDictionaries.get(key);
 }
 
-function PSUIActPreviewDraw() {
-	const canvas = PSUI.actCanvas;
-	if (!canvas || !PSUI.actOpen) return;
-	
-	let bundle = [];
-	try {
-		if (typeof Player !== "undefined" && Player && typeof ServerAppearanceBundle === "function") {
-			bundle = ServerAppearanceBundle(Player) || [];
+function PSPickerOpen(opts) {
+	if (typeof document==="undefined" || !document.body) return;
+	PSUIActWinClose();
+	const tr=(zh,en)=>PSUI.lang==="en"?en:zh;
+	const item=opts.mode==="item", multi=opts.mode==="interact";
+	const limit=opts.limit || PS_MAX_INTERACT_ACTIONS;
+	const zones=item?PSActZonesAll():PSActZones();
+	const groups=zones.map(g=>g.name);
+	const actions=PSInteractNormalizeActions(opts.actions);
+	const initial=item?opts.group:PSActBaseGroup(opts.group || actions[0]?.g);
+	let group=groups.includes(initial)?initial:!item&&!multi?"any":groups.includes("ItemHands")?"ItemHands":groups[0] || initial || "ItemArms";
+	let hover=null, tab="all", picked=null;
+	const cache=new Map();
+	let dictionary=new Map();
+	const label=g=>PSActGroupLabel(g);
+	function actionText(g,a){
+		const names=dictionary.get("Label-ChatOther-"+g+"-"+a) || dictionary.get("Label-ChatSelf-"+g+"-"+a);
+		return {names,title:(PSUI.lang==="zh"?names?.zh:names?.en) || PSInteractActivityLabel(g,a)};
+	}
+	const rowStyle={display:"flex",alignItems:"center",gap:"8px",minWidth:"0"};
+	const el=(parent,tag,style,text)=>{
+		const node=PSEl(tag,style);
+		if (text!=null) node.textContent=String(text);
+		parent.appendChild(node);
+		return node;
+	};
+	const btn=(parent,title,click,active=false)=>{
+		const b=el(parent,"button",{padding:"8px 12px",borderRadius:"7px",background:active?"#154842":"#282f42",color:active?"#83f5dd":"#e3e9fa",border:"1px solid "+(active?"#43baaa":"#414b63"),font:"inherit",cursor:"pointer",lineHeight:"18px"},title);
+		b.type="button";
+		b.addEventListener("click",click);
+		return b;
+	};
+	const input=(parent,hint)=>{
+		const node=PSUIInput("",null,{placeholder:hint});
+		node.setAttribute("aria-label",hint);
+		parent.appendChild(node);
+		return node;
+	};
+	const previous=document.activeElement;
+	const overlay=el(document.body,"div",{position:"fixed",inset:"0",display:"grid",placeItems:"center",background:"rgba(4,7,15,.72)",zIndex:PSNextZ(),font:"14px/1.4 system-ui,sans-serif",color:"#edf1fb"});
+	overlay.id="ps-picker";
+	overlay.setAttribute("data-mode",opts.mode);
+	overlay.addEventListener("click",e=>{ if(e.target===overlay) PSUIActWinClose(); });
+	const panel=el(overlay,"div",{width:"min(960px,96vw)",height:"min(710px,95vh)",display:"flex",flexDirection:"column",background:"#191e2c",border:"1px solid #44516b",borderRadius:"15px",boxShadow:"0 25px 85px #0009",overflow:"hidden"});
+	panel.setAttribute("role","dialog");
+	panel.setAttribute("aria-modal","true");
+	const title=item?tr("选择物品","Choose item"):multi?tr("选择互动动作","Choose interactions"):PST("actWinTitle");
+	panel.setAttribute("aria-label",title);
+	el(panel,"style",{},`
+#ps-picker * {box-sizing:border-box}
+#ps-picker button:hover:not(:disabled) {border-color:#6dd9c6!important;filter:brightness(1.13)}
+#ps-picker button:focus-visible,#ps-picker input:focus-visible,#ps-picker select:focus-visible {outline:2px solid #74dfd0;outline-offset:-2px}
+#ps-picker button:disabled {opacity:.45;cursor:default!important}
+#ps-picker .ps-picker-main {display:grid;grid-template-columns:min(32%,300px) 1fr;flex:1;min-height:0}
+#ps-picker .ps-picker-right {display:flex;flex-direction:column;gap:12px;padding:16px;min-width:0;min-height:0}
+#ps-picker .ps-picker-tabs {display:flex;gap:6px;overflow:auto;flex-shrink:0}
+#ps-picker .ps-picker-tabs button {white-space:nowrap;font-size:13px!important;padding:6px 10px!important}
+@media(max-width:640px) {
+#ps-picker .ps-picker-main {grid-template-columns:1fr;grid-template-rows:min(29vh,235px) minmax(0,1fr);overflow:auto}
+#ps-picker .ps-picker-right {padding:9px;gap:7px;min-height:255px}
+#ps-picker .ps-picker-tabs button {padding:4px 8px!important}
+}
+@media(max-height:480px) {#ps-picker .ps-picker-main {overflow:auto} #ps-picker .ps-picker-right {min-height:300px}}
+`);
+	const head=el(panel,"div",{...rowStyle,padding:"12px 16px",borderBottom:"1px solid #343e53"});
+	el(head,"strong",{fontSize:"17px",flex:"1"},title);
+	btn(head,"×",PSUIActWinClose).setAttribute("aria-label",PST("closeTitle"));
+	const body=el(panel,"div"); body.className="ps-picker-main";
+	const left=el(body,"div",{display:"flex",flexDirection:"column",minHeight:"0",background:"#121725",padding:"10px",gap:"8px"});
+	const stage=el(left,"div",{position:"relative",minHeight:"0",flex:"1"});
+	const base=el(stage,"canvas",{position:"absolute",inset:"0",width:"100%",height:"100%",objectFit:"contain",pointerEvents:"none"});
+	const canvas=el(stage,"canvas",{position:"relative",width:"100%",height:"100%",display:"block",objectFit:"contain"});
+	for (const c of [base,canvas]) { c.width=300; c.height=500; }
+	const status=el(left,"div",{textAlign:"center",fontSize:"13px",color:"#88eed9",minHeight:"20px"});
+	const right=el(body,"div"); right.className="ps-picker-right";
+	const tools=el(right,"div",rowStyle);
+	const select=el(tools,"select",{padding:"8px",background:"#293348",color:"#e9f0ff",border:"1px solid #485874",borderRadius:"7px",font:"inherit",maxWidth:"45%"});
+	select.setAttribute("aria-label",tr("部位","Body part"));
+	select.style.display=item||multi?"block":"none";
+	const search=input(tools,item?tr("搜索物品、制作名称或 ID","Search item, craft or ID"):multi?tr("搜索动作名称或 ID","Search action or ID"):tr("搜索部位","Find a part"));
+	search.type="search";
+	const tabs=el(right,"div"); tabs.className="ps-picker-tabs";
+	if(!item) tabs.style.display="none";
+	const results=el(right,"div",{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(min(100%,"+(item?118:160)+"px),1fr))",alignContent:"start",gap:"8px",overflowY:"auto",flex:"1",minHeight:"0",paddingRight:"4px"});
+	results.id="ps-picker-results";
+	const summary=el(right,"div",{display:"flex",gap:"6px",flexWrap:"wrap",maxHeight:"80px",overflowY:"auto",flexShrink:"0"});
+	const footer=el(panel,"div",{...rowStyle,flexWrap:"wrap",padding:"10px 14px",borderTop:"1px solid #384156"});
+	const note=el(footer,"div",{flex:"1",fontSize:"13px",color:"#bac7df",overflowWrap:"anywhere"});
+	if (multi) btn(footer,tr("清空","Clear"),()=>{actions.length=0;render();});
+	btn(footer,PST("cancelBtn"),PSUIActWinClose);
+	const ok=btn(footer,tr("确认","Confirm"),()=>{
+		const value=item?picked:multi?actions:group;
+		if(!value) return;
+		PSUIActWinClose();
+		opts.save(value);
+	},true);
+	ok.id="ps-picker-confirm";
+	PSStyle(ok,{background:"#268a79",color:"white",fontWeight:"650"});
+	const count=g=>actions.filter(a=>a.g===g).length;
+	const partTitle=g=>label(g)+(multi && count(g)?"  ·  "+count(g):"");
+	function paint(){
+		const ctx=canvas.getContext("2d");
+		if(ctx) ctx.clearRect(0,0,canvas.width,canvas.height);
+		PSPreviewDrawZones(canvas,g=>{
+			if(g===hover) return {stroke:"#fff",fill:"#ffffff38",width:2};
+			if(g===group) return {stroke:"#60e6d4",fill:"#2bcab74a",width:2.5};
+			if(multi && count(g)) return {stroke:"#a79cff",fill:"#9580ff44",width:2};
+			return {stroke:"#94a3bb",fill:"#7084a630",width:1.3};
+		},zones);
+		status.textContent=partTitle(hover || group);
+		canvas.title=hover?partTitle(hover):"";
+		canvas.style.cursor=hover?"pointer":"default";
+	}
+	function hit(e){
+		const r=canvas.getBoundingClientRect();
+		const s=Math.min(r.width/canvas.width,r.height/canvas.height);
+		if(!s) return null;
+		const x=(e.clientX-r.left-r.width/2)/s+canvas.width/2;
+		const y=(e.clientY-r.top-r.height/2)/s+canvas.height/2;
+		return PSActZoneHitTest(x,y,canvas.width,canvas.height,zones);
+	}
+	canvas.addEventListener("pointermove",e=>{const g=hit(e); if(hover!==g){ hover=g; paint(); }});
+	canvas.addEventListener("pointerleave",()=>{hover=null;paint();});
+	canvas.addEventListener("click",e=>{const g=hit(e);if(g)choose(g);});
+	select.addEventListener("change",()=>choose(select.value));
+	search.addEventListener("input",()=>{results.scrollTop=0;render();});
+	function choose(g){
+		group=g;
+		search.value="";
+		results.scrollTop=0;
+		tab="all";
+		if(item) picked=null;
+		render();
+	}
+	function rowButton(text,detail,on,fn) {
+		const b=btn(results,"",fn,on);
+		PSStyle(b,{display:"flex",flexDirection:"column",alignItems:"stretch",gap:"4px",padding:"9px",textAlign:item?"center":"left",minWidth:"0",overflowWrap:"anywhere"});
+		b.setAttribute("aria-pressed",String(on));
+		el(b,"span",{fontWeight:"600"},(on?"✓  ":"")+text);
+		if(detail && detail!==text) el(b,"span",{fontSize:"11px",lineHeight:"15px",color:on?"#99d8ce":"#a4b3cd"},detail);
+		b.title=[text,detail].filter(Boolean).join(" · ");
+		return b;
+	}
+	function toggle(g,a){
+		const i=actions.findIndex(x=>x.g===g && x.a===a);
+		if(i>=0) actions.splice(i,1);
+		else if(actions.length<limit) actions.push({g,a});
+		else {note.textContent=tr("已达选择上限 ","Selection limit ")+limit;return;}
+		render();
+	}
+	function items(){
+		if(!cache.has(group)) cache.set(group,PSPickerItems(group));
+		return cache.get(group);
+	}
+	function render(){
+		const scroll=results.scrollTop;
+		const focused=typeof results.contains==="function" && results.contains(document.activeElement)?Array.from(results.children).indexOf(document.activeElement):-1;
+		const query=search.value.trim().toLowerCase();
+		const match=(...values)=>!query || values.join(" ").toLowerCase().includes(query);
+		for(const root of [results,summary,tabs,select]) root.innerHTML="";
+		for(const g of groups) el(select,"option",{},partTitle(g)).value=g;
+		select.value=group;
+		paint();
+		if(item){
+			for(const [id,title] of [["all",tr("全部","All")],["worn",tr("身穿","Worn")],["room",tr("房间","Room")],["craft","Craft"],["catalog",tr("资源库","Catalog")],["manual",tr("手填","Manual")]]) {
+				btn(tabs,title,()=>{tab=id;results.scrollTop=0;render();},tab===id).setAttribute("data-tab",id);
+			}
+			search.style.display=tab==="manual"?"none":"block";
+			if(tab==="manual"){
+				const manual=el(results,"div",{gridColumn:"1/-1",...rowStyle,flexWrap:"wrap"});
+				const field=input(manual,PST("pickItemManualPh"));
+				field.style.minWidth="120px";
+				field.value=picked?.manual?picked.name:search.value;
+				field.maxLength=64;
+				const use=()=>{
+					const name=field.value.trim();
+					if(!name) return;
+					picked={name,title:name,group:PSAssetGroupName(group,name),craft:"",manual:true};
+					render();
+					ok.focus();
+				};
+				btn(manual,PST("pickItemUse"),use);
+				field.addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.isComposing)use();});
+			} else for(const r of items()){
+				if(tab!=="all" && !r[tab]) continue;
+				const names=dictionary.get(r.group+"|"+r.name) || dictionary.get(PSActBaseGroup(r.group)+"|"+r.name);
+				const title=(PSUI.lang==="zh"?names?.zh:names?.en) || r.title;
+				if(!match(r.title,title,names?.en,names?.zh,r.name,r.craft,r.group,label(r.group))) continue;
+				const detail=[r.craft?title:r.name,label(r.group),r.worn?tr("身穿","Worn"):r.recipe?tr("配方","Recipe"):r.room?tr("房间","Room"):""].filter(Boolean).join(" · ");
+				const b=rowButton(r.craft || title,detail,picked===r,()=>{picked=r;render();});
+				b.setAttribute("data-asset",r.name);
+				b.setAttribute("data-group",r.group);
+				if(r.asset && typeof AssetGetPreviewPath==="function"){
+					try {
+						const image=el(b,"img",{order:"-1",width:"100%",height:"72px",objectFit:"contain",borderRadius:"5px",background:"#d9dfeb"});
+						image.loading="lazy";image.alt="";
+						image.addEventListener("error",()=>image.style.visibility="hidden");
+						const path=AssetGetPreviewPath(r.asset);
+						if(/^Assets\/[\w-]+\/[\w-]+\/Preview$/.test(path)) image.src=path+"/"+encodeURIComponent(r.name)+".png";
+					} catch {}
+				}
+			}
+			note.textContent=picked?[label(picked.group),picked.craft&&!opts.duration?picked.craft:"",picked.name].filter(Boolean).join(" · "):tr("请选择物品","Select an item");
+			el(summary,"span",{fontSize:"12px",color:"#acbcd5"},opts.duration?tr("穿戴时长按物品名计算，不区分制作名称。","Duration matches the item name, regardless of craft."):tr("优先列出当前格子的物品。同名物品换到同类格子仍可触发。","This slot appears first. Matching items also work across related slots."));
+			ok.disabled=!picked;
+		} else if(multi){
+			if(!cache.has(group)) cache.set(group,PSInteractActivityNames(group).map(a=>({a,...actionText(group,a)})));
+			for(const {a,title,names} of cache.get(group)){
+				if(!match(a,title,names?.zh,names?.en)) continue;
+				const on=actions.some(x=>x.g===group && x.a===a);
+				rowButton(title,a,on,()=>toggle(group,a)).setAttribute("data-activity",a);
+			}
+			for(const {g,a} of actions){
+				const chip=btn(summary,label(g)+" · "+actionText(g,a).title+" ×",()=>toggle(g,a),true);
+				PSStyle(chip,{padding:"3px 8px",fontSize:"12px",maxWidth:"100%",overflowWrap:"anywhere"});
+			}
+			note.textContent=actions.length?tr("已选动作 ","Selected ")+actions.length+" / "+limit:tr("未限定动作","Any interaction");
+		} else {
+			for(const g of ["any",...groups]){
+				const names=PS_ACTION_GROUPS.find(x=>x.name===g);
+				if(!match(label(g),g,names?.zh,names?.en))continue;
+				rowButton(label(g),g,group===g,()=>choose(g)).setAttribute("data-part",g);
+			}
+			note.textContent=PST("actCurrent",label(group));
 		}
-	} catch (e) {   }
-	PSPreviewDrawChar(canvas, bundle);
-	
-	
-	const sel = PSUIActSelectedGroup();
-	const zones = PSUI.actAllZones ? PSActZonesAll() : PSActZones();
-	PSPreviewDrawZones(canvas, (name) => {
-		if (name === sel) return { fill: "rgba(0,255,255,0.25)", stroke: "cyan", width: 2.5 };
-		if (name === PSUI.actHover) return { fill: "rgba(255,255,255,0.18)", stroke: "rgba(255,255,255,0.85)", width: 2 };
-		return { fill: "#80808040", stroke: "#808080", width: 1.5 };
-	}, zones);
-}
 
-function PSUIActWinBuild() {
-	if (PSUI.actWin || typeof document === "undefined" || !document.body) return;
-	const win = document.createElement("div");
-	win.id = "ps-actwin";
-	PSStyle(win, {
-		position: "fixed", left: "50%", top: "50%", transform: "translate(-50%, -50%)",
-		width: "380px", zIndex: PSNextZ(), background: PS_BG,
-		border: "2px solid #ffffff", borderRadius: "10px",
-		boxShadow: "0 8px 40px rgba(0,0,0,.7)", display: "none",
-		color: PS_TEXT, fontFamily: "sans-serif", fontSize: "14px", overflow: "hidden",
-	});
-
-	const title = PSEl("div", {
-		display: "flex", alignItems: "center", gap: "8px", padding: "8px 12px",
-		background: "#141826", borderBottom: "1px solid " + PS_BORDER, userSelect: "none",
-	});
-	title.appendChild(PSEl("span", { color: PS_ACCENT, fontSize: "16px" }, "▶"));
-	PSUI.actTitleEl = PSEl("span", { fontWeight: "700", fontSize: "14px", flex: "1" });
-	title.appendChild(PSUI.actTitleEl);
-	const closeBtn = PSSmallBtn("✕", PSUIActWinClose, { title: PST("closeTitle") });
-	title.appendChild(closeBtn);
-	win.appendChild(title);
-
-	const canvas = document.createElement("canvas");
-	canvas.width = 300;
-	canvas.height = 500;
+		if(!results.children.length) el(results,"div",{gridColumn:"1/-1",color:"#aebbd2",padding:"15px"},tr("没有匹配项，试试切换部位或清空搜索。","No matches. Try another part or clear the search."));
+		results.scrollTop=scroll;
+		if(focused>=0 && results.children[focused]?.tagName==="BUTTON") results.children[focused].focus({preventScroll:true});
+	}
+	Object.assign(PSUI,{actWin:overlay,actCanvas:canvas,actChipEl:note,actOpen:true,picker:{previous,paint,choose}});
+	if(item && opts.name) picked=items().find(r=>r.name===opts.name && r.craft===(opts.craft || "")) || null;
 	
-	
-	PSStyle(canvas, {
-		display: "block", position: "relative", width: "300px", height: "500px",
-		margin: "8px auto 0", cursor: "crosshair",
-	});
-	canvas.addEventListener("click", (ev) => {
+	function drawPlayer() {
+		if (PSUI.actCanvas!==canvas) return;
+		const ctx=base.getContext("2d");
+		if(!ctx) return;
 		try {
-			const rect = canvas.getBoundingClientRect();
-			const x = (ev.clientX - rect.left) * (canvas.width / Math.max(1, rect.width));
-			const y = (ev.clientY - rect.top) * (canvas.height / Math.max(1, rect.height));
-			const hit = PSUI.actAllZones ? PSActZoneHitTestAll(x, y, canvas.width, canvas.height) : PSActZoneHitTest(x, y, canvas.width, canvas.height);
-			if (hit) PSUIActWinSelect(hit);
-		} catch (e) { PSErr("部位选择点击失败", e); }
+			if (typeof Player!=="undefined" && Player?.Canvas && typeof DrawCharacterSegment==="function") {
+				const segment=DrawCharacterSegment(Player,0,0,500,1000);
+				ctx.clearRect(0,0,300,500);
+				ctx.drawImage(segment,25,0,250,500);
+				return;
+			}
+		} catch {}
+		PSPreviewDrawChar(base,PSInteractBundle());
+	}
+	drawPlayer();
+	if((item || multi) && typeof TranslationParseTXT==="function" && typeof fetch==="function") {
+		PSPickerDictionary(item).then(dict=>{
+			if(PSUI.actCanvas!==canvas || !dict.size) return;
+			dictionary=dict;
+			if(multi) cache.clear();
+			if(tab!=="manual") render();
+		});
+	}
+	const retry=setTimeout(drawPlayer,550);
+	PSUI.picker.cleanup=()=>clearTimeout(retry);
+	render();
+	overlay.addEventListener("keydown",e=>{
+		if(e.key!=="Tab")return;
+		const focusable=[...panel.querySelectorAll("input,select,button:not(:disabled)")].filter(n=>n.offsetWidth);
+		const first=focusable[0],last=focusable.at(-1);
+		if(e.shiftKey && document.activeElement===first){e.preventDefault();last.focus();}
+		else if(!e.shiftKey && document.activeElement===last){e.preventDefault();first.focus();}
 	});
-	canvas.addEventListener("mousemove", (ev) => {
-		try {
-			const rect = canvas.getBoundingClientRect();
-			const x = (ev.clientX - rect.left) * (canvas.width / Math.max(1, rect.width));
-			const y = (ev.clientY - rect.top) * (canvas.height / Math.max(1, rect.height));
-			const hit = PSUI.actAllZones ? PSActZoneHitTestAll(x, y, canvas.width, canvas.height) : PSActZoneHitTest(x, y, canvas.width, canvas.height);
-			if (hit !== PSUI.actHover) { PSUI.actHover = hit; PSUIActPreviewDraw(); }
-		} catch (e) {   }
-	});
-	canvas.addEventListener("mouseleave", () => {
-		if (PSUI.actHover !== null) { PSUI.actHover = null; PSUIActPreviewDraw(); }
-	});
-	win.appendChild(canvas);
-
-	const foot = PSEl("div", { display: "flex", alignItems: "center", gap: "8px", padding: "10px 12px" });
-	const anyBtn = PSBigBtn(PST("actAny"), () => PSUIActWinSelect("any"));
-	foot.appendChild(anyBtn);
-	PSUI.actChipEl = PSEl("span", {
-		flex: "1", textAlign: "center", padding: "8px 10px", borderRadius: "6px",
-		background: "#10141f", border: "1px solid " + PS_BORDER, color: PS_ACCENT, fontSize: "13px",
-	});
-	foot.appendChild(PSUI.actChipEl);
-	const doneBtn = PSBigBtn(PST("actDone"), PSUIActWinClose, { bg: "#2c7a70" });
-	foot.appendChild(doneBtn);
-	win.appendChild(foot);
-
-	document.body.appendChild(win);
-	PSUI.actWin = win;
-	PSUI.actCanvas = canvas;
-}
-
-function PSUIActWinOpen(cb, opts) {
-	PSUI.actPickCb = (typeof cb === "function") ? cb : null;
-	PSUI.actAllZones = !!(opts && opts.all);
-	const sc = PSFindScript(PSUI.selScriptId);
-	if (!sc && !PSUI.actPickCb) { PSToast(PST("toastNoSelScript")); return; }
-	PSUI.actScriptId = sc ? sc.id : null;
-	PSUI.actHover = null;
-	PSUIActWinBuild();
-	if (!PSUI.actWin) return;
-	PSUI.actOpen = true;
-	PSRaiseWin(PSUI.actWin);
-	PSUI.actWin.style.display = "block";
-	PSUIActWinRender();
+	ok.focus({preventScroll:true});
 }
 
 function PSUIActWinClose() {
-	PSUI.actOpen = false;
-	PSUI.actHover = null;
-	if (PSUI.actWin) PSUI.actWin.style.display = "none";
+	const old=PSUI.picker;
+	if (!old) return;
+	old.cleanup?.();
+	PSUI.actWin.remove();
+	Object.assign(PSUI,{picker:null,actWin:null,actCanvas:null,actChipEl:null,actOpen:false,interactScriptId:null,interactNodeId:null});
+	if (old.previous?.isConnected) old.previous.focus({preventScroll:true});
 }
 
-function PSUIActWinSelect(group) {
-	if (PSUI.actPickCb) {
-		const cb = PSUI.actPickCb;
-		PSUI.actPickCb = null;
-		PSUIActWinClose();
-		cb(group);
-		return;
-	}
-	const sc = PSFindScript(PSUI.actScriptId);
-	if (sc) PSUpdateScript(sc.id, { actionGroup: group });
-	PSUIActWinRender();
-	PSUIRenderAll();   
+function PSUIActPreviewDraw() { PSUI.picker?.paint(); }
+function PSUIActWinSelect(group) { PSUI.picker?.choose(group); }
+function PSUIActWinOpen(cb,opts={}) {
+	const sc=PSFindScript(PSUI.selScriptId);
+	if (!sc && typeof cb!=="function") return;
+	PSPickerOpen({mode:"action",group:opts.group || sc?.actionGroup || "any",save:typeof cb==="function"?cb:group=>{
+		PSUpdateScript(sc.id,{actionGroup:group});
+		PSUIRenderAll();
+	}});
 }
 
-function PSUIActWinRender() {
-	if (!PSUI.actWin) return;
-	const sc = PSFindScript(PSUI.actScriptId);
-	if (PSUI.actTitleEl) PSUI.actTitleEl.textContent = PST("actWinTitle") + " · " + (sc ? sc.name : "");
-	if (PSUI.actChipEl) PSUI.actChipEl.textContent = PST("actCurrent", PSActGroupLabel(PSUIActSelectedGroup()));
-	PSUIActPreviewDraw();
+function PSInteractWinClose() { PSUIActWinClose(); }
+function PSInteractWinOpen() {
+	const sc=PSFindScript(PSUI.selScriptId);
+	if (!sc) return;
+	PSPickerOpen({mode:"interact",actions:sc.interactActions,save:next=>{
+		PSUpdateScript(sc.id,{interactActions:next});
+		PSUIRenderAll();
+	}});
+	PSUI.interactScriptId=sc.id;
+	PSUI.interactKind="script";
 }
 
- 
-
-function PSInteractWinScript() {
-	return PSFindScript(PSUI.interactScriptId);
+function PSInteractWinOpenForNode(scriptId,nodeId) {
+	const n=PSFindScript(scriptId)?.nodes.find(x=>x.id===nodeId);
+	if (!n) return;
+	PSPickerOpen({mode:"interact",actions:n.countInteractActions,save:next=>{
+		PSUpdateNode(scriptId,nodeId,{countInteractActions:next});
+		PSUIRenderAll();
+	}});
+	PSUI.interactScriptId=scriptId;
+	PSUI.interactNodeId=nodeId;
+	PSUI.interactKind="count";
 }
 
  
@@ -12057,13 +12159,6 @@ function PSInteractNode() {
 	const sc = PSFindScript(PSUI.interactScriptId);
 	if (PSUI.interactKind === "count" && PSUI.interactNodeId && sc) return sc.nodes.find((n) => n.id === PSUI.interactNodeId) || null;
 	return null;
-}
-
-function PSInteractSelectedActions() {
-	const node = PSInteractNode();
-	if (node) return Array.isArray(node.countInteractActions) ? node.countInteractActions : [];
-	const sc = PSInteractWinScript();
-	return (sc && Array.isArray(sc.interactActions)) ? sc.interactActions : [];
 }
 
 function PSCountInteractGroups(node) {
@@ -12093,222 +12188,6 @@ function PSInteractBundle() {
 		}
 	} catch (e) {   }
 	return [];
-}
-
-function PSInteractWinRender() {
-	if (!PSUI.interactWin || !PSUI.interactCanvas) return;
-	const sc = PSInteractWinScript();
-	const node = PSInteractNode();
-	if (PSUI.interactTitleEl) PSUI.interactTitleEl.textContent = PST("interactWinTitle") + " · " + (sc ? sc.name : "");
-	if (PSUI.interactChipEl) {
-		if (node) PSUI.interactChipEl.textContent = PST("interactGroupsN", PSCountInteractGroups(node).length, (Array.isArray(node.countInteractActions) ? node.countInteractActions.length : 0));
-		else PSUI.interactChipEl.textContent = PST("interactGroupsN", PSInteractGroups(sc).length, (sc && Array.isArray(sc.interactActions)) ? sc.interactActions.length : 0);
-	}
-	PSPreviewDrawChar(PSUI.interactCanvas, PSInteractBundle());
-	const sel = node ? new Set(PSCountInteractGroups(node)) : new Set(PSInteractGroups(sc));
-	PSPreviewDrawZones(PSUI.interactCanvas, (name) => {
-		if (sel.has(name)) return { fill: "rgba(76,175,80,0.35)", stroke: "#66bb6a", width: 2.5 };
-		if (name === PSUI.interactHover) return { fill: "rgba(255,255,255,0.18)", stroke: "rgba(255,255,255,0.85)", width: 2 };
-		return { fill: "#80808040", stroke: "#808080", width: 1.5 };
-	}, PSActZones());
-}
-
-function PSInteractWinBuild() {
-	if (PSUI.interactWin || typeof document === "undefined" || !document.body) return;
-	const win = document.createElement("div");
-	win.id = "ps-interactwin";
-	PSStyle(win, {
-		position: "fixed", left: "50%", top: "50%", transform: "translate(-50%, -50%)",
-		width: "380px", zIndex: PSNextZ(), background: PS_BG,
-		border: "2px solid #ffffff", borderRadius: "10px",
-		boxShadow: "0 8px 40px rgba(0,0,0,.7)", display: "none",
-		color: PS_TEXT, fontFamily: "sans-serif", fontSize: "14px", overflow: "hidden",
-	});
-	const title = PSEl("div", { display: "flex", alignItems: "center", gap: "8px", padding: "8px 12px", background: "#141826", borderBottom: "1px solid " + PS_BORDER, userSelect: "none" });
-	title.appendChild(PSEl("span", { color: "#9fd8a0", fontSize: "16px" }, "▶"));
-	PSUI.interactTitleEl = PSEl("span", { fontWeight: "700", fontSize: "14px", flex: "1" });
-	title.appendChild(PSUI.interactTitleEl);
-	const closeBtn = PSSmallBtn("✕", PSInteractWinClose, { title: PST("closeTitle") });
-	title.appendChild(closeBtn);
-	win.appendChild(title);
-
-	const hint = PSEl("div", { padding: "6px 12px", fontSize: "12px", color: PS_TEXT_DIM, borderBottom: "1px solid " + PS_BORDER });
-	hint.textContent = PST("interactHint");
-	win.appendChild(hint);
-
-	const canvas = document.createElement("canvas");
-	canvas.width = 300; canvas.height = 500;
-	PSStyle(canvas, { display: "block", position: "relative", width: "300px", height: "500px", margin: "8px auto 0", cursor: "crosshair" });
-	canvas.addEventListener("click", (ev) => {
-		try {
-			const rect = canvas.getBoundingClientRect();
-			const x = (ev.clientX - rect.left) * (canvas.width / Math.max(1, rect.width));
-			const y = (ev.clientY - rect.top) * (canvas.height / Math.max(1, rect.height));
-			const hit = PSActZoneHitTest(x, y, canvas.width, canvas.height);
-			if (hit) PSInteractWinPick(hit);
-		} catch (e) { PSErr("互动部位选择点击失败", e); }
-	});
-	canvas.addEventListener("mousemove", (ev) => {
-		try {
-			const rect = canvas.getBoundingClientRect();
-			const x = (ev.clientX - rect.left) * (canvas.width / Math.max(1, rect.width));
-			const y = (ev.clientY - rect.top) * (canvas.height / Math.max(1, rect.height));
-			const hit = PSActZoneHitTest(x, y, canvas.width, canvas.height);
-			if (hit !== PSUI.interactHover) { PSUI.interactHover = hit; PSInteractWinRender(); }
-		} catch (e) {   }
-	});
-	canvas.addEventListener("mouseleave", () => {
-		if (PSUI.interactHover !== null) { PSUI.interactHover = null; PSInteractWinRender(); }
-	});
-	win.appendChild(canvas);
-
-	const foot = PSEl("div", { display: "flex", alignItems: "center", gap: "8px", padding: "10px 12px" });
-	PSUI.interactChipEl = PSEl("span", { flex: "1", textAlign: "center", padding: "8px 10px", borderRadius: "6px", background: "#10141f", border: "1px solid " + PS_BORDER, color: "#9fd8a0", fontSize: "13px" });
-	foot.appendChild(PSUI.interactChipEl);
-	foot.appendChild(PSBigBtn(PST("actDone"), PSInteractWinClose, { bg: "#2c7a70" }));
-	win.appendChild(foot);
-
-	document.body.appendChild(win);
-	PSUI.interactWin = win;
-	PSUI.interactCanvas = canvas;
-}
-
-function PSInteractWinOpen() {
-	const sc = PSFindScript(PSUI.selScriptId);
-	if (!sc) { PSToast(PST("toastNoSelScript")); return; }
-	PSUI.interactScriptId = sc.id;
-	PSUI.interactKind = "script";
-	PSUI.interactNodeId = null;
-	PSUI.interactHover = null;
-	PSInteractWinBuild();
-	if (!PSUI.interactWin) return;
-	PSUI.interactOpen = true;
-	PSUI.interactWin.style.display = "block";
-	PSInteractWinRender();
-}
-
- 
-function PSInteractWinOpenForNode(scriptId, nodeId) {
-	const sc = PSFindScript(scriptId);
-	const node = sc ? sc.nodes.find((n) => n.id === nodeId) : null;
-	if (!sc || !node) return;
-	PSUI.interactScriptId = scriptId;
-	PSUI.interactKind = "count";
-	PSUI.interactNodeId = nodeId;
-	PSUI.interactHover = null;
-	PSInteractWinBuild();
-	if (!PSUI.interactWin) return;
-	PSUI.interactOpen = true;
-	PSUI.interactWin.style.display = "block";
-	PSInteractWinRender();
-}
-
-function PSInteractWinClose() {
-	PSUI.interactOpen = false;
-	PSUI.interactHover = null;
-	if (PSUI.interactWin) PSUI.interactWin.style.display = "none";
-}
-
-function PSInteractWinPick(group) {
-	PSUI.interactActGroup = group;
-	PSUI.interactActList = PSInteractActivityNames(group);
-	PSInteractActBuild();
-	if (!PSUI.interactActWin) return;
-	PSUI.interactActOpen = true;
-	PSUI.interactActWin.style.display = "flex";
-	PSInteractActRender();
-}
-
-function PSInteractActBuild() {
-	if (PSUI.interactActWin || typeof document === "undefined" || !document.body) return;
-	const win = document.createElement("div");
-	win.id = "ps-interactactwin";
-	PSStyle(win, {
-		position: "fixed", left: "50%", top: "50%", transform: "translate(-50%, -50%)",
-		width: "420px", maxHeight: "80vh", zIndex: PSNextZ(), background: PS_BG,
-		border: "2px solid #ffffff", borderRadius: "10px",
-		boxShadow: "0 8px 40px rgba(0,0,0,.7)", display: "none", flexDirection: "column",
-		color: PS_TEXT, fontFamily: "sans-serif", fontSize: "14px", overflow: "hidden",
-	});
-	const title = PSEl("div", { display: "flex", alignItems: "center", gap: "8px", padding: "8px 12px", background: "#141826", borderBottom: "1px solid " + PS_BORDER, userSelect: "none" });
-	title.appendChild(PSEl("span", { color: "#9fd8a0", fontSize: "16px" }, "▶"));
-	PSUI.interactActTitleEl = PSEl("span", { fontWeight: "700", fontSize: "14px", flex: "1" });
-	title.appendChild(PSUI.interactActTitleEl);
-	const closeBtn = PSSmallBtn("✕", PSInteractActClose, { title: PST("closeTitle") });
-	title.appendChild(closeBtn);
-	win.appendChild(title);
-
-	const hint = PSEl("div", { padding: "6px 12px", fontSize: "12px", color: PS_TEXT_DIM, borderBottom: "1px solid " + PS_BORDER });
-	hint.textContent = PST("interactActHint");
-	win.appendChild(hint);
-
-	const listEl = PSEl("div", { overflowY: "auto", padding: "8px 12px", flex: "1", minHeight: "0" });
-	win.appendChild(listEl);
-	PSUI.interactActListEl = listEl;
-
-	const foot = PSEl("div", { display: "flex", alignItems: "center", gap: "8px", padding: "10px 12px", borderTop: "1px solid " + PS_BORDER });
-	foot.appendChild(PSBigBtn(PST("interactBack"), PSInteractActClose));
-	PSUI.interactActChipEl = PSEl("span", { flex: "1", textAlign: "center", padding: "8px 10px", borderRadius: "6px", background: "#10141f", border: "1px solid " + PS_BORDER, color: "#9fd8a0", fontSize: "13px" });
-	foot.appendChild(PSUI.interactActChipEl);
-	foot.appendChild(PSBigBtn(PST("actDone"), PSInteractActClose, { bg: "#2c7a70" }));
-	win.appendChild(foot);
-
-	document.body.appendChild(win);
-	PSUI.interactActWin = win;
-}
-
-function PSInteractActClose() {
-	PSUI.interactActOpen = false;
-	if (PSUI.interactActWin) PSUI.interactActWin.style.display = "none";
-	PSInteractWinRender();
-}
-
-function PSInteractToggleAction(group, action) {
-	const sc = PSInteractWinScript();
-	const node = PSInteractNode();
-	if (!sc) return;
-	if (node) {
-		const arr = Array.isArray(node.countInteractActions) ? node.countInteractActions.slice() : [];
-		const i = arr.findIndex((x) => x.g === group && x.a === action);
-		if (i >= 0) arr.splice(i, 1);
-		else arr.push({ g: group, a: action });
-		PSUpdateNode(sc.id, node.id, { countInteractActions: arr });
-	} else {
-		const arr = Array.isArray(sc.interactActions) ? sc.interactActions.slice() : [];
-		const i = arr.findIndex((x) => x.g === group && x.a === action);
-		if (i >= 0) arr.splice(i, 1);
-		else arr.push({ g: group, a: action });
-		PSUpdateScript(sc.id, { interactActions: arr });
-	}
-	PSInteractActRender();
-	PSInteractWinRender();
-	PSUIRenderAll();
-}
-
-function PSInteractActRender() {
-	if (!PSUI.interactActWin) return;
-	const sc = PSInteractWinScript();
-	const node = PSInteractNode();
-	const group = PSUI.interactActGroup;
-	if (PSUI.interactActTitleEl) PSUI.interactActTitleEl.textContent = PST("interactActWinTitle", PSActGroupLabel(group));
-	if (PSUI.interactActChipEl) PSUI.interactActChipEl.textContent = PST("interactCurrent", node ? PSCountInteractGroupCount(node, group) : PSInteractGroupCount(sc, group));
-	const listEl = PSUI.interactActListEl;
-	if (!listEl) return;
-	listEl.innerHTML = "";
-	if (!PSUI.interactActList || !PSUI.interactActList.length) {
-		listEl.appendChild(PSEl("div", { color: PS_TEXT_DIM, padding: "14px", textAlign: "center" }, PSEsc(PST("interactEmpty"))));
-		return;
-	}
-	for (const a of PSUI.interactActList) {
-		const on = node ? PSCountInteractHas(node, group, a) : PSInteractHas(sc, group, a);
-		const b = PSEl("button", {
-			display: "block", width: "100%", textAlign: "left", padding: "8px 10px", margin: "4px 0",
-			background: on ? "#2e7d32" : "#2c3350", color: on ? "#d7ffd9" : "#ffffff",
-			border: "1px solid " + (on ? "#66bb6a" : PS_BORDER), borderRadius: "6px", cursor: "pointer", fontSize: "13px",
-		}, PSEsc(PSInteractActivityLabel(group, a)));
-		b.addEventListener("click", () => PSInteractToggleAction(group, a));
-		listEl.appendChild(b);
-	}
 }
 
  
@@ -15212,6 +15091,8 @@ function PlayScriptOpen() {
 }
 
 function PlayScriptClose() {
+	PSUIActWinClose();
+	PSUI.triggerDialog?.close();
 	if (!PSUI.open) return;
 	PSUI.open = false;
 	if (PSUI.graphResize) { PSUI.graphResize.disconnect(); PSUI.graphResize=null; }
@@ -15432,7 +15313,7 @@ if (typeof module !== "undefined" && module.exports) {
 		PSActZones, PSActCanvasMap, PSActZoneHitTest, PSUIActPreviewDraw, PSUIActWinOpen, PSUIActWinClose, PSUIActWinSelect,
 		PSActBaseGroup,
 		PSInteractNormalizeActions, PSInteractGroups, PSInteractGroupCount, PSInteractHas, PSInteractActivityNames, PSInteractActivityLabel,
-		PSInteractWinOpen, PSInteractWinClose, PSInteractWinRender, PSInteractActRender,
+		PSInteractWinOpen, PSInteractWinClose, PSPickerOpen, PSPickerItems,
 		PSActZonesAll, PSActZoneHitTestAll,
 		PSPreviewDrawChar, PSPreviewDrawZones,
 		PSUIOutfitWinOpen, PSUIOutfitWinClose, PSUIOutfitToggle, PSUIOutfitAll, PSUIOutfitNone, PSUIOutfitWinRender,
