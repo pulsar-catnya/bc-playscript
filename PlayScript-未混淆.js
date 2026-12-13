@@ -14,7 +14,7 @@ const PSErr = (...a) => console.error("[PlayScript]", ...a);
  
 const PS_SAVE_DEBOUNCE_MS = 400;
  
-const PS_VERSION = "1.14.325.1.124";   
+const PS_VERSION = "1.14.325.1.132";   
  
 let PSLastOutfitBlocked = [];
  
@@ -163,6 +163,51 @@ const PSTypeNames = ["chat", "rp", "narr", "action", "leave", "outfit", "judge",
  
 
 const PSStore = {
+	cloudReady: false,
+	cacheKey: "PlayScriptCache",
+
+	
+	packCache(state) {
+		const copy = JSON.parse(JSON.stringify(state));
+		function extract(rows) {
+			const shared = {};
+			if (rows.length < 2) return shared;
+			for (const k of Object.keys(rows[0])) {
+				if (k === "nodes" || k === "id" || k === "__proto__") continue;
+				const value = JSON.stringify(rows[0][k]);
+				if (!rows.every(row => JSON.stringify(row[k]) === value)) continue;
+				shared[k] = rows[0][k];
+				for (const row of rows) delete row[k];
+			}
+			return shared;
+		}
+		const scripts = extract(copy.scripts);
+		const nodes = extract(copy.scripts.flatMap(s => s.nodes));
+		return "d1:" + LZString.compressToBase64(JSON.stringify({ copy, scripts, nodes }));
+	},
+
+	readCache(raw) {
+		if (typeof raw !== "string" || !raw.startsWith("d1:")) return this.readCloud(raw);
+		try {
+			const { copy, scripts, nodes } = JSON.parse(LZString.decompressFromBase64(raw.slice(3)));
+			copy.scripts = copy.scripts.map(s => ({ ...scripts, ...s, nodes: s.nodes.map(n => ({ ...nodes, ...n })) }));
+			
+			return this.readCloud(JSON.stringify(copy));
+		} catch (e) { return null; }
+	},
+
+	readCloud(raw) {
+		try {
+			const data = this.decode(raw);
+			if (data && (data.v === undefined || data.v === 1) && Array.isArray(data.scripts) && data.scripts.every(s => s && typeof s.id === "string" && Array.isArray(s.nodes) && s.nodes.every(n => n && typeof n.id === "string"))) return this.normalize(data);
+		} catch (e) {   }
+		return null;
+	},
+
+	canSync() {
+		return this.cloudReady && typeof Player !== "undefined" && Player && Player.MemberNumber === this.accountNum;
+	},
+
 	legacyKey: "PlayScriptData",   
 	cloudKey: "PlayScriptData",    
 	accountNum: null,              
@@ -244,13 +289,17 @@ const PSStore = {
 				sc.triggers = PSInitTriggers(sc.triggers);
 				sc.vars = PSInitVars(sc.vars);
 				sc.legacyPromptDone = !!sc.legacyPromptDone;
+				sc.graphVersion = sc.graphVersion === 1 ? 1 : 0;
+				sc.graphEntry = sc.graphVersion && sc.graphEntry && typeof sc.graphEntry === "object" ? sc.graphEntry : { startNodeId: null };
 				sc.entries = Array.isArray(sc.entries) ? sc.entries.filter((e) => e && typeof e.id === "string").map((e) => ({
 					id: e.id,
 					name: String(e.name || "").slice(0, 40),
 					startNodeId: (typeof e.startNodeId === "string" && e.startNodeId) ? e.startNodeId : null,
 			onRetrigger: ["ignore", "restart", "queue"].includes(e.onRetrigger) ? e.onRetrigger : "ignore",
-					ex: Number.isFinite(Number(e.ex)) ? Number(e.ex) : null,
-					ey: Number.isFinite(Number(e.ey)) ? Number(e.ey) : null,
+					ex: e.ex != null && Number.isFinite(Number(e.ex)) ? Number(e.ex) : null,
+					ey: e.ey != null && Number.isFinite(Number(e.ey)) ? Number(e.ey) : null,
+		verticalX: Number.isFinite(e.verticalX) ? e.verticalX : null,
+		verticalY: Number.isFinite(e.verticalY) ? e.verticalY : null,
 					triggers: PSInitTriggers(e.triggers),
 				})).slice(0, 12) : [];
 				sc.keyword = String(sc.keyword ?? "").slice(0, PS_MAX_KEYWORD);
@@ -406,7 +455,7 @@ const PSStore = {
 			return this.state;
 		}
 		let raw = PSStorage.get(key);
-		if (raw === null) {
+		if (raw === null && this.cloudReady) {
 			
 			const legacy = PSStorage.get(this.legacyKey);
 			if (legacy !== null) { raw = legacy; PSStorage.remove(this.legacyKey); }
@@ -414,7 +463,7 @@ const PSStore = {
 		if (raw !== null) {
 			try { this.state = this.normalize(this.decode(raw)); }
 			catch (e) { PSErr("数据解析失败，已重置", e); this.state = this.normalize(this.emptyState()); }
-			this.migrateLocal(key, raw);
+			if (this.cloudReady) this.migrateLocal(key, raw);
 		}
 		if (!this.state.scripts.length) this.state.scripts = [PSMakeDemoScript()];
 		return this.state;
@@ -507,9 +556,9 @@ const PSStore = {
 	
 
  
-	ensureAccount(num, cloudState) {
+	ensureAccount(num, cloudState, ready = cloudState !== undefined) {
 		if (!Number.isInteger(num) || num <= 0) return;
-		if (this.accountNum !== num) {
+		if (this.accountNum !== num || (ready && !this.cloudReady)) {
 			const prevUnbound = (this.accountNum === null && this.state && Array.isArray(this.state.scripts))
 				? this.state.scripts.filter((s) => s && s.id)
 				: null;
@@ -517,12 +566,24 @@ const PSStore = {
 			const userScripts = prevUnbound ? prevUnbound.filter((s) => s.id !== "demo1" || JSON.stringify(s) !== JSON.stringify(demo)) : null;
 			if (this.saveTimer) { clearTimeout(this.saveTimer); this.saveTimer = null; }
 			this.accountNum = num;
+			this.cloudReady = ready;
+			if (!ready) {
+				this.lastLoginData = null;
+				this.lastAccountSnapshot = null;
+				this.refreshCloudInfo();
+			}
 			this.load();
+			const draft = !ready && this.readCloud(PSStorage.get(this.baseKey() + ":draft"));
+			if (!ready) {
+				const cache = typeof Player !== "undefined" && Player && Player.MemberNumber === num && Player.ExtensionSettings;
+				const copy = draft || (cache && this.readCache(cache[this.cacheKey]));
+				if (copy) this.state = copy;
+			}
 			if (cloudState) {
 				
 				this.state = this.normalize(cloudState);
 				const key = this.baseKey();
-				if (key) PSStorage.set(key, this.encode(this.state));
+				if (key) PSStorage.set(key, this.encodeCloud(this.state));
 			}
 			if (userScripts && userScripts.length) {
 				const byId = {};
@@ -533,8 +594,13 @@ const PSStore = {
 				}
 			}
 			
-			this.mergeBio(num);
-			this.save();
+			if (!draft) this.mergeBio(num);
+			
+			const raw = this.lastLoginData && this.lastLoginData[this.cloudKey];
+			const cached = typeof Player !== "undefined" && Player && Player.ExtensionSettings && Player.ExtensionSettings[this.cacheKey];
+			if (ready && cloudState && typeof raw === "string" && /^(u|c):/.test(raw) && cached && !(userScripts && userScripts.length)) {
+				this.refreshCloudInfo();
+			} else if (ready || (userScripts && userScripts.length)) this.save();
 		}
 	},
 
@@ -588,6 +654,11 @@ const PSStore = {
 		if (!this.state) return false;
 		const key = this.baseKey();
 		if (!key) return false;
+		if (!this.cloudReady) {
+			const ok = PSStorage.set(key + ":draft", this.encodeCloud(this.state));
+			if (!ok) this.warnQuota();
+			return ok;
+		}
 		
 		const normalScripts = this.state.scripts.filter((s) => !s.cloudBio);
 		const folders = Array.isArray(this.state.folders) ? this.state.folders : [];
@@ -601,7 +672,13 @@ const PSStore = {
 			ui: this.state.ui,
 			cloudCapKB: this.state.cloudCapKB,
 		};
-		const cloudPayload = this.encodeCloud(cloudState);
+		let cloudPayload = this.encodeCloud(cloudState);
+		const cap = this.cloudCapKB() * 1024;
+		
+		if (cap && PSUTF8Bytes(cloudPayload) * 2 > cap && typeof LZString !== "undefined" && LZString && typeof LZString.compressToBase64 === "function") {
+			const compact = "c:" + LZString.compressToBase64(JSON.stringify(cloudState));
+			if (compact.length < PSUTF8Bytes(cloudPayload)) cloudPayload = compact;
+		}
 		let ok = PSStorage.set(key, this.encodeCloud(localState));
 		if (!ok) {
 			
@@ -609,7 +686,7 @@ const PSStore = {
 			ok = PSStorage.set(key, compact);
 		}
 		if (!ok) this.warnQuota();
-		const cloudAccepted = this.saveCloud(cloudPayload);
+		const cloudAccepted = this.saveCloud(cloudPayload, cloudState);
 		this.saveBio(cloudAccepted);
 		return ok;
 	},
@@ -617,7 +694,8 @@ const PSStore = {
 	
 
  
-	saveCloud(payload) {
+	saveCloud(payload, cloudState) {
+		if (!this.canSync()) return false;
 		try {
 			if (typeof ServerAccountUpdate === "undefined" || !ServerAccountUpdate ||
 				typeof ServerAccountUpdate.QueueData !== "function") return false;
@@ -627,14 +705,36 @@ const PSStore = {
 			if (typeof Player === "undefined" || !Player || typeof Player.CharacterID !== "string" || Player.CharacterID === "") return false;
 			const obj = {};
 			obj[this.cloudKey] = payload;
+			
+			const ext = Player.ExtensionSettings;
+			if (ext && typeof ext === "object") {
+				const size = PSUTF8Bytes(payload);
+				const snap = this.lastAccountSnapshot;
+				const previous = (snap && snap.self || 0) + (typeof ext[this.cacheKey] === "string" ? PSUTF8Bytes(ext[this.cacheKey]) : 0);
+				const used = Math.max(0, (snap && snap.total || 0) - previous);
+				const remaining = Math.min(capKB ? capKB * 1024 : Infinity, PSCloudLimit() - used - 256) - size;
+				let copy = size <= remaining ? payload : null;
+				if (!copy && remaining > 0 && cloudState && typeof LZString !== "undefined" && LZString && typeof LZString.compressToBase64 === "function") {
+					try {
+						const packed = this.packCache(cloudState);
+						if (packed.length <= remaining) copy = packed;
+					} catch (e) {   }
+				}
+				if (copy !== null || ext[this.cacheKey] != null) {
+					obj["ExtensionSettings." + this.cacheKey] = copy;
+					ext[this.cacheKey] = copy;
+				}
+			}
 			ServerAccountUpdate.QueueData(obj);
 			
 			try {
 				if (!this.lastLoginData || typeof this.lastLoginData !== "object") this.lastLoginData = {};
 				this.lastLoginData[this.cloudKey] = payload;
+				if (ext) this.lastLoginData.ExtensionSettings = ext;
 				const b = PSUTF8Bytes(payload);
 				if (this.lastAccountSnapshot && this.lastAccountSnapshot.keys && typeof this.lastAccountSnapshot.keys === "object") {
 					this.lastAccountSnapshot.keys[this.cloudKey] = b;
+					if (ext) this.lastAccountSnapshot.keys.ExtensionSettings = PSUTF8Bytes(JSON.stringify(ext));
 					this.lastAccountSnapshot.self = b;
 					let total = 0;
 					for (const k of Object.keys(this.lastAccountSnapshot.keys)) total += Number(this.lastAccountSnapshot.keys[k]) || 0;
@@ -664,6 +764,7 @@ const PSStore = {
 
  
 	saveBio(cloudAccepted) {
+		if (!this.canSync()) return;
 		try {
 			if (typeof Player === "undefined" || !Player) return;
 			if (typeof ServerAccountUpdate === "undefined" || !ServerAccountUpdate || typeof ServerAccountUpdate.QueueData !== "function") return;
@@ -1116,6 +1217,7 @@ function PSScriptIsCloud(sc) {
  
 function PSScriptStorage(sc) {
 	if (!sc) return "unknown";
+	if (PSStore.accountNum && !PSStore.cloudReady) return "local";
 	if (sc.cloudBio) return "bio";
 	if (!PSStore.cloudInfoReady) return "unknown";
 	return PSStore.cloudScriptIds.has(sc.id) ? "cloud" : "local";
@@ -1324,6 +1426,7 @@ function PSAddScript(name, keyword) {
 	if (PSStore.state.scripts.length >= PS_MAX_SCRIPTS) { PSToast(PST("toastMaxScripts", PS_MAX_SCRIPTS)); return null; }
 	const s = {
 		id: PSUid("s"),
+		graphVersion: 1, graphEntry: { startNodeId: null },
 		name: String(name ?? "").slice(0, 64) || "未命名剧本",
 		keyword: String(keyword ?? "").slice(0, PS_MAX_KEYWORD),
 		matchMode: "contains",
@@ -1383,16 +1486,11 @@ function PSDuplicateScript(id) {
 	const remap = (v) => (typeof v === "string" && v) ? (idMap.get(v) || v) : null;
 	copy.nodes.forEach((n) => {
 		n.id = idMap.get(n.id) || n.id;
-		n.nextId = remap(n.nextId);
-		n.yesId = remap(n.yesId);
-		n.noId = remap(n.noId);
-		n.elseId = remap(n.elseId);
-		n.lotteryEmptyId = remap(n.lotteryEmptyId);
+		PSGraphMapLinks(n, remap);
 		if (n.countScriptId === sc.id) n.countScriptId = copy.id;
-		["diceBranches", "playerBranches", "relationBranches", "roomBranches", "countBranches", "lotteryBalls"].forEach((key) => {
-			if (Array.isArray(n[key])) n[key].forEach((b) => { if (b && b.nodeId) b.nodeId = remap(b.nodeId); });
-		});
 	});
+	for (const e of copy.entries || []) e.startNodeId = remap(e.startNodeId);
+	if (copy.graphEntry) copy.graphEntry.startNodeId = remap(copy.graphEntry.startNodeId);
 	const idx = PSStore.state.scripts.indexOf(sc);
 	PSStore.state.scripts.splice(idx + 1, 0, copy);
 	PSStore.requestSave();
@@ -1473,10 +1571,13 @@ function PSUpdateScript(id, patch) {
 		name: String(e.name || "").slice(0, 40),
 		startNodeId: (typeof e.startNodeId === "string" && e.startNodeId) ? e.startNodeId : null,
 		onRetrigger: ["ignore", "restart", "queue"].includes(e.onRetrigger) ? e.onRetrigger : "ignore",
-		ex: Number.isFinite(Number(e.ex)) ? Number(e.ex) : null,
-		ey: Number.isFinite(Number(e.ey)) ? Number(e.ey) : null,
+		ex: e.ex != null && Number.isFinite(Number(e.ex)) ? Number(e.ex) : null,
+		ey: e.ey != null && Number.isFinite(Number(e.ey)) ? Number(e.ey) : null,
+		verticalX: Number.isFinite(e.verticalX) ? e.verticalX : null,
+		verticalY: Number.isFinite(e.verticalY) ? e.verticalY : null,
 		triggers: PSInitTriggers(e.triggers),
 	})).slice(0, 12) : [];
+	if ("entries" in patch && sc.graphVersion === 1 && sc.entries.length) sc.graphEntry.startNodeId = null;
 	if ("itemBind" in patch || "itemNoItem" in patch) { try { PSScheduleItemCheck(0); } catch (e) {   } }
 	PSStore.requestSave();
 	return true;
@@ -1485,7 +1586,6 @@ function PSUpdateScript(id, patch) {
  
 
 function PSAddNode(scriptId, node, atIdx) {
-	PSHistoryTouch(PSFindScript(scriptId), "add:" + scriptId);
 	const sc = PSFindScript(scriptId);
 	if (!sc) return null;
 	if (sc.nodes.length >= PS_MAX_NODES) { PSToast(PST("toastMaxNodes", PS_MAX_NODES)); return null; }
@@ -1561,6 +1661,8 @@ function PSAddNode(scriptId, node, atIdx) {
 		lotteryNextResetAt: (node && typeof node.lotteryNextResetAt === "number") ? node.lotteryNextResetAt : null,
 		elseId: (node && typeof node.elseId === "string" && node.elseId) ? node.elseId : null,
 	};
+	PSUIHistoryPush(sc);
+	if (sc.graphVersion === 1 && !sc.nodes.length && !sc.entries.length) sc.graphEntry.startNodeId = n.id;
 	if (atIdx === undefined || atIdx === null || atIdx < 0) sc.nodes.push(n);
 	else sc.nodes.splice(PSClamp(atIdx, 0, sc.nodes.length), 0, n);
 	PSStore.requestSave();
@@ -1578,6 +1680,7 @@ function PSDeleteNode(scriptId, nodeId) {
 	const before = sc.nodes.length;
 	sc.nodes = sc.nodes.filter((n) => n.id !== nodeId && !sub.has(n.id));
 	if (sc.nodes.length === before) return false;
+	if (sc.graphVersion === 1) PSScanScriptLinks(sc);
 	
 	sc.nodes.forEach((n) => {
 		if (n.nextId && (n.nextId === nodeId || sub.has(n.nextId))) n.nextId = null;
@@ -2085,18 +2188,11 @@ function PSRemapScriptIds(sc, prefix) {
 	for (const n of sc.nodes) {
 		if (!n) continue;
 		n.id = map[n.id] || n.id;
-		n.nextId = remapId(n.nextId);
-		n.yesId = remapId(n.yesId);
-		n.noId = remapId(n.noId);
-		n.elseId = remapId(n.elseId);
-		n.lotteryEmptyId = remapId(n.lotteryEmptyId);
-		if (typeof n.countScriptId === "string" && n.countScriptId === oldId) n.countScriptId = prefix + oldId;
-		const lists = [n.diceBranches, n.playerBranches, n.relationBranches, n.roomBranches, n.countBranches, n.lotteryBalls];
-		for (const list of lists) {
-			if (!Array.isArray(list)) continue;
-			for (const b of list) if (b && typeof b.nodeId === "string") b.nodeId = remapId(b.nodeId);
-		}
+		PSGraphMapLinks(n, remapId);
+		if (n.countScriptId === oldId) n.countScriptId = prefix + oldId;
 	}
+	for (const e of sc.entries || []) e.startNodeId = remapId(e.startNodeId);
+	if (sc.graphEntry) sc.graphEntry.startNodeId = remapId(sc.graphEntry.startNodeId);
 	sc.id = prefix + oldId;
 	return sc;
 }
@@ -2375,7 +2471,7 @@ function PSBindingSet(target, scriptId, pkgId, items) {
 	const key = PSBindingKey(target, scriptId);
 	const rec = {
 		target: Number(target) || 0, scriptId: String(scriptId), pkgId: String(pkgId),
-		items: Array.isArray(items) ? items.map((x) => ({ group: String(x.group || ""), assetName: String(x.assetName || ""), fp: String(x.fp || "") })) : [],
+		items: Array.isArray(items) ? items.map((x) => ({ group: String(x.group || ""), assetName: String(x.assetName || ""), fp: String(x.fp || ""), craft: String(x.craft || ""), by: Number(x.by) || 0 })) : [],
 		at: PSNow(),
 	};
 	PSStore.state.bindings[key] = rec;
@@ -2567,38 +2663,52 @@ function PSItemScanCore() {
 	try { PSNoItemSpread(); } catch (e) {   }
 }
 
-const PSNoItemPushAt = {};
- 
-function PSNoItemPushTo(target, rec, scriptId, opts) {
-	const t = Number(target);
-	if (!rec || !scriptId || !Number.isInteger(t) || t <= 0) return false;
-	const key = t + ":" + scriptId;
-	if (PSNoItemPushAt[key] && PSNow() - PSNoItemPushAt[key] < 30000) return false;
-	PSNoItemPushAt[key] = PSNow();
-	const built = PSPkgFromScript(scriptId, rec.items);
-	if (!built.ok) return false;
-	PSPkgProbe(t, built.pkgId, built.hash, (r) => {
-		if (r && r.ok) return;
-		PSLog("无道具剧本转交给互动对象 #" + t + "：", scriptId);
-		PSPkgPush(scriptId, t, null, { items: rec.items }, (res) => {
-			if (res && res.ok) return;
-			if ((PSPendingAck.has(t) || PSPeerKnown.has(t)) && PSPeerInRoom(t)) return;   
-			if (!PSPeerInRoom(t)) {
-				PSFallbackTargets.add(t);
-				try { PSFire(scriptId, Object.assign({}, opts || {}, { targetNum: t, manual: false })); } catch (e) {   }
-				return;
-			}
-			if (res && (res.status === "rejected" || res.why === "rejected")) return;
-			if (res && (res.why === "no-response" || res.why === "timeout")) { PSMarkFallbackLater(t); return; }
-			PSFallbackTargets.add(t);
-			PSLog("对方没有 PlayScript，回落本地演出：", scriptId);
-			try { PSFire(scriptId, Object.assign({}, opts || {}, { targetNum: t, manual: false })); } catch (e) {   }
-		});
-	});
-	return true;
+const PSRecentInteractions = new Map();
+const PSRelayAttempts = new Map();
+function PSResetRelays(all) {
+	for (const [key, a] of PSRelayAttempts) if (all || !PSPeerInRoom(a.target)) PSRelayAttempts.delete(key);
+	for (const cache of [PSRecentInteractions, PSPeerKnown, PSPendingAck, PSFallbackTargets]) {
+		for (const n of cache.keys()) if (all || !PSPeerInRoom(n)) cache.delete(n);
+	}
 }
 
- 
+function PSNoItemPushTo(t, rec, scriptId, opts) {
+	if (!PSPeerInRoom(t)) return;
+	const key = t + ":" + scriptId;
+	const prior = PSRelayAttempts.get(key);
+	if (prior) {
+		if (prior.waiting && prior.events.length < 32) prior.events.push(opts);
+		return;
+	}
+	const script = PSFindScript(scriptId);
+	const binding = PSItemBindKey(script.itemBind);
+	const a = { target:t, waiting:true, events:[opts] };
+	PSRelayAttempts.set(key, a);
+	const replay = (passive) => {
+		if (PSRelayAttempts.get(key) !== a || !PSCanSend() || !PSPeerInRoom(t)) return;
+		if (PSFindScript(scriptId) !== script || PSItemBindKey(script.itemBind) !== binding ||
+			!script.itemNoItem || (script.pkgId && PSPkgFind(script.pkgId) !== rec)) return;
+		if (!passive && (PSPeerKnown.has(t) || PSPendingAck.has(t))) return;
+		if (!passive) PSFallbackTargets.add(t);
+		PSRelayAttempts.delete(key);
+		for (const event of a.events) PSFire(scriptId, Object.assign({}, event, { relayLocal:true, manual:false }));
+	};
+	const d = opts.event.data;
+	
+	PSPkgPush(scriptId, t, (res) => {
+		if (res.status === "passive") return replay(true);
+		if (res.why === "no-response") {
+			setTimeout(() => replay(false), 15000);
+			return;
+		}
+		a.waiting = false;
+		a.events.length = 0;
+	}, { items: rec.items, interaction: { action:d.action, group:d.group } });
+	setTimeout(() => {
+		if (PSRelayAttempts.get(key) === a) PSRelayAttempts.delete(key);
+	}, 30000);
+}
+
 function PSCharCarriesBind(C, bind) {
 	if (!C || !bind || !Array.isArray(C.Appearance)) return false;
 	for (const it of C.Appearance) {
@@ -2678,7 +2788,7 @@ function PSAutoDeliverBindings() {
 	const chars = (typeof ChatRoomCharacter !== "undefined" && Array.isArray(ChatRoomCharacter)) ? ChatRoomCharacter : [];
 	let n = 0;
 	for (const sc of PSStore.state.scripts.slice()) {
-		if (!sc || sc.enabled === false || sc.kind !== "item" || !sc.itemBind) continue;
+		if (!sc || sc.pkgId || sc.enabled === false || sc.kind !== "item" || !sc.itemBind) continue;
 		const bind = sc.itemBind;
 		for (const C of chars) {
 			if (!C || !Number.isInteger(Number(C.MemberNumber)) || Number(C.MemberNumber) === me) continue;
@@ -2687,7 +2797,7 @@ function PSAutoDeliverBindings() {
 			if (!PSBoundSeen.has(key)) PSBoundSeen.set(key, PSNow());
 			if (PSBindDeliverAt[key] && PSNow() - PSBindDeliverAt[key] < 30000) continue;
 			PSBindDeliverAt[key] = PSNow();
-			const spec = { group: bind.group, assetName: bind.asset, craft: bind.craft, by: bind.by || 0 };
+			const spec = PSItemSpecsFor(C, [{ group: bind.group, assetName: bind.asset, craft: bind.craft, by: bind.by || 0 }])[0];
 			const built = PSPkgFromScript(sc.id, [spec]);
 			if (!built.ok) continue;
 			n++;
@@ -2815,7 +2925,18 @@ function PSProbeRoom() {
 		if (!b || !inRoom.has(Number(b.target))) continue;
 		const sc = PSFindScript(b.scriptId);
 		if (!sc || sc.kind !== "item") continue;
-		const items = Array.isArray(b.items) ? b.items : [];
+		const wearer = chars.find(c => c && c.MemberNumber === Number(b.target));
+		const saved = Array.isArray(b.items) ? b.items : [];
+		
+		if (!wearer || !saved.some(x => {
+			const it = PSFindRoomItem(wearer, [x]);
+			return it && (!x.fp || PSItemFingerprint(it) === x.fp);
+		})) continue;
+		const items = saved.map(x => {
+			if (!x.fp || x.craft !== undefined) return x;
+			const it = PSFindRoomItem(wearer, [x]);
+			return it && PSItemFingerprint(it) === x.fp ? PSItemSpecsFor(wearer, [x])[0] : x;
+		});
 		const built = PSPkgFromScript(sc.id, items);
 		if (!built.ok) continue;
 		if (PSPushing[built.pkgId]) continue;   
@@ -2959,6 +3080,7 @@ function PSOnAck(pkt, sender) {
 		h: p.built.hash,
 		name: p.built.name,
 		payload: p.built.payload,
+		interaction: p.interaction,
 	});
 }
 
@@ -2987,11 +3109,19 @@ function PSOnPack(pkt, sender) {
 	const decision = PSAcceptDecision(sender);
 	if (decision === "rejected") { reply("rejected"); return; }
 	if (decision === "passive") { reply("passive"); return; }
+	
+	const recent = PSRecentInteractions.get(sender);
+	const replay = recent && pkt.interaction && PSNow() - recent.at < 10000 &&
+		recent.ev.data.action === pkt.interaction.action && recent.ev.data.group === pkt.interaction.group;
 	const installNow = () => {
 		const rec = PSPkgInstall(body, sender, String(pkt.h || ""));
 		if (rec) {
 			PSToast(PST("toastPkgInstalled", rec.name));
 			reply("ok", { applied: true });
+			if (rec.noItem && replay && PSRecentInteractions.get(sender) === recent &&
+				PSCanSend() && PSPeerInRoom(sender) && PSNow() - recent.at < 60000) {
+				PSDispatchTriggered(recent.ev, rec.pkgId);
+			}
 		} else {
 			reply("error", { reason: "install" });
 		}
@@ -3070,6 +3200,7 @@ function PSOnHidden(data) {
 	if (!Number.isInteger(sender) || sender <= 0) return false;
 	if (typeof Player !== "undefined" && Player && sender === Player.MemberNumber) return false;
 	PSPeerKnown.add(sender);
+	PSFallbackTargets.delete(sender);
 	PSLastIncoming.push({ at: PSNow(), sender: sender, k: String(pkt.k || "") });
 	if (PSLastIncoming.length > 100) PSLastIncoming.shift();
 	try {
@@ -3104,7 +3235,7 @@ function PSPkgPush(scriptId, target, cb, opts, done) {
 	const rid = PSUid("rid");
 	const denyKey = target + ":" + built.pkgId + ":" + built.hash;
 	if (PSDenied[denyKey]) { if (cb) cb({ ok: false, why: "denied" }); return { ok: false, error: "denied" }; }
-	const p = { rid: rid, target: target, cb: cb, done: done, timer: null, stage: "hello", built: built };
+	const p = { rid: rid, target: target, cb: cb, done: done, timer: null, stage: "hello", interaction: opts.interaction, built: built };
 	PSPending.set(rid, p);
 	p.timer = setTimeout(() => {
 		PSPending.delete(rid);
@@ -3223,7 +3354,7 @@ const PS_FIELD_ALIAS = {
 function PSEntriesOf(sc) {
 	if (!sc) return [];
 	if (Array.isArray(sc.entries) && sc.entries.length) return sc.entries;
-	return [{ id: "", name: "", startNodeId: null, triggers: Array.isArray(sc.triggers) ? sc.triggers : [] }];
+	return [{ ...(sc.graphVersion === 1 ? sc.graphEntry : {}), id: "", name: "", startNodeId: sc.graphVersion === 1 ? sc.graphEntry?.startNodeId || null : null, triggers: Array.isArray(sc.triggers) ? sc.triggers : [] }];
 }
 
 const PSTimeEntryInside = new Map();
@@ -3428,10 +3559,11 @@ function PSClassifyGagEvents(evs, before, after) {
 
  
  
-function PSDispatchTriggered(ev) {
+function PSDispatchTriggered(ev, onlyPkg) {
 	if (!PSStore.state || !ev) return 0;
 	let fired = 0;
 	for (const sc of PSStore.state.scripts.slice()) {
+		if (onlyPkg && sc.pkgId !== onlyPkg && (sc.pkgId || ev.type === "interact")) continue;
 		if (sc.enabled === false) continue;
 		
 		if (sc.kind === "item" && !sc.pkgId && (ev.type === "time" || ev.type === "item_prop")) continue;
@@ -3606,12 +3738,12 @@ function PSWatchCharacter(C) {
 		for (const key of Object.keys(next)) {
 			const a = next[key];
 			if (!a || (!a.pkg && a.o !== meNum) || prev[key]) continue;
-			PSDispatchTriggered({ type: "wear", char: num, data: { group: a.group, asset: a.asset, pkg: a.pkg } });
+			PSDispatchTriggered({ type: "wear", char: num, data: { group: a.group, asset: a.asset, pkg: a.pkg } }, a.pkg);
 		}
 		for (const key of Object.keys(prev)) {
 			const b = prev[key];
 			if (!b || (!b.pkg && b.o !== meNum) || next[key]) continue;
-			PSDispatchTriggered({ type: "remove", char: num, data: { group: b.group, asset: b.asset, pkg: b.pkg } });
+			PSDispatchTriggered({ type: "remove", char: num, data: { group: b.group, asset: b.asset, pkg: b.pkg } }, b.pkg);
 		}
 	}
 	if (!evs.length) return 0;
@@ -4849,10 +4981,10 @@ function PSNodeEdges(nodes) {
 }
 
  
-function PSNodeConnectionWouldCycle(nodes, fromId, toId) {
+function PSNodeConnectionWouldCycle(nodes, fromId, toId, explicit) {
 	if (!Array.isArray(nodes) || !fromId || !toId) return true;
 	if (fromId === toId) return true;
-	const edges = PSNodeEdges(nodes);
+	const edges = explicit ? new Map(nodes.map(n=>[n.id,PSGraphPorts(n).map(p=>p.id).filter(Boolean).concat(n.extraIds || [])])) : PSNodeEdges(nodes);
 	const seen = new Set([fromId]);
 	const stack = [toId];
 	while (stack.length) {
@@ -4903,7 +5035,7 @@ function PSNodeConnect(scriptId, nodeId, port, targetId) {
 	const node = sc.nodes.find((n) => n.id === nodeId);
 	const target = sc.nodes.find((n) => n.id === targetId);
 	if (!node || !target) return { ok: false, why: "bad" };
-	if (PSNodeConnectionWouldCycle(sc.nodes, nodeId, targetId)) {
+	if (PSNodeConnectionWouldCycle(sc.nodes, nodeId, targetId, sc.graphVersion === 1)) {
 		try { PSToast(PST("connectWouldLoop")); } catch (e) {   }
 		return { ok: false, why: "loop" };
 	}
@@ -5077,7 +5209,7 @@ function PSNodeConnectPrevious(scriptId, nodeId, targetId) {
 	const node = sc.nodes.find((n) => n.id === nodeId);
 	const target = sc.nodes.find((n) => n.id === targetId);
 	if (!node || !target || node.type === "judge" || target.type === "judge") return { ok: false, why: "bad" };
-	if (PSNodeConnectionWouldCycle(sc.nodes, targetId, nodeId)) {
+	if (PSNodeConnectionWouldCycle(sc.nodes, targetId, nodeId, sc.graphVersion === 1)) {
 		try { PSToast(PST("connectWouldLoop")); } catch (e) {   }
 		return { ok: false, why: "loop" };
 	}
@@ -5095,7 +5227,7 @@ function PSNodeDisconnectPrevious(scriptId, nodeId) {
 }
 
  
-function PSAddNodeAfter(scriptId, nodeId, opts) {
+function PSAddNodeAfter(scriptId, nodeId, opts, autoPlace = false) {
 	const sc = PSFindScript(scriptId);
 	if (!sc) return null;
 	const ref = sc.nodes.find((n) => n.id === nodeId);
@@ -5103,10 +5235,15 @@ function PSAddNodeAfter(scriptId, nodeId, opts) {
 	if (sc.nodes.length >= PS_MAX_NODES) { PSToast(PST("toastMaxNodes", PS_MAX_NODES)); return null; }
 	const n = PSAddNode(scriptId, opts, sc.nodes.indexOf(ref) + 1);
 	if (n) {
-		if (Number.isFinite(Number(ref.nx)) && Number.isFinite(Number(ref.ny))) {
-			PSUpdateNode(scriptId, n.id, { nx: Number(ref.nx), ny: Number(ref.ny) + 150 });
+		if (!autoPlace && Number.isFinite(ref.nx) && Number.isFinite(ref.ny)) {
+			n.nx = Number(ref.nx);
+			n.ny = Number(ref.ny) + 150;
 		}
-		if (ref.type !== "judge") PSUpdateNode(scriptId, ref.id, { nextId: n.id, stop: false });
+		if (ref.type !== "judge") {
+			n.nextId = ref.nextId || null;
+			n.stop = !!ref.stop;
+			Object.assign(ref, { nextId: n.id, stop: false });
+		}
 	}
 	return n;
 }
@@ -5692,12 +5829,57 @@ function PSSendNode(node) {
 }
 
  
+function PSPlayableNode(n) {
+	return n.enabled !== false && (["leave","judge","call","var"].includes(n.type) || !!PSNormalizeText(n.text));
+}
+
+function PSGraphPlan(sc, opts) {
+	const entries = PSEntriesOf(sc);
+	const en = opts.entryId ? entries.find(e => e.id === opts.entryId) : entries[0];
+	if (!en || !en.startNodeId) return null;
+	const byId = new Map(sc.nodes.map(n => [n.id,n]));
+	function resolve(id) {
+		const seen = new Set();
+		while (id && !seen.has(id)) {
+			seen.add(id);
+			const n = byId.get(id);
+			if (!n) return null;
+			if (PSPlayableNode(n)) return id;
+			id = n.type === "judge" ? null : n.nextId;
+		}
+		return null;
+	}
+	const root = resolve(en.startNodeId);
+	if (!root) return null;
+	const reachable = new Map(), pending = [root];
+	while (pending.length) {
+		const id = pending.pop();
+		if (reachable.has(id)) continue;
+		const n = PSDeepClone(byId.get(id));
+		PSGraphMapLinks(n, key => key === id ? null : resolve(key));
+		n.varTargetNode = byId.get(id).varTargetNode;
+		if (n.type === "judge" && !PSJudgePorts(n).some(p => p.kind === "yes")) n.yesId = n.noId = null;
+		reachable.set(id,n);
+		for (const p of PSGraphPorts(n)) if (p.id) pending.push(p.id);
+		for (const extra of n.extraIds) pending.push(extra);
+	}
+	const firstId = opts.firstId ? resolve(opts.firstId) : root;
+	if (!reachable.has(firstId)) return null;
+	return { firstId, nodes: sc.nodes.filter(n => reachable.has(n.id)).map(n => reachable.get(n.id)) };
+}
+
 function PSFire(scriptId, opts) {
 	opts = opts || {};
 	const s = PSFindScript(scriptId);
 	if (!s) return { ok: false, why: "noscript" };
 	if (s.enabled === false && !opts.manual) return { ok: false, why: "disabled" };
-	const enabledNodes = s.nodes.filter((n) => n.enabled !== false && (n.type === "leave" || n.type === "judge" || n.type === "call" || n.type === "var" || PSNormalizeText(n.text)));
+	const plan = s.graphVersion === 1 ? PSGraphPlan(s,opts) : null;
+	if (s.graphVersion === 1 && !plan) {
+		if (opts.manual) PSToast(PST("graphNoStart"));
+		return { ok:false, why:"empty" };
+	}
+	if (plan) opts = { ...opts, firstId:plan.firstId };
+	const enabledNodes = plan ? plan.nodes : s.nodes.filter(PSPlayableNode);
 	if (!enabledNodes.length) { PSToast(PST("toastEmptyNodes", s.name)); return { ok: false, why: "empty" }; }
 	if (!PSCanSend()) { PSToast(PST("toastNeedRoom")); return { ok: false, why: "noroom" }; }
 
@@ -5713,6 +5895,19 @@ function PSFire(scriptId, opts) {
 	const isRemoveEvent = !!(opts.event && opts.event.kind === "remove");
 	const isWearEvent = !!(opts.event && opts.event.kind === "wear");
 	const isRoomEvent = !!(opts.event && (opts.event.kind === "room" || opts.event.kind === "player"));
+	if (!opts.manual && !s.pkgId && s.kind === "item" && !s.itemNoItem && s.itemBind &&
+		opts.event && opts.event.kind === "interact" && !PSCharCarriesBind(Player, s.itemBind)) {
+		return { ok:false, why:"noitem" };
+	}
+	if (!opts.manual && !s.pkgId && s.kind === "item" && s.itemNoItem && s.itemBind) {
+		if (!opts.event || opts.event.kind !== "interact") return { ok:false, why:"notinteract" };
+		const b = s.itemBind;
+		if (!PSCharCarriesBind(Player, b)) return { ok:false, why:"noitem" };
+		if (targetNum !== Player.MemberNumber && !opts.relayLocal && !PSFallbackTargets.has(targetNum)) {
+			PSNoItemPushTo(targetNum, { items:[{ group:b.group, assetName:b.asset, craft:b.craft, by:b.by }] }, s.id, opts);
+			return { ok:false, why:"delegated" };
+		}
+	}
 	if (s.pkgId) {
 		const rec = PSPkgFind(s.pkgId);
 		if (rec && rec.state === "paused" && !isRemoveEvent && !isWearEvent && !isRoomEvent) return { ok: false, why: "paused" };
@@ -5725,7 +5920,7 @@ function PSFire(scriptId, opts) {
 				
 				const nums = [];
 				const d = (opts.event && opts.event.data) ? opts.event.data : {};
-				for (const v of [d.from, d.other, d.target]) { const n = Number(v); if (Number.isInteger(n) && n > 0 && nums.indexOf(n) < 0) nums.push(n); }
+				for (const v of [d.from, d.other, d.target, me && me.MemberNumber]) { const n = Number(v); if (Number.isInteger(n) && n > 0 && nums.indexOf(n) < 0) nums.push(n); }
 				const chars = (typeof ChatRoomCharacter !== "undefined" && Array.isArray(ChatRoomCharacter)) ? ChatRoomCharacter : [];
 				let held = false;
 				let holderNum = 0;
@@ -5738,7 +5933,7 @@ function PSFire(scriptId, opts) {
 				if (holderNum && holderNum !== Number(rec.owner)) {
 					const targetNum2 = Number(d.other || opts.targetNum);
 					const selfNum = (typeof Player !== "undefined" && Player) ? Number(Player.MemberNumber) : 0;
-					if (Number.isInteger(targetNum2) && targetNum2 > 0 && targetNum2 !== holderNum && targetNum2 !== selfNum && !PSFallbackTargets.has(targetNum2)) {
+					if (Number.isInteger(targetNum2) && targetNum2 > 0 && targetNum2 !== holderNum && targetNum2 !== selfNum && !opts.relayLocal && !PSFallbackTargets.has(targetNum2)) {
 						PSNoItemPushTo(targetNum2, rec, s.id, opts);
 						return { ok: false, why: "delegated" };
 					}
@@ -5780,7 +5975,7 @@ function PSFire(scriptId, opts) {
 	if (!opts.manual) PSCounterRecordScript(s.id);
 	opts.entryId = entryId;
 	
-	if (entryId) {
+	if (entryId && !plan) {
 		const enList = PSEntriesOf(s);
 		const starts = enList.map((e) => s.nodes.findIndex((n) => n.id === e.startNodeId)).filter((i) => i >= 0).sort((a, b) => a - b);
 		const meEn = enList.find((e) => e.id === entryId);
@@ -5889,7 +6084,7 @@ function PSRun(s, nodes, triggerNum, targetNum, opts) {
 		targetNum: (targetNum === undefined ? null : targetNum),
 		lastJudge: null,        
 		steps: 0,               
-		hasLinks: nodes.some((n) => !!n.nextId || (n.type === "judge" && (!!n.yesId || !!n.noId || !!n.varGtId || !!n.varLtId || !!n.varEqId))),   
+		explicitGraph: s.graphVersion === 1,
 		branchNodes: PSBranchNodeSet(nodes),   
 	};
 	
@@ -5932,6 +6127,7 @@ function PSNodeNext(A, cur) {
 		const t = A.nodes.find((n) => n.id === cur.nextId);
 		if (t) return t;
 	}
+	if (A.explicitGraph) return null;
 	
 	if (cur.stop) return null;
 	
@@ -5964,8 +6160,15 @@ function PSAdvanceRun(A) {
 	const cur = A.idx >= 0 ? A.nodes[A.idx] : null;
 	let next;
 	if (A.pendingId) { next = A.nodes.find((x) => x.id === A.pendingId) || null; A.pendingId = null; }
-	else next = cur ? PSNodeNext(A, cur) : (A.firstId ? (A.nodes.find((x) => x.id === A.firstId) || A.nodes[0]) : A.nodes[0]);
+	else next = cur ? PSNodeNext(A, cur) : (A.firstId ? A.nodes.find(x => x.id === A.firstId) : (A.explicitGraph ? null : A.nodes[0]));
 	if (!next) { PSFinishRun(A); return; }
+	
+	A.steps = (A.steps || 0) + 1;
+	if (A.steps > Math.max(200, A.nodes.length * 20)) {
+		PSErr("判定连接疑似成环，已中止演出");
+		PSAbortRun(A, false, "loop");
+		return;
+	}
 	A.lastNodeId = next.id;
 	PSItemResumeTrack(A, next.id);
 	if (A.rangeIds && A.rangeIds.indexOf(next.id) < 0) { PSFinishRun(A); return; }
@@ -5986,12 +6189,6 @@ function PSAdvanceRun(A) {
 		return;
 	}
 	
-	A.steps = (A.steps || 0) + 1;
-	if (A.steps > Math.max(200, A.nodes.length * 20)) {
-		PSErr("判定连接疑似成环，已中止演出");
-		PSAbortRun(A, false, "loop");
-		return;
-	}
 	A.idx = A.nodes.indexOf(next);
 	const waitMs = PSGateWaitMs(Math.max(0, (Number(next.delay) || 0) * 1000));
 	A.nextAt = PSNow() + waitMs;
@@ -6032,6 +6229,7 @@ function PSAdvance() {
 
 function PSFinishRun(A) {
 	if (!A) return;
+	if (A.extraPending) { A.mainFinished = true; return; }
 	A.done = true;
 	if (A.itemScript) PSItemResumeClear(A.scriptId);
 	if (!A.exitId) A.exitId = A.lastNodeId || null;
@@ -6053,8 +6251,12 @@ function PSFinishRun(A) {
 			if (PSRunOfScript(next.id)) return;   
 			const s = PSFindScript(next.id);
 			if (!s) return;
-			const nodes = s.nodes.filter((n) => n.enabled !== false && (n.type === "leave" || n.type === "judge" || n.type === "call" || n.type === "var" || PSNormalizeText(n.text)));
-			if (nodes.length) PSRun(s, nodes, next.triggerNum, next.targetNum, { entryId: next.entryId || "" });
+			const opts = { entryId: next.entryId || "" };
+			const plan = s.graphVersion === 1 ? PSGraphPlan(s,opts) : null;
+			if (s.graphVersion === 1 && !plan) return;
+			const nodes = plan ? plan.nodes : s.nodes.filter(PSPlayableNode);
+			if (plan) opts.firstId = plan.firstId;
+			if (nodes.length) PSRun(s, nodes, next.triggerNum, next.targetNum, opts);
 		}, 300);
 	}
 	PSUIRenderStatus();
@@ -6288,7 +6490,14 @@ function PSRunExtraChain(A, n, depth, seen) {
 		}
 		follow(nextId);
 	};
-	if (wait > 0) setTimeout(go, wait); else go();
+	if (!wait) return go();
+	A.extraPending = (A.extraPending || 0) + 1;
+	setTimeout(()=>{
+		try { go(); } finally {
+			A.extraPending--;
+			if (!A.extraPending && A.mainFinished && PSRuns.get(A.runKey) === A) PSFinishRun(A);
+		}
+	},wait);
 }
 
  
@@ -6300,7 +6509,7 @@ function PSCallExitsOf(scriptId) {
 	const byId = {};
 	for (const n of sc.nodes) byId[n.id] = n;
 	const seen = {};
-	const queue = [sc.nodes[0].id];
+	const queue = [sc.graphVersion === 1 ? PSEntriesOf(sc)[0]?.startNodeId : sc.nodes[0].id];
 	const exits = [];
 	while (queue.length) {
 		const id = queue.shift();
@@ -6317,7 +6526,11 @@ function PSCallExitsOf(scriptId) {
 			const arr = n[key];
 			if (Array.isArray(arr)) for (const b of arr) if (b && b.nodeId && byId[b.nodeId]) outs.push(b.nodeId);
 		}
-		if (n.stop || outs.length === 0) exits.push({ id: n.id, text: String(n.text || "").slice(0, 18), type: n.type });
+		if (sc.graphVersion === 1) {
+			outs.length = 0;
+			for (const p of PSGraphPorts(n)) if (p.id && byId[p.id]) outs.push(p.id);
+		}
+		if ((sc.graphVersion !== 1 && n.stop) || outs.length === 0) exits.push({ id: n.id, text: String(n.text || "").slice(0, 18), type: n.type });
 		for (const o of outs) queue.push(o);
 	}
 	return exits;
@@ -6419,6 +6632,7 @@ function PSAbortRun(A, silent, reason) {
  
  
 function PSAbortGoneTargetRuns() {
+	PSResetRelays(false);
 	if (!PSStore.state) return 0;
 	const list = (typeof ChatRoomCharacter !== "undefined" && Array.isArray(ChatRoomCharacter)) ? ChatRoomCharacter : [];
 	if (!list.length) return 0;
@@ -6868,6 +7082,7 @@ function PSActivityDispatch(content, sender, forceSelf) {
 		const res = next(args);
 		safe(() => {
 			
+			PSResetRelays(true);
 			if (PSRuns.size) PSAbortCore(PSLeaveNodeActive === true, "noroom");
 			if (PSQueue.length) PSQueue = [];
 		})();
@@ -6947,17 +7162,15 @@ function PSActivityDispatch(content, sender, forceSelf) {
 		safe(() => {
 			if (typeof Player !== "undefined" && Player &&
 				Number.isInteger(Player.MemberNumber) && Player.MemberNumber > 0) {
-				
-				let cloudState = null;
-				if (C && typeof C === "object" && typeof C[PSStore.cloudKey] === "string") {
-					try { cloudState = PSStore.normalize(PSStore.decode(C[PSStore.cloudKey])); }
-					catch (e) { cloudState = null; }
-				}
-				
-				
-				const wasBound = (PSStore.accountNum === Player.MemberNumber);
-				PSStore.ensureAccount(Player.MemberNumber, cloudState);
-				if (wasBound) {
+				if (!C || typeof C !== "object" || C.MemberNumber !== Player.MemberNumber ||
+					!C.ID || !C.Name || !C.AccountName) return;
+				const raw = C[PSStore.cloudKey];
+				const cloudState = typeof raw === "string" ? PSStore.readCloud(raw) : null;
+				const ready = raw === undefined || !!cloudState;
+				const wasBound = PSStore.accountNum === Player.MemberNumber && PSStore.cloudReady;
+				if (!ready) PSStore.cloudReady = false;
+				PSStore.ensureAccount(Player.MemberNumber, cloudState, ready);
+				if (wasBound && ready) {
 					const merged = PSStore.mergeBio(Player.MemberNumber);
 					if (merged > 0) {
 						PSStore.save();
@@ -6965,7 +7178,7 @@ function PSActivityDispatch(content, sender, forceSelf) {
 					}
 				}
 				if (PSUI.open) PSUIRenderAll();
-				PSToast(PST("toastDataLoaded", PSStore.state ? PSStore.state.scripts.length : 0));
+				PSToast(ready ? PST("toastDataLoaded", PSStore.state ? PSStore.state.scripts.length : 0) : PST("localDraft"));
 			}
 		})();
 		return res;
@@ -7037,7 +7250,7 @@ function PSActivityDispatch(content, sender, forceSelf) {
 	});
 
 	
-	PSHookWhen(mod, "ChatRoomSyncCharacter", 10, (args, next) => {
+	for (const sync of ["ChatRoomSyncCharacter", "ChatRoomSyncSingle", "ChatRoomSyncItem"]) PSHookWhen(mod, sync, 10, (args, next) => {
 		const res = next(args);
 		safe(() => { PSScheduleItemCheck(PS_ITEM_CHECK_DEBOUNCE_MS); })();
 		return res;
@@ -7129,7 +7342,7 @@ function PSActivityDispatch(content, sender, forceSelf) {
 		let target = null, other = null;
 		if (cIsPlayer && sNum === me && cNum === me) { target = "self"; other = me; }
 		else if (cIsPlayer && cNum === me && sNum !== null && sNum !== me) { target = "self"; other = sNum; }
-		else if (sIsPlayer && sNum === me && cIsPlayer && cNum !== null && cNum !== me) { target = "others"; other = cNum; }
+		else if (sIsPlayer && sNum === me && cNum > 0 && cNum !== me && (typeof C.IsOnline === "function" ? C.IsOnline() : cIsPlayer)) { target = "others"; other = cNum; }
 		if (!target) return;
 		if (target === "self" && S && typeof S.IsNpc === "function" && S.IsNpc()) return;
 		const key = String(sNum) + ":" + String(cNum) + ":" + group + ":" + actName;
@@ -7138,7 +7351,9 @@ function PSActivityDispatch(content, sender, forceSelf) {
 		PSInteractLastAt[key] = now;
 		PSLog("互动事件：", group, actName, "target=" + target, "other=" + other);
 		PSCounterRecordInteract(group, actName);
-		PSDispatchTriggered({ type: "interact", char: (target === "self" ? other : me), data: { action: actName, group: group, from: (target === "self" ? other : me), target: target, other: other } });
+		const ev = { type: "interact", char: (target === "self" ? other : me), data: { action: actName, group: group, from: (target === "self" ? other : me), target: target, other: other } };
+		if (other !== me) PSRecentInteractions.set(other, { ev, at: now });
+		PSDispatchTriggered(ev);
 		if (target === "self" && other !== me) {
 			for (const sc of PSStore.state.scripts) {
 				if (sc.enabled === false || !sc.interactTrigger) continue;
@@ -7563,6 +7778,29 @@ varScopeGlobal: "全局变量",
 		viewList: "列表",
 viewCanvas: "画布",
 autoLayout: "自动排列",
+graphParallel: "并行",
+graphHorizontal: "横向",
+graphVertical: "纵向",
+graphConvert: "转为画布",
+graphConfirm: "将原有顺序转为可见连线。转换后仅使用画布，断线即停止，无法切回列表。",
+graphNoStart: "入口未连接到可执行节点",
+graphExit: "出口",
+graphOther: "其他",
+graphStart: "开始",
+graphTriggers: "{0} 项触发",
+graphFit: "适应",
+graphLocate: "定位",
+graphIn: "放大",
+graphOut: "缩小",
+graphReset: "实际大小",
+graphCopy: "复制",
+graphSelected: "选中 {0}",
+graphEmpty: "等待输入…",
+graphFocus: "专注",
+graphExit: "退出专注",
+graphLeft: "剧本栏",
+graphRight: "属性栏",
+graphHelp: "双击空白或将端口拖到空白处添加节点 · 点击连线断开 · 拖动画布平移 · 滚轮缩放 · Shift 框选 · Ctrl+D 复制 · Delete 删除 · F 适应",
 		extraLinksTitle: "附加连线（执行到本节点时顺带执行）",
 extraLinksEmpty: "这个剧本没有别的节点可连。",
 		undo: "撤销",
@@ -7630,7 +7868,7 @@ varPlaceholderTitle: "变量占位符",
 varPlaceholderHint: "演出时替换为该变量的当前数值。",
 varPlaceholderRow: "占位符 {var.{0}} 取值自",
 varPlaceholderNone: "（选择变量）",
-		judgeConnectByPorts: "分支连接请在画布上拖动底部的端口。",
+		judgeConnectByPorts: "分支连接请在画布上拖动右侧的端口。",
 		trigOrgasm: "高潮触发",
 trigOrgasmRuined: "拒绝高潮触发",
 trigInteract: "互动触发(BC原版动作/插件自带动作)",
@@ -7745,13 +7983,13 @@ trigValueAny: "（空=任意）",
 		timeRuleText: "替换台词",
 		timeRuleTextPh: "时间判定的备选演出句",
 		timeRuleAdd: "添加时间段",
-		insAfter: "在下方插入",
-		insBefore: "在上方插入",
+		insAfter: "在后面插入",
+		insBefore: "在前面插入",
 		moveUp: "上移",
 		moveDown: "下移",
 		delNode: "删除",
 		delNodeConfirm: "确认删除",
-		nodeHint: "点流程里的节点卡片编辑台词；没有台词时点「在下方插入」添加。",
+		nodeHint: "点流程里的节点卡片编辑台词；没有台词时点「在后面插入」添加。",
 		triggerLabel: "触发",
 		delayNow: "立刻",
 		delayChip: "{0}秒",
@@ -7859,6 +8097,8 @@ askReject: "拒绝（终止演出）",
 		toastScriptAdded: "已新建剧本",
 		toastScriptDeleted: "剧本已删除",
 		toastDup: "已复制剧本",
+		exportDraft: "导出本机草稿",
+		localDraft: "未读取账号主存档，云端与 BIO 同步已暂停。修改仅存本机草稿，请先导出，再于登录前加载插件。",
 		toastDataLoaded: "已加载账号剧本数据（{0} 个剧本）",
 	},
 	en: {
@@ -8193,6 +8433,29 @@ varScopeGlobal: "Global",
 		viewList: "List",
 viewCanvas: "Canvas",
 autoLayout: "Auto layout",
+graphParallel: "Parallel",
+graphHorizontal: "Horizontal",
+graphVertical: "Vertical",
+graphConvert: "Convert to canvas",
+graphConfirm: "Convert the sequence to visible links. This permanently replaces list mode. Disconnected paths stop.",
+graphNoStart: "No playable node connected to the entry",
+graphExit: "Exit",
+graphOther: "Other",
+graphStart: "Start",
+graphTriggers: "{0} triggers",
+graphFit: "Fit",
+graphLocate: "Locate",
+graphIn: "Zoom in",
+graphOut: "Zoom out",
+graphReset: "Actual size",
+graphCopy: "Duplicate",
+graphSelected: "{0} selected",
+graphEmpty: "Enter text…",
+graphFocus: "Focus",
+graphExit: "Restore",
+graphLeft: "Scripts",
+graphRight: "Inspector",
+graphHelp: "Double-click or drag a port to empty space to add a node · Click a wire to remove it · Drag to pan · Wheel to zoom · Shift-drag to select · Ctrl+D duplicate · Delete remove · F fit",
 		extraLinksTitle: "Extra links (run along with this node)",
 extraLinksEmpty: "No other nodes to link.",
 		undo: "Undo",
@@ -8259,7 +8522,7 @@ varPlaceholderTitle: "Variable placeholders",
 varPlaceholderHint: "Replaced with the current value of the variable at playback.",
 varPlaceholderRow: "Placeholder {var.{0}} reads",
 varPlaceholderNone: "(pick a variable)",
-		judgeConnectByPorts: "Connect branches by dragging the bottom ports on the canvas.",
+		judgeConnectByPorts: "Connect branches by dragging the right-side ports on the canvas.",
 		trigOrgasm: "Orgasm",
 trigOrgasmRuined: "Ruined orgasm",
 trigInteract: "Interaction",
@@ -8374,13 +8637,13 @@ trigValueAny: "(empty = any)",
 		timeRuleText: "Replacement text",
 		timeRuleTextPh: "Alternative line for this time slot",
 		timeRuleAdd: "Add time range",
-		insAfter: "Insert below",
-		insBefore: "Insert above",
+		insAfter: "Insert after",
+		insBefore: "Insert before",
 		moveUp: "Move up",
 		moveDown: "Move down",
 		delNode: "Delete",
 		delNodeConfirm: "Confirm delete",
-		nodeHint: "Click a node card in the flow to edit its line. If empty, use Insert below.",
+		nodeHint: "Click a node card in the flow to edit its line. If empty, use Insert after.",
 		triggerLabel: "Trigger",
 		delayNow: "now",
 		delayChip: "{0}s",
@@ -8488,6 +8751,8 @@ askReject: "Reject (stop the show)",
 		toastScriptAdded: "Script created",
 		toastScriptDeleted: "Script deleted",
 		toastDup: "Script duplicated",
+		exportDraft: "Export local draft",
+		localDraft: "Account save unavailable. Cloud and BIO sync paused. Export local drafts before loading the plugin prior to login.",
 		toastDataLoaded: "Account data loaded ({0} scripts)",
 	},
 };
@@ -8532,7 +8797,7 @@ const PSUI = {
 	warnWin: null, warnTitleEl: null, warnBodyEl: null,
 	dot: null,
 	toastEl: null, toastTimer: null,
-	win: { x: null, y: null, w: 1000, h: 640, minimized: false, editorW: 340 },
+	win: { x: null, y: null, w: 1380, h: 810, minimized: false, editorW: 340 },
 	dotPos: null,
 	folderOpen: {},       
 	menuEl: null, menuDocHandler: null,
@@ -8817,7 +9082,7 @@ function PSUIRoot() {
 
 	 
 	const bar = PSEl("div", {
-		display: "flex", flexWrap: "wrap", gap: "8px", alignItems: "center",
+		display: "flex", flexWrap: "nowrap", overflowX:"auto", whiteSpace:"nowrap", gap: "8px", alignItems: "center",
 		padding: "8px 12px", background: "#20243a", borderBottom: "1px solid " + PS_BORDER,
 	});
 	PSUI.langBtnEl = PSBigBtn(PST("langBtn"), PSUILangToggle);
@@ -8836,6 +9101,12 @@ function PSUIRoot() {
 	bar.appendChild(PSUI.btnStop);
 	bar.appendChild(PSUI.btnExport);
 	bar.appendChild(PSUI.btnImport);
+	PSUI.btnDraft = PSBigBtn(PST("exportDraft"), () => {
+		const draft = PSStore.readCloud(PSStorage.get(PSStore.baseKey() + ":draft"));
+		if (!draft) return PSToast(PST("toastExportFail"));
+		PSUIExportDeliver(JSON.stringify({ app: "PlayScript", v: 1, scripts: draft.scripts, folders: draft.folders }), "PlayScript-draft-" + PSStore.accountNum + ".txt");
+	});
+	bar.appendChild(PSUI.btnDraft);
 	bar.appendChild(clearBtn);
 	bar.appendChild(PSUI.langBtnEl);
 	
@@ -8896,7 +9167,7 @@ function PSUIRoot() {
 		ev.stopPropagation && ev.stopPropagation();
 		const sx = ev.clientX, sw = PSUI.win.editorW;
 		const move = (e) => {
-			const w = PSClamp(sw + (sx - e.clientX), 300, 900);
+			const w = PSClamp(sw + (sx - e.clientX), 270, Math.min(900,PSUI.win.w-350-(PSUI.listEl.style.display==="none"?0:241)));
 			PSUI.win.editorW = w;
 			PSStyle(PSUI.editorEl, { width: w + "px", minWidth: w + "px" });
 		};
@@ -8908,6 +9179,7 @@ function PSUIRoot() {
 		document.addEventListener("mousemove", move);
 		document.addEventListener("mouseup", up);
 	});
+	PSUI.editHandle = editHandle;
 	body.appendChild(editHandle);
 	body.appendChild(PSUI.editorEl);
 	PSUI.bodyEl = body;
@@ -8929,6 +9201,7 @@ function PSUIRoot() {
 			PSUI.win.w = PSClamp(PSUI.resize.ow + e.clientX - PSUI.resize.sx, PS_MIN_WIN_W, Math.max(PS_MIN_WIN_W, (window.innerWidth || 1000) - 8));
 			PSUI.win.h = PSClamp(PSUI.resize.oh + e.clientY - PSUI.resize.sy, PS_MIN_WIN_H, Math.max(PS_MIN_WIN_H, (window.innerHeight || 700) - 8));
 			PSStyle(el, { width: PSUI.win.w + "px", height: PSUI.win.h + "px" });
+			PSGraphPanels();
 		};
 		const up = () => {
 			document.removeEventListener("mousemove", move);
@@ -8958,13 +9231,26 @@ function PSUIRoot() {
 		PSUI.keyBound = true;
 		document.addEventListener("keydown", (e) => {
 			if (e.key === "Escape") {
-				if (PSUI.interactActOpen) PSInteractActClose();
+				if (e.isComposing || e.defaultPrevented) return;
+				const dialog = [
+					[PSUI.menuEl, PSUIMenuClose], [PSUI.confirmWin, PSUIConfirmClose],
+					[PSUI.textWin, PSUITextDialogClose], [PSUI.folderPickWin, PSUIFolderPickClose],
+					[PSUI.scriptPickWin, PSUIScriptPickClose], [PSUI.cloudDetailWin, PSUICloudDetailWinClose],
+					[PSUI.cloudWin, PSUICloudWinClose], [PSUI.warnWin, PSUIWarnWinClose],
+					[PSUI.recvWin, PSUIRecvWinClose], [PSUI.connectWin, PSUIConnectWinClose],
+				].find(([win]) => win && win.style.display !== "none");
+				if (dialog) dialog[1]();
+				else if (PSUI.open && PSUI.importEl && PSUI.importEl.style.display === "flex") PSUIImportToggle();
+				else if (PSUI.interactActOpen) PSInteractActClose();
 				else if (PSUI.interactOpen) PSInteractWinClose();
 				else if (PSUI.outfitOpen) PSUIOutfitWinClose();
 				else if (PSUI.actOpen) PSUIActWinClose();
 				else if (PSUI.open) PlayScriptClose();
+				else return;
+				e.preventDefault();
+				e.stopImmediatePropagation();
 			}
-		});
+		}, true);
 	}
 
 	document.body.appendChild(el);
@@ -9367,7 +9653,7 @@ function PSEntryAdd(sc) {
 		
 		list.push({
 			id: PSUid("e"), name: PST("entryName", 1),
-			startNodeId: (sc.nodes[0] && sc.nodes[0].id) ? sc.nodes[0].id : null,
+			...(sc.graphVersion === 1 ? sc.graphEntry : {startNodeId:sc.nodes[0]?.id || null}),
 			triggers: Array.isArray(sc.triggers) ? sc.triggers.slice() : [],
 		});
 	}
@@ -10233,7 +10519,7 @@ function PSJudgePorts(n) {
 	const outs = [];
 	if (jb && jb.list.length) {
 		jb.list.forEach((b, bi) => outs.push({ kind: "jbr:" + bi, label: PSJudgeBranchLabel(n, b), color: "#7ee0c8", id: b && b.nodeId }));
-		if (n.judgeType === "player" && n.elseId) outs.push({ kind: "else", label: PST("portElse"), color: "#f0b3ff", id: n.elseId });
+		if (n.judgeType === "player" || n.elseId) outs.push({ kind: "else", label: PST("portElse"), color: "#f0b3ff", id: n.elseId });
 		if (n.judgeType === "lottery") outs.push({ kind: "lotteryEmpty", label: PST("lotteryEmptyLabel"), color: "#f0b3ff", id: n.lotteryEmptyId });
 		return outs;
 	}
@@ -10252,12 +10538,6 @@ function PSJudgePorts(n) {
 	outs.push({ kind: "no", label: PST("portNo"), color: "#f08080", id: n.noId });
 	outs.push({ kind: "else", label: PST("portElse"), color: "#f0b3ff", id: n.elseId });
 	return outs;
-}
-
-function PSJudgePortOffset(count, i) {
-	if (count <= 1) return 0;
-	const span = Math.min(220, 90 * (count - 1));
-	return Math.round(-span / 2 + (span / (count - 1)) * i);
 }
 
 function PSJudgeBranchLabel(n, b) {
@@ -10322,152 +10602,239 @@ function PSUIOutgoingLine(sc, n, port) {
 	return el;
 }
 
- 
-
- 
-
-const PS_CARD_W = 200;
-const PS_CARD_H = 56;
-const PS_ENTRY_W = 150;
-const PS_ENTRY_H = 50;
-
-function PSUINodeXY(n, idx) {
-	if (n.nx !== null && n.nx !== undefined && n.ny !== null && n.ny !== undefined && Number.isFinite(Number(n.nx)) && Number.isFinite(Number(n.ny))) return { x: Number(n.nx), y: Number(n.ny) };
-	return { x: 300, y: 60 + idx * 150 };
+const PSGraphViews = new WeakMap();
+const PS_GRAPH_W = 212;
+function PSGraphView(sc) {
+	if (!PSGraphViews.has(sc)) PSGraphViews.set(sc, { x: 0, y: 0, z: 1, fit: true, selected: new Set() });
+	return PSGraphViews.get(sc);
 }
 
-function PSUIEntryXY(en, idx, sc) {
-	if (en.ex !== null && en.ex !== undefined && en.ey !== null && en.ey !== undefined && Number.isFinite(Number(en.ex)) && Number.isFinite(Number(en.ey))) return { x: Number(en.ex), y: Number(en.ey) };
-	const st = (sc && en.startNodeId) ? sc.nodes.find((n) => n.id === en.startNodeId) : null;
-	if (st && Number.isFinite(Number(st.nx))) return { x: Number(st.nx), y: Math.max(10, Number(st.ny) - 130) };
-	return { x: 300, y: 60 + idx * 150 };
+function PSGraphPorts(n) {
+	const ports = n.type === "judge" ? PSJudgePorts(n) : [{ kind: "out", id: n.nextId, label: PST("portOut"), color: "#71bcff" }];
+	if (n.type === "call" && n.callMode === "wait") {
+		(n.callBranches || []).forEach((b,i)=>ports.push({kind:"exit:"+i,label:PST("graphExit")+" "+(i+1),id:b?.nextId,color:"#7ee0c8"}));
+		ports.push({kind:"fallback",label:PST("graphOther"),id:n.callFallbackId,color:"#f0b3ff"});
+	}
+	return ports.concat({ kind: "extra", label: PST("graphParallel"), color: "#b398ff" });
+}
+
+function PSGraphVertical() { return PSStorage.get("PlayScriptGraphDirection") === "vertical"; }
+function PSGraphSetPos(sc,a,vertical) {
+	const target = a.n || (a.en.id ? a.en : sc.graphEntry);
+	if (target) Object.assign(target,vertical ? {verticalX:a.x,verticalY:a.y} : a.n ? {nx:a.x,ny:a.y} : {ex:a.x,ey:a.y});
+}
+function PSGraphLayout(sc, reset, vertical = PSGraphVertical()) {
+	const nodes = new Map(), entries = [], links = [];
+	sc.nodes.forEach((n, i) => {
+		const ports = PSGraphPorts(n);
+		nodes.set(n.id, { n, i, ports, w: vertical ? Math.max(PS_GRAPH_W,ports.length*66) : PS_GRAPH_W, h: vertical ? 116 : 84 + 22 * ports.length, depth: 0, parents: [], kids: [] });
+	});
+	const add = (a, b, port, index) => {
+		if (!b || a === b) return;
+		links.push({ a, b, port, index });
+		if (a.n && !a.kids.includes(b)) {
+			a.kids.push(b);
+			b.parents.push(a);
+		}
+	};
+	for (const a of nodes.values()) {
+		a.ports.forEach((p, i) => {
+			if (p.kind === "extra") {
+				for (const id of a.n.extraIds || []) add(a, nodes.get(id), p, i);
+			} else add(a, nodes.get(p.id), p, i);
+		});
+	}
+	
+	const pending = new Set(nodes.values()), order = [];
+	while (pending.size) {
+		let next;
+		for (const item of pending) {
+			if (item.parents.every(p => !pending.has(p))) { next = item; break; }
+		}
+		if (!next) next = pending.values().next().value;
+		pending.delete(next);
+		order.push(next);
+		for (const child of next.kids) if (pending.has(child)) child.depth = Math.max(child.depth, next.depth + 1);
+	}
+	const cols = [];
+	for (const a of order) (cols[a.depth] || (cols[a.depth] = [])).push(a);
+	const size = a => vertical ? a.w : a.h;
+	const middle = a => (vertical ? a.x : a.y) + size(a) / 2;
+	const mean = xs => xs.reduce((s, x) => s + x, 0) / xs.length;
+	const tallest = Math.max(0, ...cols.map(col => col.reduce((s, a) => s + size(a) + 44, -44)));
+	const taken = [];
+	function position(a, x, y, px, py) {
+		if (vertical) { const src = a.n || a.en; px = src.verticalX; py = src.verticalY; }
+		a.fixed = !reset && Number.isFinite(px) && Number.isFinite(py);
+		a.x = a.fixed ? px : Math.round(x);
+		a.y = a.fixed ? py : Math.round(y);
+		if (a.fixed) taken.push(a);
+	}
+	for (const col of cols) {
+		for (const a of col) {
+			const parents = a.parents.filter(p => p.depth < a.depth);
+			a.rank = parents.length ? mean(parents.map(p => middle(p) + p.kids.indexOf(a) * 12)) : a.i;
+		}
+		col.sort((a,b) => a.rank - b.rank);
+		let y = 40 + (tallest - col.reduce((sum, a) => sum + size(a) + 44, -44)) / 2;
+		for (const a of col) {
+			if (vertical) position(a,y,162+a.depth*202);
+			else position(a, 264 + a.depth * 314, y, a.n.nx, a.n.ny);
+			y += size(a) + 44;
+		}
+	}
+	function reserve(a) {
+		if (a.fixed) return;
+		let other;
+		while ((other = taken.find(b => a.x < b.x + b.w + 16 && a.x + a.w + 16 > b.x && a.y < b.y + b.h + 16 && a.y + a.h + 16 > b.y))) {
+			if (vertical) a.x = other.x + other.w + 44;
+			else a.y = other.y + other.h + 44;
+		}
+		taken.push(a);
+	}
+	for (const a of order) {
+		if (!a.fixed && a.parents.length === 1 && a.parents[0].fixed) {
+			const p = a.parents[0];
+			const offset = p.kids.indexOf(a) - (p.kids.length - 1) / 2;
+			a.x = vertical ? middle(p)-a.w/2+offset*(a.w+44) : p.x+314;
+			a.y = vertical ? p.y+202 : p.y+offset*172;
+		}
+		reserve(a);
+	}
+	PSEntriesOf(sc).forEach((en, i) => {
+		const target = nodes.get(en.startNodeId);
+		const port = { kind: "entry", color: "#54dbb7", label: PST("graphStart") };
+		const a = { en, i, w: 166, h: vertical ? 96 : 84, ports: [port] };
+		if (vertical) position(a,target ? middle(target)-83 : 12+i*210,target ? target.y-150 : 12);
+		else position(a, target ? target.x - 252 : 12, target ? middle(target) - 42 : 40 + i * 122, en.ex, en.ey);
+		entries.push(a);
+		add(a, target, port, 0);
+	});
+	entries.forEach(reserve);
+	return { vertical, nodes, entries, links, all: [...entries, ...nodes.values()] };
+}
+
+function PSPlaceMissingNodes(sc) {
+	const pos = new Map();
+	if (sc) for (const [id, a] of PSGraphLayout(sc).nodes) pos.set(id, { x: a.x, y: a.y });
+	return pos;
 }
 
 function PSUIAutoLayout() {
 	const sc = PSFindScript(PSUI.selScriptId);
 	if (!sc) return;
-	const nodes = sc.nodes;
-	const byId = new Map(nodes.map((n) => [n.id, n]));
-	 
-	const targetsOf = (n) => {
-		const out = [];
-		const add = (id) => { if (id && byId.has(id) && id !== n.id && out.indexOf(id) < 0) out.push(id); };
-		add(n.nextId); add(n.yesId); add(n.noId); add(n.elseId);
-		add(n.varGtId); add(n.varLtId); add(n.varEqId); add(n.lotteryEmptyId);
-		for (const id of (Array.isArray(n.extraIds) ? n.extraIds : [])) add(id);
-		for (const arr of [n.playerBranches, n.relationBranches, n.roomBranches, n.countBranches, n.lotteryBalls]) {
-			if (!Array.isArray(arr)) continue;
-			for (const b of arr) if (b && b.nodeId) add(b.nodeId);
-		}
-		return out;
-	};
-	const sidesOf = (n) => targetsOf(n).filter((id) => id !== n.nextId);
-	const COL = 300, ROWH = 150, STARTX = 300, STARTY = 60;
-	const placed = new Set();
-	let maxY = STARTY;
-	 
-	const place = (id, x, y) => {
-		if (!byId.has(id) || placed.has(id)) return;
-		placed.add(id);
-		const n = byId.get(id);
-		n.nx = x;
-		n.ny = y;
-		maxY = Math.max(maxY, y);
-		const sides = sidesOf(n);
-		for (let i = 0; i < sides.length; i++) place(sides[i], x + COL * (i + 1), y);
-		if (n.nextId) place(n.nextId, x, y + ROWH);
-	};
-	
-	const starts = [];
-	for (const e of (sc.entries || [])) if (e && e.startNodeId && byId.has(e.startNodeId) && starts.indexOf(e.startNodeId) < 0) starts.push(e.startNodeId);
-	const hasIn = new Set();
-	for (const n of nodes) for (const t of targetsOf(n)) hasIn.add(t);
-	for (const n of nodes) if (!hasIn.has(n.id) && starts.indexOf(n.id) < 0) starts.push(n.id);
-	for (const n of nodes) if (starts.indexOf(n.id) < 0) starts.push(n.id);
-	starts.forEach((id, i) => place(id, STARTX + i * COL, STARTY));
-	for (const n of nodes) if (!placed.has(n.id)) { maxY += ROWH; place(n.id, STARTX, maxY); }
-	
-	(sc.entries || []).forEach((e) => {
-		const st = e.startNodeId ? byId.get(e.startNodeId) : null;
-		if (st && Number.isFinite(st.nx)) { e.ex = st.nx; e.ey = Math.max(10, st.ny - 130); }
-	});
+	PSUIHistoryPush(sc);
+	const graph = PSGraphLayout(sc,true);
+	for (const a of graph.all) PSGraphSetPos(sc,a,graph.vertical);
+	PSGraphView(sc).fit = true;
 	PSStore.requestSave();
 }
 
-function PSUIWire(inner, x1, y1, x2, y2, color, dashed, title, onClick) {
-	const dx = x2 - x1;
-	const dy = y2 - y1;
-	const len = Math.max(1, Math.sqrt(dx * dx + dy * dy));
-	const ang = Math.atan2(dy, dx) * 180 / Math.PI;
-	const line = PSEl("div", {
-		position: "absolute", left: x1 + "px", top: y1 + "px", width: len + "px", height: "3px",
-		background: color, transformOrigin: "0 0", transform: "rotate(" + ang + "deg)",
-		opacity: dashed ? "0.55" : "0.9", cursor: onClick ? "pointer" : "default", zIndex: "1",
-	});
-	if (dashed) line.style.backgroundImage = "linear-gradient(90deg, " + color + " 50%, transparent 50%)";
-	if (title) line.title = title;
-	if (onClick) line.addEventListener("click", onClick);
-	inner.appendChild(line);
-	return line;
+const PSGraphRefs = ["nextId","yesId","noId","elseId","varGtId","varLtId","varEqId","lotteryEmptyId","callFallbackId","varTargetNode"];
+function PSGraphMapLinks(node, map) {
+	for (const key of PSGraphRefs) if (node[key]) node[key] = map(node[key]);
+	node.extraIds = (node.extraIds || []).map(map).filter(Boolean);
+	for (const key of ["diceBranches","playerBranches","relationBranches","roomBranches","countBranches","lotteryBalls"]) {
+		for (const branch of node[key] || []) if (branch && branch.nodeId) branch.nodeId = map(branch.nodeId);
+	}
+	for (const branch of node.callBranches || []) if (branch && branch.nextId) branch.nextId = map(branch.nextId);
 }
 
- 
+function PSGraphEdit(sc, graph, selected, copy) {
+	const group = Array.from(graph.nodes.values()).filter(a => selected.has(a.n.id));
+	if (!group.length) return;
+	if (copy && sc.nodes.length + group.length > PS_MAX_NODES) return PSToast(PST("toastMaxNodes", PS_MAX_NODES));
+	PSUIHistoryPush(sc);
+	const view = PSGraphView(sc);
+	view.selected = new Set();
+	PSUI.selTrigger = false;
+	PSUI.selNodeId = null;
+	if (copy) {
+		const ids = new Map(group.map(a => [a.n.id, PSUid("n")]));
+		const dy = Math.max(...graph.all.map(a => a.y + a.h)) + 44 - Math.min(...group.map(a => a.y));
+		for (const a of group) {
+			const n = JSON.parse(JSON.stringify(a.n));
+			n.id = ids.get(a.n.id);
+			delete n.nx; delete n.ny; delete n.verticalX; delete n.verticalY;
+			PSGraphSetPos(sc,{n,x:a.x,y:a.y+dy},graph.vertical);
+			PSGraphMapLinks(n, id => ids.get(id) || null);
+			sc.nodes.push(n);
+			view.selected.add(n.id);
+		}
+		PSUI.selNodeId = view.selected.values().next().value;
+		view.locate = true;
+	} else {
+		sc.nodes = sc.nodes.filter(n => !selected.has(n.id));
+		for (const n of sc.nodes) PSGraphMapLinks(n, id => selected.has(id) ? null : id);
+		PSScanScriptLinks(sc);
+	}
+	PSStore.requestSave();
+	PSUIRenderAll();
+}
+
+const PSHistories = new WeakMap();
 function PSHistoryTouch(sc, key) {
-	if (!sc || typeof PSUI === "undefined" || !PSUI) return;
-	PSUI.undoStack = PSUI.undoStack || [];
-	PSUI.redoStack = PSUI.redoStack || [];
+	if (!sc) return;
+	const h = PSHistories.get(sc);
+	if (h && h.batch) return;
 	const now = Date.now();
-	if (PSUI.lastHist && PSUI.lastHist.key === key && now - PSUI.lastHist.at < 800) {
-		PSUI.lastHist.at = now;
+	if (h && h.key === key && now - h.at < 800) {
+		h.at = now;
 		return;
 	}
-	PSUI.undoStack.push(JSON.stringify({ nodes: sc.nodes, entries: sc.entries || [] }));
-	if (PSUI.undoStack.length > 50) PSUI.undoStack.shift();
-	PSUI.redoStack.length = 0;
-	PSUI.lastHist = { key: key, at: now };
+	PSUIHistoryPush(sc);
+	Object.assign(PSHistories.get(sc), { key, at: now });
 }
 
 function PSUIHistoryPush(sc) {
-	if (!sc) return;
-	PSUI.undoStack = PSUI.undoStack || [];
-	PSUI.redoStack = PSUI.redoStack || [];
-	PSUI.undoStack.push(JSON.stringify({ nodes: sc.nodes, entries: sc.entries || [] }));
-	if (PSUI.undoStack.length > 50) PSUI.undoStack.shift();
-	PSUI.redoStack.length = 0;
+	if (!sc || PSHistories.get(sc)?.batch) return;
+	if (!PSHistories.has(sc)) PSHistories.set(sc, { undo: [], redo: [] });
+	const h = PSHistories.get(sc);
+	h.undo.push(JSON.stringify({ nodes: sc.nodes, entries: sc.entries || [], graphEntry: sc.graphEntry }));
+	if (h.undo.length > 50) h.undo.shift();
+	h.redo.length = 0;
+	h.key = null;
 }
 
 function PSUIHistoryStep(sc, redo) {
-	const from = redo ? PSUI.redoStack : PSUI.undoStack;
-	const to = redo ? PSUI.undoStack : PSUI.redoStack;
-	if (!sc || !from || !from.length) return false;
-	to.push(JSON.stringify({ nodes: sc.nodes, entries: sc.entries || [] }));
+	const h = PSHistories.get(sc);
+	if (!h) return false;
+	const from = redo ? h.redo : h.undo;
+	const to = redo ? h.undo : h.redo;
+	if (!from.length) return false;
+	h.key = null;
+	to.push(JSON.stringify({ nodes: sc.nodes, entries: sc.entries || [], graphEntry: sc.graphEntry }));
 	const snap = JSON.parse(from.pop());
 	sc.nodes = snap.nodes;
 	sc.entries = snap.entries;
+	sc.graphEntry = snap.graphEntry;
 	PSStore.requestSave();
 	return true;
 }
 
- 
-function PSUIFindCard(ev) {
-	let el = ev && ev.target;
-	while (el && el.getAttribute) {
-		const nid = el.getAttribute("data-node-id");
-		if (nid) return { type: "node", id: nid };
-		const eid = el.getAttribute("data-entry-id");
-		if (eid !== null && eid !== undefined && el.getAttribute("data-entry-id") !== "") return { type: "entry", id: eid };
-		el = el.parentElement;
+function PSGraphBranch(sc,kind,fromId,id) {
+	if (kind === "entry") {
+		const entry = fromId === "@default" ? sc.graphEntry : sc.entries.find(e=>e.id===fromId);
+		if (!entry) return false;
+		PSUIHistoryPush(sc);
+		entry.startNodeId = id;
+		PSStore.requestSave();
+		return true;
 	}
-	return null;
+	if (kind === "fallback") PSUpdateNode(sc.id,fromId,{callFallbackId:id});
+	else {
+		const branches = sc.nodes.find(n=>n.id===fromId)?.callBranches;
+		const index = Number(kind.slice(5));
+		if (!branches?.[index]) return false;
+		PSUpdateNode(sc.id,fromId,{callBranches:branches.map((b,i)=>i===index?{...b,nextId:id}:b)});
+	}
+	return true;
 }
 
 function PSUIConnect(sc, kind, fromId, toId) {
 	if (!sc || !fromId || !toId || fromId === toId) return false;
-	if (kind === "entry") {
-		const list = (sc.entries || []).map((e) => (e.id === fromId ? Object.assign({}, e, { startNodeId: toId }) : e));
-		PSUpdateScript(sc.id, { entries: list });
-		return true;
-	}
+	if (PSHistories.has(sc)) PSHistories.get(sc).key = null;
+	if (kind === "entry" || kind === "fallback" || kind.startsWith("exit:")) return PSGraphBranch(sc,kind,fromId,toId);
 	if (kind === "extra") {
 		const n = sc.nodes.find((x) => x.id === fromId);
 		if (!n) return false;
@@ -10495,11 +10862,14 @@ function PSUIConnect(sc, kind, fromId, toId) {
 	if (!field) return false;
 	const patch = {};
 	patch[field] = toId;
+	if (kind === "out") patch.stop = false;
 	PSUpdateNode(sc.id, fromId, patch);
 	return true;
 }
 
 function PSUIDisconnect(sc, kind, fromId, extraId) {
+	if (sc && (kind === "entry" || kind === "fallback" || kind.startsWith("exit:"))) return PSGraphBranch(sc,kind,fromId,null);
+	if (PSHistories.has(sc)) PSHistories.get(sc).key = null;
 	if (!sc) return false;
 	if (kind === "extra") {
 		const n = sc.nodes.find((x) => x.id === fromId);
@@ -10526,6 +10896,7 @@ function PSUIDisconnect(sc, kind, fromId, extraId) {
 	if (!field) return false;
 	const patch = {};
 	patch[field] = null;
+	if (kind === "out") patch.stop = true;
 	PSUpdateNode(sc.id, fromId, patch);
 	return true;
 }
@@ -10538,55 +10909,38 @@ function PSUISelectNode(id) {
 	PSUIRenderAll();
 }
 
- 
-function PSPlaceMissingNodes(sc) {
-	const pos = new Map();
-	if (!sc || !Array.isArray(sc.nodes)) return pos;
-	sc.nodes.forEach((n, i) => pos.set(n.id, PSUINodeXY(n, i)));
-	const idsOf = (n) => {
-		const out = [n.nextId, n.yesId, n.noId, n.elseId, n.varGtId, n.varLtId, n.varEqId, n.lotteryEmptyId].filter(Boolean);
-		const jb = PSJudgeBranchArray(n);
-		if (jb) for (const b of jb.list) { if (b && b.nodeId) out.push(b.nodeId); }
-		return out;
-	};
-	sc.nodes.forEach((n) => {
-		if (n.nx !== null && n.nx !== undefined && n.ny !== null && n.ny !== undefined && Number.isFinite(Number(n.nx)) && Number.isFinite(Number(n.ny))) return;
-		const parent = sc.nodes.find((p) => idsOf(p).indexOf(n.id) >= 0);
-		if (!parent) return;
-		const pp = pos.get(parent.id);
-		if (!pp) return;
-		const kids = idsOf(parent).filter((id) => sc.nodes.some((x) => x.id === id));
-		const at = kids.indexOf(n.id);
-		const off = kids.length > 1 ? Math.round((at - (kids.length - 1) / 2) * 300) : 0;
-		pos.set(n.id, { x: pp.x + off, y: pp.y + 150 });
-	});
-	return pos;
-}
-
- 
 function PSUIDefaultViewFor(sc) {
-	if (!sc) return true;
-	const entries = Array.isArray(sc.entries) ? sc.entries : [];
-	if (entries.length) return true;
-	
-	const legacyFlags = !!(sc.roomTrigger || sc.playerTrigger || sc.timeTrigger || sc.orgasmTrigger || sc.orgasmDenyTrigger || sc.interactTrigger || sc.actionEnabled);
-	return !legacyFlags;
+	return !sc || sc.graphVersion === 1;
 }
 
- 
+function PSMigrateGraph(sc) {
+	if (sc.graphVersion === 1) return;
+	const nodes = sc.nodes;
+	const run = {nodes,branchNodes:PSBranchNodeSet(nodes)};
+	const starts = new Set((sc.entries || []).map(e=>e.startNodeId));
+	for (const n of nodes) {
+		if (n.type === "judge" || n.nextId) continue;
+		const next = PSNodeNext(run,n);
+		if (next && !starts.has(next.id)) n.nextId = next.id;
+	}
+	sc.graphEntry = {startNodeId:sc.entries?.length ? null : nodes[0]?.id || null};
+	for (const en of sc.entries || []) if (!en.startNodeId) en.startNodeId = nodes[0]?.id || null;
+	sc.graphVersion = 1;
+	PSHistories.delete(sc);
+	PSStore.requestSave();
+}
+
 function PSScanScriptLinks(sc) {
 	if (!sc || !Array.isArray(sc.nodes)) return false;
 	const ids = new Set(sc.nodes.map((n) => n.id));
 	const ok = (x) => typeof x === "string" && ids.has(x);
 	let changed = false;
 	for (const n of sc.nodes) {
-		for (const f of ["nextId", "yesId", "noId", "elseId", "varGtId", "varLtId", "varEqId", "lotteryEmptyId", "callFallbackId", "varTargetNode"]) {
-			if (n[f] && !ok(n[f])) { n[f] = null; changed = true; }
-		}
+		PSGraphMapLinks(n,id=>{ if (ok(id)) return id; changed = true; return null; });
 	}
-	for (const en of PSEntriesOf(sc)) {
+	for (const en of [...(sc.entries || []), ...(sc.graphEntry ? [sc.graphEntry] : [])]) {
 		if (en.startNodeId && !ok(en.startNodeId)) { en.startNodeId = null; changed = true; }
-		if (!en.startNodeId && sc.nodes.length) { en.startNodeId = sc.nodes[0].id; changed = true; }
+		if (sc.graphVersion !== 1 && en !== sc.graphEntry && !en.startNodeId && sc.nodes.length) { en.startNodeId = sc.nodes[0].id; changed = true; }
 	}
 	if (changed) PSStore.requestSave();
 	return changed;
@@ -10596,391 +10950,450 @@ function PSUISelectScript(id) {
 	PSUI.selScriptId = id;
 	PSUI.selNodeId = null;
 	PSUI.selTrigger = false;
+	if (PSUI.win.w < 970) PSUI.hideScripts=true;
 	const sc = PSFindScript(id);
 	if (sc) { try { PSScanScriptLinks(sc); } catch (e) {   } }
 	PSUI.canvasMode = PSUIDefaultViewFor(sc);
 	PSUIRenderAll();
 }
 
-function PSUICanvasBuild(box, sc) {
-	const view = PSUI.canvasView || (PSUI.canvasView = { px: 0, py: 0, scale: 1 });
-	if (!PSUI.selSet) PSUI.selSet = new Set();
-	const wrap = PSEl("div", {
-		position: "relative", width: "100%", height: "560px", overflow: "hidden",
-		background: "#10141f", border: "1px solid " + PS_BORDER, borderRadius: "8px",
-	});
-	const inner = PSEl("div", {
-		position: "relative", width: "1600px", height: "1100px",
-		transform: "translate(" + view.px + "px," + view.py + "px) scale(" + view.scale + ")", transformOrigin: "0 0",
-	});
-	wrap.appendChild(inner);
-
-	
-	const bar = PSEl("div", { position: "absolute", top: "6px", right: "6px", display: "flex", gap: "6px", zIndex: "20" });
-	const mkBtn = (label, fn) => {
-		const b = PSEl("button", { padding: "4px 8px", fontSize: "12px", fontFamily: "sans-serif", background: "#2c3350", color: "#fff", border: "1px solid " + PS_BORDER, borderRadius: "6px", cursor: "pointer" }, label);
-		b.addEventListener("click", fn);
-		return b;
-	};
-	bar.appendChild(mkBtn(PST("undo"), () => { if (PSUIHistoryStep(sc, false)) PSUIRenderAll(); }));
-	bar.appendChild(mkBtn(PST("redo"), () => { if (PSUIHistoryStep(sc, true)) PSUIRenderAll(); }));
-	if (PSUI.selSet.size) bar.appendChild(mkBtn(PST("deleteSelected", PSUI.selSet.size), () => {
-		for (const id of Array.from(PSUI.selSet)) PSDeleteNode(sc.id, id);
-		PSUI.selSet.clear();
-		PSUIRenderAll();
-	}));
-	wrap.appendChild(bar);
-
-	const byId = new Map(sc.nodes.map((n) => [n.id, n]));
-	const pos = PSPlaceMissingNodes(sc);
-
-	
-	const entries = PSEntriesOf(sc);
-	const entryPos = new Map();
-	entries.forEach((en, i) => entryPos.set(en.id || ("@default" + i), PSUIEntryXY(en, i, sc)));
-
-	
-	sc.nodes.forEach((n) => {
-		const a = pos.get(n.id);
-		const link = (id, field, color, dashed, off) => {
-			const t = id ? byId.get(id) : null;
-			if (!t) return;
-			const b = pos.get(t.id);
-			PSUIWire(inner, a.x + PS_CARD_W / 2 + (off || 0), a.y + PS_CARD_H, b.x + PS_CARD_W / 2, b.y, color, dashed,
-				PST("wireDeleteHint"), () => { PSUIDisconnect(sc, field, n.id); PSUIRenderAll(); });
-		};
-		if (n.type === "judge") {
-			const outs = PSJudgePorts(n);
-			outs.forEach((o, i) => { if (o.id) link(o.id, o.kind, o.color, false, PSJudgePortOffset(outs.length, i)); });
-		} else {
-			link(n.nextId, "out", "#4ea1ff", false, 0);
-		}
-		if (Array.isArray(n.extraIds)) for (const id of n.extraIds) {
-			const t = byId.get(id);
-			if (!t) continue;
-			const b = pos.get(t.id);
-			PSUIWire(inner, a.x + PS_CARD_W, a.y + PS_CARD_H - 16, b.x, b.y + PS_CARD_H / 2, "#8fd3ff", true,
-				PST("wireDeleteHint"), () => { PSUIDisconnect(sc, "extra", n.id, id); PSUIRenderAll(); });
-		}
-	});
-	entries.forEach((en) => {
-		const key = en.id || ("@default");
-		const a = entryPos.get(key) || entryPos.get("@default0");
-		const startId = en.startNodeId || (sc.nodes[0] && sc.nodes[0].id) || null;
-		const t = startId ? byId.get(startId) : null;
-		if (!t) return;
-		const b = pos.get(t.id);
-		PSUIWire(inner, a.x + PS_ENTRY_W / 2, a.y + PS_ENTRY_H, b.x + PS_CARD_W / 2, b.y, "#3f8f86", false, "", null);
-	});
-
-	
-	entries.forEach((en, i) => {
-		const key = en.id || "@default";
-		const p = entryPos.get(key) || entryPos.get("@default0");
-		const isDefault = !en.id;
-		const card = PSEl("div", {
-			position: "absolute", left: p.x + "px", top: p.y + "px", width: PS_ENTRY_W + "px", height: PS_ENTRY_H + "px",
-			padding: "6px 8px", boxSizing: "border-box", background: "#17302e",
-			border: "1px solid #3f8f86", borderRadius: "8px", color: "#d9f5ef", fontFamily: "sans-serif",
-			fontSize: "12px", cursor: "pointer", zIndex: "3",
-		});
-		card.setAttribute("data-entry-id", en.id || "@default");
-		card.appendChild(PSEl("div", { fontSize: "12px", whiteSpace: "nowrap" }, PSEsc("▶ " + (en.name || PST("entryName", i + 1)) + (isDefault ? "（默认）" : "") + " · " + (en.triggers || []).length)));
-		card.addEventListener("click", () => { PSUI.selTrigger = true; PSUI.selNodeId = null; PSUIRenderAll(); });
-		if (!isDefault) {
-			const port = PSEl("div", {
-				position: "absolute", left: (PS_ENTRY_W / 2 - 6) + "px", bottom: "-6px", width: "12px", height: "12px",
-				borderRadius: "50%", background: "#3f8f86", border: "1px solid #0b0e14", cursor: "crosshair", zIndex: "6",
-			});
-			port.addEventListener("mousedown", (ev) => PSUIBeginLink(ev, "entry", en.id, p.x + PS_ENTRY_W / 2, p.y + PS_ENTRY_H, "#3f8f86", inner, view));
-			card.appendChild(port);
-		}
-		
-		let edrag = null;
-		card.addEventListener("mousedown", (ev) => {
-			if (!ev || ev.button === 2 || isDefault) return;
-			edrag = { sx: ev.clientX || 0, sy: ev.clientY || 0, ox: p.x, oy: p.y, moved: false };
-		});
-		const emove = (ev) => {
-			if (!edrag) return;
-			const dx = (ev.clientX || 0) - edrag.sx;
-			const dy = (ev.clientY || 0) - edrag.sy;
-			if (!edrag.moved && Math.abs(dx) < 3 && Math.abs(dy) < 3) return;
-			edrag.moved = true;
-			card.style.left = Math.max(0, edrag.ox + dx / view.scale) + "px";
-			card.style.top = Math.max(0, edrag.oy + dy / view.scale) + "px";
-			edrag.nx = Math.max(0, edrag.ox + dx / view.scale);
-			edrag.ny = Math.max(0, edrag.oy + dy / view.scale);
-		};
-		const eup = () => {
-			if (!edrag) return;
-			const moved = edrag.moved;
-			const nx = edrag.nx, ny = edrag.ny;
-			edrag = null;
-			if (moved && Number.isFinite(nx)) {
-				const list = (sc.entries || []).map((e) => e.id === en.id ? Object.assign({}, e, { ex: Math.round(nx), ey: Math.round(ny) }) : e);
-				PSUpdateScript(sc.id, { entries: list });
-				PSUIRenderAll();
-			}
-		};
-		if (typeof document !== "undefined") {
-			document.addEventListener("mousemove", emove);
-			document.addEventListener("mouseup", eup);
-		}
-		inner.appendChild(card);
-	});
-
-	
-	sc.nodes.forEach((n, i) => {
-		const p = pos.get(n.id);
-		const selected = n.id === PSUI.selNodeId || (PSUI.selSet && PSUI.selSet.has(n.id));
-		const card = PSEl("div", {
-			position: "absolute", left: p.x + "px", top: p.y + "px", width: PS_CARD_W + "px",
-			minHeight: PS_CARD_H + "px", padding: "6px 8px", boxSizing: "border-box",
-			background: selected ? "#2c3452" : "#1a2134",
-			border: "1px solid " + (selected ? PS_ACCENT : PS_BORDER), borderRadius: "8px",
-			color: "#fff", fontFamily: "sans-serif", cursor: "move", userSelect: "none", zIndex: "2",
-		});
-		card.setAttribute("data-node-id", n.id);
-		card.appendChild(PSEl("div", { fontSize: "11px", color: PSUINodeColor(n.type), marginBottom: "2px" }, PSEsc(PSUITypeLabel(n.type))));
-		if (n.enabled === false) {
-			card.style.opacity = "0.55";
-			card.appendChild(PSEl("div", { fontSize: "10px", color: "#ff9c9c", marginBottom: "2px" }, PSEsc(PST("nodeDisabledBadge"))));
-		}
-		let body = "";
-		if (n.type === "var") {
-			const cur = PSVarGet(n.varName, null, sc, n.varScope || "script");
-			const op = n.varOp || "set";
-			const nm = n.varName || "?";
-			const v = Number(n.varValue) || 0;
-			let expr;
-			if (op === "calc") {
-				const rk = n.varCalcRightKind || "value";
-				const rtxt = rk === "var" ? (n.varCalcRightVar || "?") : (rk === "random" ? "random(" + (n.varCalcMinVar || n.varCalcMinValue || 0) + "~" + (n.varCalcMaxVar || n.varCalcMaxValue || 0) + ")" : (Number(n.varCalcRightValue) || 0));
-				expr = nm + " " + (n.varCalcOp || "+") + " " + rtxt;
-			} else if (op === "add") expr = nm + "+" + v;
-			else if (op === "sub") expr = nm + "-" + v;
-			else if (op === "random") expr = nm + "=random(" + v + ")";
-			else if (op === "resetlottery") expr = PST("varOpResetLottery");
-			else expr = nm + "=" + v;
-			body = op + " " + expr + "\n" + PST("varCurrent", nm, cur);
-		} else if (n.type === "call") {
-			const t = n.callScriptId ? PSFindScript(n.callScriptId) : null;
-			body = (n.callMode || "parallel") + " → " + (t ? t.name : "?");
-		} else if (n.type === "judge") {
-			body = PSJudgeSummary(n);
-		} else {
-			body = String(n.text || "").slice(0, 24) || "（空）";
-		}
-		card.appendChild(PSEl("div", { fontSize: "12px", lineHeight: "1.4", wordBreak: "break-all", whiteSpace: "pre-line" }, PSEsc(body)));
-
-		
-		const inDot = PSEl("div", {
-			position: "absolute", left: (PS_CARD_W / 2 - 5) + "px", top: "-5px", width: "10px", height: "10px",
-			borderRadius: "50%", background: "#6d7690", border: "1px solid #0b0e14", zIndex: "6", pointerEvents: "none",
-		});
-		inDot.title = PST("portInHint");
-		card.appendChild(inDot);
-		
-		const mkOut = (kind, color, off, label, labelColor) => {
-			const dot = PSEl("div", {
-				position: "absolute", left: (PS_CARD_W / 2 + off - 6) + "px", bottom: "-6px", width: "12px", height: "12px",
-				borderRadius: "50%", background: color, border: "1px solid #0b0e14", cursor: "crosshair", zIndex: "6",
-			});
-			dot.addEventListener("mousedown", (ev) => PSUIBeginLink(ev, kind, n.id, p.x + PS_CARD_W / 2 + off, p.y + PS_CARD_H, color, inner, view));
-			card.appendChild(dot);
-			if (label) card.appendChild(PSEl("div", { position: "absolute", left: (PS_CARD_W / 2 + off - 18) + "px", bottom: "-20px", width: "36px", textAlign: "center", fontSize: "10px", color: labelColor || "#c9d2e8", pointerEvents: "none" }, PSEsc(label)));
-		};
-		if (n.type === "judge") {
-			const outs = PSJudgePorts(n);
-			outs.forEach((o, i) => mkOut(o.kind, o.color, PSJudgePortOffset(outs.length, i), o.label));
-		} else {
-			mkOut("out", "#4ea1ff", 0, PST("portOut"));
-		}
-		
-		const ex = PSEl("div", {
-			position: "absolute", right: "-6px", bottom: "6px", width: "12px", height: "12px",
-			borderRadius: "50%", background: "#8fd3ff", border: "1px solid #0b0e14", cursor: "crosshair", zIndex: "6",
-		});
-		ex.title = PST("portExtraHint");
-		ex.addEventListener("mousedown", (ev) => PSUIBeginLink(ev, "extra", n.id, p.x + PS_CARD_W - 6, p.y + PS_CARD_H - 12, "#8fd3ff", inner, view));
-		card.appendChild(ex);
-
-		
-		let drag = null;
-		card.addEventListener("mousedown", (ev) => {
-			if (!ev || ev.button === 2) return;
-			drag = { sx: ev.clientX || 0, sy: ev.clientY || 0, ox: p.x, oy: p.y };
-			if (ev.preventDefault) ev.preventDefault();
-		});
-		const onMove = (ev) => {
-			if (!drag) return;
-			const dx = (ev.clientX || 0) - drag.sx;
-			const dy = (ev.clientY || 0) - drag.sy;
-			if (!drag.nx && Math.abs(dx) < 3 && Math.abs(dy) < 3) return;   
-			const nx = Math.max(0, drag.ox + dx / view.scale);
-			const ny = Math.max(0, drag.oy + dy / view.scale);
-			card.style.left = nx + "px";
-			card.style.top = ny + "px";
-			drag.nx = nx; drag.ny = ny;
-		};
-		const onUp = () => {
-			if (!drag) return;
-			const moved = drag.nx !== undefined;
-			if (moved) {
-				PSUpdateNode(sc.id, n.id, { nx: Math.round(drag.nx), ny: Math.round(drag.ny) });
-			}
-			drag = null;
-			if (moved) PSUIRenderAll();
-		};
-		if (typeof document !== "undefined") {
-			document.addEventListener("mousemove", onMove);
-			document.addEventListener("mouseup", onUp);
-		}
-		card.addEventListener("click", (ev) => {
-			if (drag && drag.nx !== undefined) return;
-			PSUISelectNode(n.id);
-		});
-		inner.appendChild(card);
-	});
-
-	
-	let pan = null;
-	let boxSel = null;
-	wrap.addEventListener("mousedown", (ev) => {
-		if (!ev) return;
-		const blank = ev.target === wrap || ev.target === inner;
-		if (!blank) return;
-		if (ev.shiftKey) {
-			boxSel = { sx: ev.clientX || 0, sy: ev.clientY || 0, rect: null };
-		} else {
-			pan = { sx: ev.clientX || 0, sy: ev.clientY || 0, ox: view.px, oy: view.py };
-		}
-	});
-	if (typeof document !== "undefined") {
-		document.addEventListener("mousemove", (ev) => {
-			if (pan) {
-				view.px = pan.ox + ((ev.clientX || 0) - pan.sx);
-				view.py = pan.oy + ((ev.clientY || 0) - pan.sy);
-				inner.style.transform = "translate(" + view.px + "px," + view.py + "px) scale(" + view.scale + ")";
-			}
-			if (boxSel) {
-				const dx = (ev.clientX || 0) - boxSel.sx;
-				const dy = (ev.clientY || 0) - boxSel.sy;
-				if (!boxSel.rect) {
-					boxSel.rect = PSEl("div", { position: "fixed", border: "1px dashed #4ea1ff", background: "rgba(78,161,255,0.12)", zIndex: "50", pointerEvents: "none" });
-					if (document.body) document.body.appendChild(boxSel.rect);
-				}
-				const r = boxSel.rect;
-				r.style.left = Math.min(boxSel.sx, ev.clientX || 0) + "px";
-				r.style.top = Math.min(boxSel.sy, ev.clientY || 0) + "px";
-				r.style.width = Math.abs(dx) + "px";
-				r.style.height = Math.abs(dy) + "px";
-				boxSel.rectX2 = ev.clientX || 0;
-				boxSel.rectY2 = ev.clientY || 0;
-			}
-		});
-		document.addEventListener("mouseup", (ev) => {
-			pan = null;
-			if (boxSel && boxSel.rect) {
-				const x1 = Math.min(boxSel.sx, boxSel.rectX2 || boxSel.sx);
-				const y1 = Math.min(boxSel.sy, boxSel.rectY2 || boxSel.sy);
-				const x2 = Math.max(boxSel.sx, boxSel.rectX2 || boxSel.sx);
-				const y2 = Math.max(boxSel.sy, boxSel.rectY2 || boxSel.sy);
-				try { if (document.body && boxSel.rect.parentElement) document.body.removeChild(boxSel.rect); } catch (e) {   }
-				const wx1 = (x1 - view.px) / view.scale;
-				const wy1 = (y1 - view.py) / view.scale;
-				const wx2 = (x2 - view.px) / view.scale;
-				const wy2 = (y2 - view.py) / view.scale;
-				PSUI.selSet = new Set();
-				for (const n of sc.nodes) {
-					const np = pos.get(n.id);
-					if (np.x + PS_CARD_W >= wx1 && np.x <= wx2 && np.y + PS_CARD_H >= wy1 && np.y <= wy2) PSUI.selSet.add(n.id);
-				}
-				PSUIRenderAll();
-			}
-			boxSel = null;
-		});
+function PSGraphBody(n, sc) {
+	let body = "";
+	if (n.type === "var") {
+		const cur = PSVarGet(n.varName, null, sc, n.varScope || "script");
+		const op = n.varOp || "set";
+		const nm = n.varName || "?";
+		const v = Number(n.varValue) || 0;
+		let expr;
+		if (op === "calc") {
+			const rk = n.varCalcRightKind || "value";
+			const rtxt = rk === "var" ? (n.varCalcRightVar || "?") : (rk === "random" ? "random(" + (n.varCalcMinVar || n.varCalcMinValue || 0) + "~" + (n.varCalcMaxVar || n.varCalcMaxValue || 0) + ")" : (Number(n.varCalcRightValue) || 0));
+			expr = nm + " " + (n.varCalcOp || "+") + " " + rtxt;
+		} else if (op === "add") expr = nm + "+" + v;
+		else if (op === "sub") expr = nm + "-" + v;
+		else if (op === "random") expr = nm + "=random(" + v + ")";
+		else if (op === "resetlottery") expr = PST("varOpResetLottery");
+		else expr = nm + "=" + v;
+		body = op + " " + expr + "\n" + PST("varCurrent", nm, cur);
+	} else if (n.type === "call") {
+		const t = n.callScriptId ? PSFindScript(n.callScriptId) : null;
+		body = (n.callMode || "parallel") + " → " + (t ? t.name : "?");
+	} else if (n.type === "judge") {
+		body = PSJudgeSummary(n);
+	} else {
+		body = n.type === "outfit" ? PST("outfitPreview") : String(n.text || "").slice(0, 100) || PST("graphEmpty");
 	}
-	wrap.addEventListener("wheel", (ev) => {
-		if (!ev || !ev.deltaY) return;
-		view.scale = Math.max(0.4, Math.min(2, view.scale + (ev.deltaY > 0 ? -0.1 : 0.1)));
-		inner.style.transform = "translate(" + view.px + "px," + view.py + "px) scale(" + view.scale + ")";
-		if (ev.preventDefault) ev.preventDefault();
-	});
-
-	
-	const mini = PSEl("div", {
-		position: "absolute", right: "8px", bottom: "8px", width: "150px", height: "100px",
-		background: "rgba(16,20,31,0.85)", border: "1px solid " + PS_BORDER, borderRadius: "6px", zIndex: "10", overflow: "hidden",
-	});
-	let maxX = 800, maxY = 600;
-	for (const p of pos.values()) { maxX = Math.max(maxX, p.x + PS_CARD_W + 40); maxY = Math.max(maxY, p.y + PS_CARD_H + 40); }
-	for (const [id, p] of pos) {
-		const dot = PSEl("div", {
-			position: "absolute", left: Math.round(p.x / maxX * 150) + "px", top: Math.round(p.y / maxY * 100) + "px",
-			width: "4px", height: "3px", background: "#4ea1ff",
-		});
-		if (PSUI.selNodeId === id) dot.style.background = "#ffffff";
-		mini.appendChild(dot);
-	}
-	wrap.appendChild(mini);
-	box.appendChild(wrap);
+	return body;
 }
 
- 
-function PSUIBeginLink(ev, kind, fromId, x1, y1, color, inner, view) {
-	if (!ev) return;
-	if (ev.stopPropagation) ev.stopPropagation();
-	if (ev.preventDefault) ev.preventDefault();
-	PSUI.linkDrag = { kind: kind, fromId: fromId, x1: x1, y1: y1, sx: ev.clientX || 0, sy: ev.clientY || 0, color: color };
-	const line = PSEl("div", {
-		position: "absolute", left: x1 + "px", top: y1 + "px", height: "2px", width: "1px",
-		background: color, opacity: "0.9", pointerEvents: "none", zIndex: "40", transformOrigin: "0 0",
-	});
-	PSUI.linkDrag.line = line;
-	inner.appendChild(line);
-	const onMove = (e) => {
-		const d = PSUI.linkDrag;
-		if (!d || !d.line) return;
-		const x2 = d.x1 + ((e.clientX || 0) - d.sx) / (view ? view.scale : 1);
-		const y2 = d.y1 + ((e.clientY || 0) - d.sy) / (view ? view.scale : 1);
-		const dx = x2 - d.x1;
-		const dy = y2 - d.y1;
-		d.line.style.width = Math.max(1, Math.sqrt(dx * dx + dy * dy)) + "px";
-		d.line.style.transform = "rotate(" + (Math.atan2(dy, dx) * 180 / Math.PI) + "deg)";
+function PSGraphPath(x, y, X, Y, lane) {
+	const span = Math.min(160, Math.max(40, (X - x) * 0.48));
+	if (lane == null && X > x) return "M"+x+","+y+" C"+(x+span)+","+y+" "+(X-span)+","+Y+" "+X+","+Y;
+	const via = lane == null ? Math.min(y, Y) - 125 : lane;
+	return "M"+x+","+y+" C"+(x+62)+","+y+" "+(x+12)+","+via+" "+(x+48)+","+via+
+		" H"+(X-48)+" C"+(X-12)+","+via+" "+(X-62)+","+Y+" "+X+","+Y;
+}
+
+function PSUICanvasBuild(box, sc, toolbar, btn) {
+	const view = PSGraphView(sc);
+	const graph = PSGraphLayout(sc);
+	const { nodes, links, all, vertical } = graph;
+	const axes = a => vertical ? {x:a.y,y:a.x,w:a.h,h:a.w} : a;
+	const el = (root, tag, style, text) => {
+		const child = PSEl(tag, style, text == null ? null : PSEsc(String(text)));
+		root.appendChild(child);
+		return child;
 	};
-	const onUp = (e) => {
-		const d = PSUI.linkDrag;
-		PSUI.linkDrag = null;
-		try { if (d && d.line && d.line.parentElement) d.line.parentElement.removeChild(d.line); } catch (err) {   }
-		if (typeof document !== "undefined") {
-			document.removeEventListener("mousemove", onMove);
-			document.removeEventListener("mouseup", onUp);
-		}
-		const t = PSUIFindCard(e);
-		if (!d || !t) return;
-		const sc = PSFindScript(PSUI.selScriptId);
-		if (!sc) return;
-		if (d.kind === "entry") {
-			if (t.type === "node") { PSUIConnect(sc, "entry", d.fromId, t.id); PSUIRenderAll(); }
-			return;
-		}
-		if (t.type === "node") {
-			if (PSUIConnect(sc, d.kind, d.fromId, t.id)) PSUIRenderAll();
-		}
+	const svg = (parent, tag, attrs) => {
+		const item = document.createElementNS ? document.createElementNS("http:" + "/" + "/www.w3.org/2000/svg", tag) : document.createElement(tag);
+		for (const key in attrs) item.setAttribute(key, String(attrs[key]));
+		parent.appendChild(item);
+		return item;
 	};
-	if (typeof document !== "undefined") {
-		document.addEventListener("mousemove", onMove);
-		document.addEventListener("mouseup", onUp);
+	const wrap = el(box, "div", { flex: "1", minHeight: "0", position: "relative", overflow: "hidden", isolation: "isolate", userSelect: "none", touchAction: "none", cursor: "grab", outline: "none", backgroundColor: "#10131c", backgroundImage: "radial-gradient(circle, #353d51 1px, transparent 1.15px)" });
+	wrap.id = "ps-graph";
+	wrap.tabIndex = 0;
+	const inner = el(wrap, "div", { position: "absolute", left: "0", top: "0", width: "0", height: "0", transformOrigin: "0 0" });
+	const rootSVG = svg(inner, "svg", { width: 1, height: 1, style: "position:absolute;overflow:visible;pointer-events:none" });
+	const wires = vertical ? svg(rootSVG,"g",{transform:"matrix(0 1 1 0 0 0)"}) : rootSVG;
+	const selected = view.selected;
+	if (PSUI.selNodeId && !selected.has(PSUI.selNodeId)) { selected.clear(); selected.add(PSUI.selNodeId); }
+	if (PSUI.selTrigger || !PSUI.selNodeId) selected.clear();
+	for (const id of selected) if (!nodes.has(id)) selected.delete(id);
+	const action = (parent, name, fn, title) => {
+		const b = btn(name, false);
+		b.title = title || name;
+		b.addEventListener("click", fn);
+		parent.appendChild(b);
+		return b;
+	};
+	function history(redo) {
+		if (!PSUIHistoryStep(sc, redo)) return;
+		selected.clear();
+		if (!sc.nodes.some(n => n.id === PSUI.selNodeId)) PSUI.selNodeId = null;
+		view.fit = true;
+		PSUIRenderAll();
 	}
+	action(toolbar, PST("undo"), () => history(false), PST("undo")+"  Ctrl+Z");
+	action(toolbar, PST("redo"), () => history(true), PST("redo")+"  Ctrl+Y");
+	const controls = el(wrap,"div",{position:"absolute",left:"10px",bottom:"10px",display:"flex",alignItems:"center",gap:"3px",background:"#191e2df5",border:"1px solid #39415a",padding:"4px",borderRadius:"9px",cursor:"default"});
+	const scaleAt = (z, x, y) => {
+		const k = PSClamp(z, 0.006, 2.5) / view.z;
+		view.x = x - (x - view.x) * k;
+		view.y = y - (y - view.y) * k;
+		view.z *= k;
+		view.fit = false;
+		transform();
+	};
+	const zoom = k => scaleAt(k ? view.z * k : 1, wrap.clientWidth / 2, wrap.clientHeight / 2);
+	action(controls, "−", () => zoom(0.8), PST("graphOut"));
+	const percent = action(controls, "100%", () => zoom(0), PST("graphReset"));
+	action(controls, "+", () => zoom(1.25), PST("graphIn"));
+	action(controls, PST("graphFit"), () => frame(all, true));
+	action(controls, PST("graphLocate"), () => locate());
+	action(controls,PST(vertical?"graphVertical":"graphHorizontal"),()=>{
+		PSStorage.set("PlayScriptGraphDirection",vertical?"horizontal":"vertical");
+		view.fit=true;
+		PSUIRenderAll();
+	},PST(vertical?"graphHorizontal":"graphVertical"));
+	for (const b of Array.from(controls.children)) b.style.padding="6px";
+	const multi = el(toolbar,"div",{display:"flex",marginLeft:"auto",gap:"5px",alignItems:"center"});
+	const count = el(multi,"span",{color:"#93e5db",padding:"0 5px",fontSize:"12px"});
+	action(multi,PST("graphCopy"),()=>PSGraphEdit(sc,graph,selected,true),"Ctrl+D");
+	action(multi,PST("delNode"),()=>PSGraphEdit(sc,graph,selected,false),"Delete").style.color="#ffa6af";
+	const mini = el(wrap,"div",{position:"absolute",right:"10px",bottom:"10px",width:"136px",height:"86px",border:"1px solid #404862",borderRadius:"7px",overflow:"hidden",cursor:"crosshair",background:"#171d2bf2"});
+	mini.id = "ps-minimap";
+	const map = svg(mini,"svg",{width:136,height:86});
+	const viewport = svg(map,"rect",{stroke:"#7edfd6",fill:"#55dec41c",rx:2});
+	let mx, my, mz;
+	function bounds(list) {
+		const x = Math.min(...list.map(a=>a.x)), y = Math.min(...list.map(a=>a.y));
+		return { x, y, w: Math.max(...list.map(a=>a.x+a.w))-x, h: Math.max(...list.map(a=>a.y+a.h))-y };
+	}
+	function transform() {
+		const {x,y,z} = view;
+		inner.style.transform = "translate("+x+"px,"+y+"px) scale("+z+")";
+		const pitch = z * 24 * Math.pow(2, Math.max(0,Math.ceil(Math.log2(0.55/z))));
+		wrap.style.backgroundSize = pitch+"px "+pitch+"px";
+		wrap.style.backgroundPosition = x+"px "+y+"px";
+		percent.textContent = Math.round(z*100)+"%";
+		mini.style.display = wrap.clientWidth >= 490 && wrap.clientHeight >= 235 && all.length > 2 ? "block" : "none";
+		viewport.setAttribute("x",mx-x*mz/z);
+		viewport.setAttribute("y",my-y*mz/z);
+		viewport.setAttribute("width",wrap.clientWidth*mz/z);
+		viewport.setAttribute("height",wrap.clientHeight*mz/z);
+	}
+	function frame(list, fit) {
+		const r = bounds(list), w = wrap.clientWidth || 560, h = wrap.clientHeight || 400;
+		const safe = w >= 490 && h >= 235 && all.length > 2 ? 109 : 55;
+		view.z = Math.max(0.006,Math.min(fit ? 1 : 1.1,Math.max(40,w-54)/r.w,Math.max(40,h-safe-32)/r.h));
+		view.x = (w-r.w*view.z)/2-r.x*view.z;
+		view.y = (h-safe+14-r.h*view.z)/2-r.y*view.z;
+		view.fit = fit;
+		transform();
+	}
+	function locate() {
+		const items = all.filter(a=>a.n && selected.has(a.n.id));
+		frame(items.length ? items : graph.entries.slice(0,1), false);
+	}
+	function paintSelection() {
+		for (const a of all) {
+			const on = a.n ? selected.has(a.n.id) : PSUI.selTrigger && (a.en.id || "") === (view.entry || "");
+			a.el.style.boxShadow = on ? "0 0 0 2px #68e5d1,0 0 0 6px #56d4c51a,0 8px 22px #0006" : "0 5px 14px #0005";
+			a.dot.setAttribute("fill",on ? "#fff" : a.color);
+		}
+		multi.style.display = selected.size ? "flex" : "none";
+		count.textContent = PST("graphSelected", selected.size);
+	}
+	const portY = (a,i) => vertical ? (i+0.5)*a.w/a.ports.length : a.en ? 59 : 91 + i * 22;
+	const inputY = 53;
+	function draw() {
+		const r = bounds(all);
+		mz = Math.min(120/r.w,70/r.h);
+		mx = (136-r.w*mz)/2-r.x*mz;
+		my = (86-r.h*mz)/2-r.y*mz;
+		for (const a of all) {
+			a.el.style.left = a.x+"px";
+			a.el.style.top = a.y+"px";
+			a.dot.setAttribute("x",mx+a.x*mz);
+			a.dot.setAttribute("y",my+a.y*mz);
+			a.dot.setAttribute("width",Math.max(2,mz*a.w));
+			a.dot.setAttribute("height",Math.max(2,mz*a.h));
+		}
+		const rects = all.map(axes);
+		for (const l of links) {
+			const {index} = l, a=axes(l.a), b=axes(l.b);
+			const x = a.x+a.w, y = a.y+portY(l.a,index), X = b.x, Y = b.y+(vertical?b.h/2:inputY);
+			let lane;
+			if (X < x || X-x > 200) {
+				const obstacles = rects.filter((c,i)=>all[i]!==l.a && all[i]!==l.b && c.x+c.w>Math.min(x,X) && c.x<Math.max(x,X) && c.y<Math.max(y,Y)+14 && c.y+c.h>Math.min(y,Y)-14);
+				if (X < x || obstacles.length) {
+					const band = rects.filter(c=>c.x+c.w>=Math.min(x,X) && c.x<=Math.max(x,X));
+					const top = Math.min(...band.map(c=>c.y),a.y,b.y)-28-index*4;
+					const bottom = Math.max(...band.map(c=>c.y+c.h),a.y+a.h,b.y+b.h)+28+index*4;
+					lane = y+Y-top*2 < bottom*2-y-Y ? top : bottom;
+				}
+			}
+			const d = PSGraphPath(x,y,X,Y,lane);
+			l.path.setAttribute("d",d);
+			l.hit.setAttribute("d",d);
+			l.arrow.setAttribute("transform","translate("+(X-9)+" "+Y+")");
+		}
+		transform();
+	}
+	for (const l of links) {
+		const p = l.port;
+		l.path = svg(wires,"path",{fill:"none",stroke:p.color,"stroke-width":2.7,"stroke-dasharray":p.kind==="extra"?"7 5":"none","stroke-linecap":"round"});
+		l.arrow = svg(wires,"path",{d:"M-7 -5 L1 0 L-7 5 Z",fill:p.color});
+		l.hit = svg(wires,"path",{fill:"none",stroke:"transparent","stroke-width":14,"data-wire":p.kind});
+		
+		l.hit.style.pointerEvents="stroke";
+		l.hit.style.cursor="pointer";
+		svg(l.hit,"title",{}).textContent=PST("wireDeleteHint");
+		l.hit.addEventListener("mouseenter",()=>l.path.setAttribute("stroke","#ff899d"));
+		l.hit.addEventListener("mouseleave",()=>l.path.setAttribute("stroke",p.color));
+		l.hit.addEventListener("click",()=>{ PSUIDisconnect(sc,p.kind,l.a.n?.id || l.a.en.id || "@default",l.b.n.id); PSUIRenderAll(); });
+	}
+	for (const a of all) {
+		const n = a.n, en = a.en;
+		const color = a.color = n ? PSUINodeColor(n.type) : "#56dabc";
+		a.dot = svg(map,"rect",{rx:1.5});
+		const card = a.el = el(inner,"div",{position:"absolute",width:a.w+"px",height:a.h+"px",boxSizing:"border-box",background:"#232938",border:"1px solid #475169",borderRadius:"12px",fontSize:"13px",color:"#e7ebf6",cursor:"move",opacity:n && n.enabled===false?"0.6":"1"});
+		card.setAttribute(n?"data-node-id":"data-entry-id", n?n.id:en.id || "@default");
+		const header = el(card,"div",{display:"flex",alignItems:"center",gap:"8px",height:"32px",padding:"0 11px",borderRadius:"11px 11px 0 0",color,background:"linear-gradient(100deg,"+color+"30,"+color+"0d)",borderBottom:"1px solid #ffffff0d"});
+		el(header,"span",{fontSize:"11px",fontWeight:"700",fontFamily:"monospace"},n?"#"+String(a.i+1).padStart(2,"0"):"▶");
+		el(header,"span",{flex:"1",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis",fontWeight:"bold"},n?PSUITypeLabel(n.type):en.name || PST("entryName",a.i+1));
+		if (n) el(header,"span",{fontSize:"11px",color:n.enabled===false?"#ffadb6":"#c1cce1"},n.enabled===false?PST("nodeDisabledBadge"):PSUIDelayText(n.delay));
+		const text = n ? PSGraphBody(n,sc) : PST("graphTriggers",(en.triggers || []).length);
+		const preview = el(card,"div",{margin:"8px 14px",lineHeight:"18px",height:"36px",wordBreak:"break-word",overflow:"hidden",display:"-webkit-box",webkitLineClamp:"2",webkitBoxOrient:"vertical",color:n?"#e3e8f6":"#aebbd0"},text);
+		if (n) {
+			PSUI.flowCards.push({id:n.id,el:card,previewEl:preview});
+			el(card,"div",{position:"absolute",height:"1px",background:"#ffffff16",top:"79px",left:"12px",right:"12px"});
+			el(card,"div",{position:"absolute",top:vertical?"-7px":(inputY-7)+"px",left:vertical?(a.w/2-7)+"px":"-7px",width:"10px",height:"10px",borderRadius:"50%",border:"2px solid #141824",background:"#a0aec7"}).title=PST("portInHint");
+		}
+		a.ports.forEach((p,i)=>{
+			const y = portY(a,i);
+			const label = el(card,"div",{position:"absolute",right:"14px",top:(y-11)+"px",lineHeight:"20px",color:p.color,fontSize:"12px",maxWidth:n?"175px":"62px",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"},p.label);
+			if (vertical) PSStyle(label,{top:"auto",bottom:"11px",right:"auto",left:y+"px",transform:"translateX(-50%)",maxWidth:(a.w/a.ports.length-6)+"px"});
+			label.title=p.label;
+			const socket = el(card,"div",{position:"absolute",width:"20px",height:"20px",top:(y-11)+"px",right:"-11px",display:"grid",placeItems:"center",cursor:"crosshair"});
+			if (vertical) PSStyle(socket,{top:"auto",bottom:"-11px",right:"auto",left:(y-11)+"px"});
+			socket.setAttribute("data-port",p.kind);
+			socket.title=p.kind==="extra"?PST("portExtraHint"):p.label;
+			const filled = links.some(l=>l.a===a && l.index===i);
+			el(socket,"div",{width:"9px",height:"9px",background:filled?p.color:"#151925",border:"2px solid "+p.color,borderRadius:"50%",boxShadow:"0 0 0 2px #111622"});
+			socket.addEventListener("mouseenter",()=>socket.style.transform="scale(1.28)");
+			socket.addEventListener("mouseleave",()=>socket.style.transform="");
+			socket.addEventListener("pointerdown",e=>{
+				e.stopPropagation();
+				if (e.button!==0) return;
+				const line = svg(wires,"path",{fill:"none",stroke:p.color,"stroke-width":3,"stroke-dasharray":"6 4"});
+				gesture(e, point=>line.setAttribute("d",PSGraphPath(axes(a).x+axes(a).w,axes(a).y+y,axes(point).x,axes(point).y)),(point,evt)=>{
+					line.remove();
+					if (!evt) return;
+					const target = document.elementFromPoint(evt.clientX,evt.clientY)?.closest("[data-node-id]");
+					if (!target || !inner.contains(target)) {
+						if (document.elementFromPoint(evt.clientX,evt.clientY)===wrap && Math.hypot(e.clientX-evt.clientX,e.clientY-evt.clientY)>10) quickAdd(evt,a,p);
+						return;
+					}
+					const id = target.getAttribute("data-node-id");
+					if (PSUIConnect(sc,p.kind,n?n.id:en.id || "@default",id)) PSUIRenderAll();
+				});
+			});
+		});
+		card.addEventListener("pointerdown",e=>{
+			if (e.button!==0) return;
+			e.stopPropagation();
+			if (n && (e.ctrlKey || e.metaKey || e.shiftKey)) {
+				if (selected.has(n.id)) selected.delete(n.id); else selected.add(n.id);
+				select(selected.values().next().value,null);
+				return;
+			}
+			if (!n || !selected.has(n.id)) selected.clear();
+			if (n) selected.add(n.id);
+			select(n && n.id,en);
+			const group = (n ? Array.from(selected, id=>nodes.get(id)) : [a]).map(item=>({item,x:item.x,y:item.y}));
+			const start = world(e);
+			let moved = false;
+			gesture(e,(point,ev)=>{
+				if (!moved && Math.hypot(ev.clientX-e.clientX,ev.clientY-e.clientY)<3) return;
+				moved = true;
+				for (const g of group) {
+					g.item.x = Math.round(g.x+point.x-start.x);
+					g.item.y = Math.round(g.y+point.y-start.y);
+				}
+				draw();
+			},(pt,evt)=>{
+				if (!moved) return;
+				if (!evt) { for (const g of group) Object.assign(g.item,{x:g.x,y:g.y}); draw(); return; }
+				PSUIHistoryPush(sc);
+				view.fit=false;
+				for (const item of all) PSGraphSetPos(sc,item,vertical);
+				PSStore.requestSave();
+				PSUIRenderAll();
+			});
+		});
+	}
+	function select(id,en) {
+		PSUI.selNodeId = id || null;
+		PSUI.selTrigger = !!en;
+		view.entry = en && en.id;
+		paintSelection();
+		PSUIEditorBuild();
+		wrap.focus({preventScroll:true});
+	}
+	function world(e) {
+		const r = wrap.getBoundingClientRect();
+		return { x:(e.clientX-r.left-view.x)/view.z, y:(e.clientY-r.top-view.y)/view.z };
+	}
+	
+	let active = false;
+	function quickAdd(e, source, port) {
+		const point=world(e);
+		const types=PSTypeNames.filter(t=>sc.kind!=="item" || (t!=="chat" && t!=="leave"));
+		const anchor={getBoundingClientRect:()=>({left:e.clientX,bottom:Math.min(e.clientY,window.innerHeight-types.length*36-20)})};
+		PSUIMenuOpen(anchor,types.map(type=>({label:PSUITypeLabel(type),onClick:()=>{
+			if (PSFindScript(PSUI.selScriptId)!==sc || !PSUI.open) return;
+			if (sc.nodes.length >= PS_MAX_NODES) return PSToast(PST("toastMaxNodes",PS_MAX_NODES));
+			PSUIHistoryPush(sc);
+			const h=PSHistories.get(sc);
+			h.batch=true;
+			try {
+				const start=sc.graphEntry.startNodeId;
+				const n=PSAddNode(sc.id,{type,judgeType:"coin"});
+				sc.graphEntry.startNodeId=start;
+				PSGraphSetPos(sc,{n,x:Math.round(point.x-(vertical?PS_GRAPH_W/2:0)),y:Math.round(point.y-(vertical?0:inputY))},vertical);
+				if (source) PSUIConnect(sc,port.kind,source.n?source.n.id:source.en.id || "@default",n.id);
+				PSUI.selNodeId=n.id;
+				PSUI.selTrigger=false;
+				if (point.x+PS_GRAPH_W>(wrap.clientWidth-view.x)/view.z) view.locate=true;
+			} finally { h.batch=false; h.key=null; }
+			PSUIRenderAll();
+		}})));
+	}
+	wrap.addEventListener("dblclick",e=>{
+		if (e.target===wrap || e.target===inner) quickAdd(e);
+	});
+	function gesture(e,move,done) {
+		if (active) return;
+		active = true;
+		e.preventDefault();
+		wrap.setPointerCapture(e.pointerId);
+		const track = ev=>{ if (ev.pointerId===e.pointerId) move(world(ev),ev); };
+		const finish = ev=>{
+			if (ev.pointerId!==e.pointerId) return;
+			active = false;
+			wrap.removeEventListener("pointermove",track);
+			wrap.removeEventListener("pointerup",finish);
+			wrap.removeEventListener("lostpointercapture",finish);
+			wrap.style.cursor="grab";
+			if (done) done(world(ev),ev.type==="pointerup"?ev:null);
+		};
+		wrap.addEventListener("pointermove",track);
+		wrap.addEventListener("pointerup",finish);
+		wrap.addEventListener("lostpointercapture",finish);
+	}
+	mini.addEventListener("pointerdown",e=>{
+		e.stopPropagation();
+		const r = mini.getBoundingClientRect();
+		const go = (_,ev)=>{
+			view.fit=false;
+			view.x=wrap.clientWidth/2-(ev.clientX-r.left-mx)*view.z/mz;
+			view.y=wrap.clientHeight/2-(ev.clientY-r.top-my)*view.z/mz;
+			transform();
+		};
+		go(null,e);
+		gesture(e,go);
+	});
+	wrap.addEventListener("pointerdown",e=>{
+		if (e.target!==wrap && e.target!==inner) return;
+		wrap.focus({preventScroll:true});
+		const start = world(e);
+		if (e.shiftKey && e.button===0) {
+			const rect = el(inner,"div",{position:"absolute",border:"1px solid #72daca",background:"#54dbc31a",pointerEvents:"none"});
+			gesture(e,pt=>{
+				PSStyle(rect,{left:Math.min(start.x,pt.x)+"px",top:Math.min(start.y,pt.y)+"px",width:Math.abs(pt.x-start.x)+"px",height:Math.abs(pt.y-start.y)+"px"});
+			},(pt,ev)=>{
+				rect.remove();
+				if (!ev) return;
+				selected.clear();
+				for (const a of nodes.values()) if (a.x+a.w>=Math.min(pt.x,start.x) && a.x<=Math.max(pt.x,start.x) && a.y+a.h>=Math.min(pt.y,start.y) && a.y<=Math.max(pt.y,start.y)) selected.add(a.n.id);
+				select(selected.values().next().value,null);
+			});
+		} else if (e.button===0 || e.button===1) {
+			const x=view.x, y=view.y;
+			wrap.style.cursor="grabbing";
+			gesture(e,(_,ev)=>{
+				view.fit=false;
+				view.x=x+ev.clientX-e.clientX;
+				view.y=y+ev.clientY-e.clientY;
+				transform();
+			},(_,ev)=>{
+				if (ev && Math.hypot(ev.clientX-e.clientX,ev.clientY-e.clientY)<3) { selected.clear(); select(null,null); }
+			});
+		}
+	});
+	wrap.addEventListener("wheel",e=>{
+		const r=wrap.getBoundingClientRect();
+		e.preventDefault();
+		if (!active) scaleAt(view.z*Math.exp(-PSClamp(e.deltaY,-160,160)*0.0018),e.clientX-r.left,e.clientY-r.top);
+	},{passive:false});
+	wrap.addEventListener("keydown",e=>{
+		if (active || e.target!==wrap) return;
+		const key=e.key.toLowerCase(), ctrl=e.ctrlKey || e.metaKey;
+		if (ctrl && (key==="z" || key==="y")) history(key==="y" || e.shiftKey);
+		else if (ctrl && key==="d" && selected.size) PSGraphEdit(sc,graph,selected,true);
+		else if (key==="delete" && selected.size) PSGraphEdit(sc,graph,selected,false);
+		else if (ctrl && key==="a") { for (const id of nodes.keys()) selected.add(id); select(selected.values().next().value,null); }
+		else if (key==="f") frame(all,true);
+		else if (key===".") locate();
+		else return;
+		e.preventDefault();
+		e.stopPropagation();
+		document.getElementById("ps-graph")?.focus?.({preventScroll:true});
+	});
+	const help=action(controls,"?",()=>PSUIWarnWinOpen(PST("viewCanvas"),PST("graphHelp")),PST("graphHelp"));
+	help.style.color="#8aebd9";
+	paintSelection();
+	draw();
+	if (view.fit || !nodes.size) frame(all,true);
+	else if (PSUI.focusRequest && PSUI.selNodeId) locate();
+	if (view.locate || (PSUI.focusRequest && PSUI.selNodeId && view.z<0.65)) locate();
+	view.locate=false;
+	if (typeof ResizeObserver !== "undefined") {
+		const resize = new ResizeObserver(()=>{
+			if (!wrap.clientWidth || !wrap.clientHeight) return;
+			if (view.fit) frame(all,true); else transform();
+		});
+		resize.observe(wrap);
+		PSUI.graphResize=resize;
+	}
+}
+
+function PSGraphPanels() {
+	if (!PSUI.listEl || !PSUI.editorEl) return;
+	const editing = !!PSFindScript(PSUI.selScriptId) && PSUI.canvasMode;
+	const narrow = PSUI.win.w < 970;
+	const left = !editing || (!PSUI.graphFocus && (PSUI.hideScripts === undefined ? !narrow : !PSUI.hideScripts));
+	const right = !editing || (!PSUI.graphFocus && !PSUI.hideEditor && (!left || !narrow));
+	PSUI.listEl.style.display = left ? "block" : "none";
+	PSUI.editorEl.style.display = right ? "block" : "none";
+	if (PSUI.editHandle) PSUI.editHandle.style.display = right ? "block" : "none";
+	const width = Math.max(270,Math.min(PSUI.win.editorW,PSUI.win.w-350-(left?241:0)));
+	PSStyle(PSUI.editorEl,{width:width+"px",minWidth:width+"px"});
 }
 
 function PSUIFlowBuild() {
 	const box = PSUI.flowEl;
 	if (!box) return;
+	if (PSUI.graphResize) { PSUI.graphResize.disconnect(); PSUI.graphResize=null; }
+	PSUI.canvasMode = PSUIDefaultViewFor(PSFindScript(PSUI.selScriptId));
+	PSGraphPanels();
 	box.innerHTML = "";
 	PSUI.flowCards = [];
+	if (PSUI.flowToolbarEl) PSUI.flowToolbarEl.innerHTML = "";
+	PSStyle(box,{display:"flex",flexDirection:"column",minHeight:"0",overflow:PSUI.canvasMode?"hidden":"auto",padding:PSUI.canvasMode?"0":"10px 14px"});
+	if (!PSUI.canvasMode) box.style.display="block";
 	const sc = PSFindScript(PSUI.selScriptId);
 	if (!sc) {
 		box.appendChild(PSEl("div", { color: PS_TEXT_DIM, padding: "24px 10px", textAlign: "center" }, PSEsc(PST("noScript") + " / " + PST("scriptsHint"))));
@@ -10988,19 +11401,25 @@ function PSUIFlowBuild() {
 	}
 
 	 
-	const viewBar = PSEl("div", { display: "flex", gap: "6px", marginBottom: "8px", alignItems: "center" });
+	const viewBar = PSEl("div", { display: "flex", flexShrink:"0", flexWrap:"wrap", gap: "5px", padding:PSUI.canvasMode?"7px 10px":"0", marginBottom: PSUI.canvasMode?"0":"8px", alignItems: "center" });
 	const mkViewBtn = (label, on) => PSEl("button", {
 		padding: "5px 10px", fontSize: "12px", fontFamily: "sans-serif", borderRadius: "6px", cursor: "pointer",
 		background: on ? PS_ACCENT : "#2c3350", color: on ? "#10141f" : "#ffffff", border: "1px solid " + PS_BORDER,
 		}, label);
-	viewBar.appendChild(mkViewBtn(PST("viewList"), !PSUI.canvasMode));
-	viewBar.appendChild(mkViewBtn(PST("viewCanvas"), !!PSUI.canvasMode));
+	if (sc.graphVersion !== 1) viewBar.appendChild(mkViewBtn(PST("viewList"), true));
+	const canvasBtn = mkViewBtn(PST(sc.graphVersion === 1 ? "viewCanvas" : "graphConvert"), PSUI.canvasMode);
+	viewBar.appendChild(canvasBtn);
+	canvasBtn.addEventListener("click", () => {
+		if (sc.graphVersion === 1) return PSUIRenderAll();
+		PSUIConfirmOpen({title:PST("graphConvert"),message:PST("graphConfirm"),confirmLabel:PST("graphConvert"),danger:false,onConfirm:()=>{
+			PSMigrateGraph(sc);
+			PSUISelectScript(sc.id);
+		}});
+	});
 	const autoBtn = mkViewBtn(PST("autoLayout"), false);
 	autoBtn.addEventListener("click", () => { PSUIAutoLayout(); PSUIRenderAll(); });
-	viewBar.appendChild(autoBtn);
+	if (PSUI.canvasMode) viewBar.appendChild(autoBtn);
 	box.appendChild(viewBar);
-	viewBar.children[0].addEventListener("click", () => { PSUI.canvasMode = false; PSUIRenderAll(); });
-	viewBar.children[1].addEventListener("click", () => { PSUI.canvasMode = true; PSUIRenderAll(); });
 	 
 	const addRow = PSEl("div", { display: "flex", gap: "8px", margin: "0" });
 	const addBtn = PSBigBtn(PST("addNodeBtn"), () => {
@@ -11010,11 +11429,11 @@ function PSUIFlowBuild() {
 		const sel = PSUI.selNodeId ? sc2.nodes.find((x) => x.id === PSUI.selNodeId) : null;
 		let n = null;
 		if (sel && sel.type !== "judge") {
-			n = PSAddNodeAfter(sc2.id, sel.id, { type: "chat", text: "", delay: 0, enabled: true });
+			n = PSAddNodeAfter(sc2.id, sel.id, { type: "chat", text: "", delay: 0, enabled: true }, PSUI.canvasMode);
 		} else {
 			const prev = sc2.nodes.length ? sc2.nodes[sc2.nodes.length - 1] : null;
 			n = PSAddNode(sc2.id, { type: "chat", text: "", delay: 0, enabled: true });
-			if (n && prev && prev.type !== "judge") PSUpdateNode(sc2.id, prev.id, { nextId: n.id, stop: false });
+			if (sc2.graphVersion !== 1 && n && prev && prev.type !== "judge") Object.assign(prev, { nextId: n.id, stop: false });
 		}
 		if (n) {
 			PSUI.selNodeId = n.id;
@@ -11023,7 +11442,16 @@ function PSUIFlowBuild() {
 			PSUIRenderAll();
 		}
 	}, { bg: "#2c7a70" });
-	addBtn.style.flex = "1";
+	addBtn.style.flex = PSUI.canvasMode ? "0 0 auto" : "1";
+	if (PSUI.canvasMode) {
+		PSStyle(addBtn,{fontSize:"13px",padding:"7px 12px",border:"1px solid #40988c"});
+		PSStyle(addRow,{alignItems:"center",flexWrap:"wrap",minWidth:"0"});
+		const name = PSEl("div",{display:"flex",alignItems:"center",gap:"8px",flex:"1",minWidth:"0",overflow:"hidden"});
+		name.appendChild(PSEl("span",{fontWeight:"600",whiteSpace:"nowrap",textOverflow:"ellipsis",overflow:"hidden"},PSEsc(sc.name)));
+		name.appendChild(PSEl("span",{color:PS_TEXT_DIM,fontSize:"12px"},String(sc.nodes.length)));
+		addRow.appendChild(name);
+	}
+	addRow.style.flex="1";
 	addRow.appendChild(addBtn);
 	
 	if (PSUI.flowToolbarEl) {
@@ -11033,7 +11461,23 @@ function PSUIFlowBuild() {
 		box.appendChild(addRow);
 	}
 
-	if (PSUI.canvasMode) { PSUICanvasBuild(box, sc); return; }
+	if (PSUI.canvasMode) {
+		const toggle = (key,on,fn) => {
+			const b=mkViewBtn(PST(key),on);
+			b.addEventListener("click",()=>{ fn(); PSUIRenderAll(); });
+			addRow.appendChild(b);
+		};
+		if (!PSUI.graphFocus) {
+			toggle("graphLeft",PSUI.listEl.style.display!=="none",()=>{ PSUI.hideScripts=PSUI.listEl.style.display!=="none"; });
+			toggle("graphRight",PSUI.editorEl.style.display!=="none",()=>{
+				PSUI.hideEditor=PSUI.editorEl.style.display!=="none";
+				if (!PSUI.hideEditor && PSUI.win.w<970) PSUI.hideScripts=true;
+			});
+		}
+		toggle(PSUI.graphFocus?"graphExit":"graphFocus",!!PSUI.graphFocus,()=>{ PSUI.graphFocus=!PSUI.graphFocus; PSGraphView(sc).fit=true; });
+		PSUICanvasBuild(box, sc, viewBar, mkViewBtn);
+		return;
+	}
 
 	 
 	const trigSelected = !PSUI.selNodeId && PSUI.selTrigger;
@@ -12480,10 +12924,17 @@ function PSUINodeEditor(box, sc, node) {
 		b.addEventListener("click", () => {
 			if (t === "judge" && node.type !== "judge") {
 				
-				const idx = sc.nodes.indexOf(node);
-				const yesN = PSAddNode(sc.id, { type: "chat", text: PST("judgeYesPh"), delay: 0, enabled: true }, idx + 1);
-				const noN = PSAddNode(sc.id, { type: "chat", text: PST("judgeNoPh"), delay: 0, enabled: true }, idx + 2);
-				PSUpdateNode(sc.id, node.id, { type: "judge", text: PST("judgeDefaultLine"), showResult: false, yesId: yesN.id, noId: noN.id, nextId: null, stop: false });
+				if (sc.nodes.length + 2 > PS_MAX_NODES) return PSToast(PST("toastMaxNodes", PS_MAX_NODES));
+				PSUIHistoryPush(sc);
+				const h = PSHistories.get(sc);
+				h.batch = true;
+				try {
+					const idx = sc.nodes.indexOf(node);
+					const yesN = PSAddNode(sc.id, { type: "chat", text: PST("judgeYesPh"), delay: 0, enabled: true }, idx + 1);
+					const noN = PSAddNode(sc.id, { type: "chat", text: PST("judgeNoPh"), delay: 0, enabled: true }, idx + 2);
+					PSUpdateNode(sc.id, node.id, { type: "judge", text: PST("judgeDefaultLine"), showResult: false, yesId: yesN.id, noId: noN.id, nextId: null, stop: false });
+				} finally { h.batch=false; h.key=null; }
+				PSGraphView(sc).fit=true;
 			} else {
 				PSUpdateNode(sc.id, node.id, { type: t });
 			}
@@ -12815,14 +13266,24 @@ function PSUINodeEditor(box, sc, node) {
 
 	const nbtnRow = PSEl("div", { display: "flex", gap: "6px", flexWrap: "wrap" });
 	const idx = sc.nodes.indexOf(node);
-	const canMove = node.type !== "judge" && new Set(PSMainChainOrder(sc)).has(node.id);
+	const canMove = sc.graphVersion !== 1 && node.type !== "judge" && new Set(PSMainChainOrder(sc)).has(node.id);
 	nbtnRow.appendChild(PSSmallBtn(PST("insBefore"), () => {
-		const n = PSAddNode(sc.id, { type: node.type, text: "", delay: 0, enabled: true }, idx);
+		const n = PSAddNode(sc.id, { type: node.type === "judge" && sc.graphVersion === 1 ? "narr" : node.type, text: "", delay: 0, enabled: true }, idx);
+		if (n && sc.graphVersion === 1) {
+			for (const old of sc.nodes) {
+				if (old === n) continue;
+				const dataTarget = old.varTargetNode;
+				PSGraphMapLinks(old,id=>id===node.id?n.id:id);
+				old.varTargetNode = dataTarget;
+			}
+			for (const en of [...sc.entries,sc.graphEntry]) if (en.startNodeId===node.id) en.startNodeId=n.id;
+			n.nextId=node.id;
+		}
 		if (n) { PSUI.selNodeId = n.id; PSUI.focusRequest = true; PSUIRenderAll(); }
 	}));
 	nbtnRow.appendChild(PSSmallBtn(PST("insAfter"), () => {
 		
-		const n = PSAddNodeAfter(sc.id, node.id, { type: node.type, text: "", delay: 0, enabled: true });
+		const n = PSAddNodeAfter(sc.id, node.id, { type: node.type, text: "", delay: 0, enabled: true }, PSUI.canvasMode);
 		if (n) { PSUI.selNodeId = n.id; PSUI.focusRequest = true; PSUIRenderAll(); }
 	}));
 	if (canMove) {
@@ -12938,7 +13399,7 @@ function PSUIConnectEditorRow(box, sc, node, port) {
 	const branchSet = PSBranchNodeSet(sc.nodes);
 	const idx = sc.nodes.indexOf(node);
 	const stopped = !id && !!node.stop;
-	const implicitNext = (port === "next" && !id && !stopped && !branchSet.has(node.id) && idx >= 0 && idx < sc.nodes.length - 1) ? sc.nodes[idx + 1] : null;
+	const implicitNext = (sc.graphVersion !== 1 && port === "next" && !id && !stopped && !branchSet.has(node.id) && idx >= 0 && idx < sc.nodes.length - 1) ? sc.nodes[idx + 1] : null;
 	const row = PSEl("div", { display: "flex", alignItems: "center", gap: "8px", marginBottom: "8px" });
 	const lab = PSEl("label", { width: "110px", minWidth: "110px", fontSize: "13px", color: PS_TEXT_DIM });
 	lab.textContent = port === "yes" ? PST("connectYes") : (port === "no" ? PST("connectNo") : PST("connectNextLabel"));
@@ -12970,7 +13431,7 @@ function PSUIConnectEditorRow(box, sc, node, port) {
 function PSUIConnectPrevEditorRow(box, sc, node) {
 	const mainChain = PSMainChainOrder(sc);
 	const isFirst = mainChain[0] === node.id;
-	const infos = isFirst ? [] : PSNodeIncomingInfos(sc.nodes, node.id);
+	const infos = sc.graphVersion === 1 ? PSNodeIncomingInfos(sc.nodes,node.id).filter(p=>p.port!=="implicit") : isFirst ? [] : PSNodeIncomingInfos(sc.nodes, node.id);
 	const row = PSEl("div", { display: "flex", alignItems: "flex-start", gap: "8px", marginBottom: "8px" });
 	const lab = PSEl("label", { width: "110px", minWidth: "110px", fontSize: "13px", color: PS_TEXT_DIM, paddingTop: "4px" });
 	lab.textContent = PST("connectPrevLabel");
@@ -13710,6 +14171,7 @@ function PSUIRenderStatus() {
 	} else {
 		html = PST("statusIdle");
 	}
+	if (PSStore.accountNum && !PSStore.cloudReady) html = PSEsc(PST("localDraft"));
 	PSUI.statusEl.innerHTML = html;
 }
 
@@ -14703,13 +15165,17 @@ function PSUIRenderAll() {
 	if (PSUI.btnStop) PSUI.btnStop.textContent = PST("stop");
 	if (PSUI.btnExport) PSUI.btnExport.textContent = PST("exportBtn");
 	if (PSUI.btnImport) PSUI.btnImport.textContent = PST("importBtn");
+	if (PSUI.btnDraft) {
+		PSUI.btnDraft.textContent = PST("exportDraft");
+		PSUI.btnDraft.style.display = PSStore.cloudReady && PSStorage.get(PSStore.baseKey() + ":draft") ? "" : "none";
+	}
 	if (PSUI.btnCloud) PSUI.btnCloud.textContent = PST("cloudCheckBtn");
 	if (PSUI.btnRecv) PSUI.btnRecv.textContent = PST("recvBtn");
 	if (PSUI.cloudCapInp && PSStore.state) PSUI.cloudCapInp.value = String(PSStore.cloudCapKB());
 	if (PSUI.btnClear && !PSUI.armed["clearall"]) PSUI.btnClear.textContent = PST("clearAll");
-	if (PSUI.focusRequest && PSUI.textareaEl) {
+	if (PSUI.focusRequest) {
 		PSUI.focusRequest = false;
-		try { PSUI.textareaEl.focus(); } catch (e) {   }
+		try { if (PSUI.textareaEl) PSUI.textareaEl.focus(); } catch (e) {   }
 	}
 }
 
@@ -14748,6 +15214,7 @@ function PlayScriptOpen() {
 function PlayScriptClose() {
 	if (!PSUI.open) return;
 	PSUI.open = false;
+	if (PSUI.graphResize) { PSUI.graphResize.disconnect(); PSUI.graphResize=null; }
 	if (PSUI.tickId) { clearInterval(PSUI.tickId); PSUI.tickId = null; }
 	if (PSUI.el) PSUI.el.style.display = "none";
 }
@@ -14998,7 +15465,7 @@ if (typeof module !== "undefined" && module.exports) {
 		PSScheduleItemCheck, PSItemCheckPending: () => !!PSItemCheckTimer, PSItemEvent,
 		PSWatchAll, PSWatchCharacter, PSInitTriggers, PSTriggerMatches, PSItemSnaps,
 		PSCallExitsOf, PSCallBranchFor, PSRunCount: () => PSRuns.size, PSItemResumeAll, PSVarGet, PSVarSet, PSVarApply, PSReadableVarNames, PSNextZ, PSRaiseWin,
-		PSUIConnect, PSUIDisconnect, PSAssetFieldsOf, PSAssetsOfGroup, PSVariantGroupsOf, PSAssetGroupName, PSScanScriptLinks, PSUIItemListOpen, PSItemFieldsOf, PSFieldLabel, PSFieldKeysFor, PSAssetFieldDefs, PSFieldValueOptions, PSPreserveItemMarker, PSRegisterPropertyData, PSItemFingerprint, PSUIHistoryPush, PSUIHistoryStep, PSUIAutoLayout, PSUISelectNode, PSJudgeSummary, PSPlaceMissingNodes, PSJudgePorts, PSJudgeBranchArray, PSUISelectScript,
+		PSUIConnect, PSUIDisconnect, PSAssetFieldsOf, PSAssetsOfGroup, PSVariantGroupsOf, PSAssetGroupName, PSScanScriptLinks, PSUIItemListOpen, PSItemFieldsOf, PSFieldLabel, PSFieldKeysFor, PSAssetFieldDefs, PSFieldValueOptions, PSPreserveItemMarker, PSRegisterPropertyData, PSItemFingerprint, PSGraphLayout, PSGraphPlan, PSMigrateGraph, PSGraphEdit, PSUIHistoryPush, PSUIHistoryStep, PSUIAutoLayout, PSUISelectNode, PSJudgeSummary, PSPlaceMissingNodes, PSJudgePorts, PSJudgeBranchArray, PSUISelectScript,
 		PSAddNodeAfter, PSUIAutoLayout, PSNodeDelayMin, PSUISelectScript,
 		PSMigrateLegacyTriggers, PSLegacyTriggerInfo, PSActEntriesFor,
 		PSDispatchTriggered, PSDurationTick, PSEntriesOf, PSEntryAdd, PSEntrySetTriggers,
