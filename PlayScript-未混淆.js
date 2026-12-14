@@ -15,7 +15,7 @@ const PSErr = (...a) => console.error("[PlayScript]", ...a);
  
 const PS_SAVE_DEBOUNCE_MS = 400;
  
-const PS_VERSION = "1.14.325.1.149";   
+const PS_VERSION = "1.14.325.1.150";   
  
 let PSLastOutfitBlocked = [];
  
@@ -2356,10 +2356,10 @@ function PSUpdateNode(scriptId, nodeId, patch) {
 	if ("delay" in patch) { const dm = PSNodeDelayMin(n); n.delay = PSClamp(Number(patch.delay) || 0, dm, PS_MAX_DELAY); }
 	if ("enabled" in patch) n.enabled = patch.enabled !== false;
 	if ("force" in patch) n.force = !!patch.force;
-	if ("outfitItem" in patch) {
-		const ref=PSWearRef(patch.outfitItem);
-		if (ref) n.outfitItem=ref;
-		else delete n.outfitItem;
+	if ("outfitItem" in patch || "outfitPicks" in patch) {
+		delete n.outfitItem;
+		delete n.outfitPicks;
+		Object.assign(n,PSOutfitSelection(patch));
 	}
 	if ("outfitOnly" in patch) {
 		if (patch.outfitOnly===true) n.outfitOnly=true;
@@ -2832,6 +2832,7 @@ function PSIOValidateScript(sc) {
 		for (const field of ["nx","ny","verticalX","verticalY","varValue","varSetValue","varAddValue","varSubValue","varRandomMinValue","varRandomMaxValue","varLeftValue","varRightValue","countValue","varCalcRightValue","varCalcMinValue","varCalcMaxValue"])
 			PSIOCheck(n[field]==null || Number.isFinite(n[field]),"数值字段无效","Invalid numeric field",at+" · "+field);
 		PSIOCheck(n.outfitDraft==null || (typeof n.outfitDraft==="string" && n.outfitDraft.length<=PS_MAX_CODE),"服装草稿无效","Invalid outfit draft",at);
+		if (n.outfitPicks!=null) PSIOCheck(n.outfitItem==null && Array.isArray(n.outfitPicks) && PSWearRefs(n).length===n.outfitPicks.length,"道具列表无效或部位重复","Invalid item list or duplicate slot",at);
 		PSIOCheck(n.outfitItem==null || PSWearRef(n.outfitItem),"道具引用无效","Invalid item reference",at);
 		PSIOCheck(n.outfitSafety==null || ["normal","clothes","items","ask","temp"].includes(n.outfitSafety),"安全选项无效","Invalid outfit safety",at);
 		for (const field of ["outfitOnly","enabled","stop","force","showResult","countAutoReset","lotteryAutoReset"])
@@ -6991,13 +6992,22 @@ function PSWearRef(ref) {
 		typeof craft!=="string" || craft.length>128 || !Number.isSafeInteger(by) || by<0) return null;
 	return {group,name,...(craft?{craft,...(by?{by}:{})}:{})};
 }
+function PSWearRefs(n) {
+	const list=n?.outfitPicks ?? (n?.outfitItem?[n.outfitItem]:[]);
+	if (!Array.isArray(list) || list.length>64) return [];
+	const refs=list.map(PSWearRef);
+	if (refs.some(r=>!r) || new Set(refs.map(r=>r.group)).size!==refs.length) return [];
+	return refs;
+}
 function PSOutfitSelection(n) {
-	const ref=PSWearRef(n?.outfitItem);
-	return {...(n?.outfitOnly===true?{outfitOnly:true}:{}),...(ref?{outfitItem:ref}:{})};
+	const refs=PSWearRefs(n);
+	return {...(n?.outfitOnly===true?{outfitOnly:true}:{}),...(refs.length>1?{outfitPicks:refs}:refs.length?{outfitItem:refs[0]}:{})};
 }
 function PSWearLabel(n) {
-	const r=n.outfitItem;
-	if (!r) return PSIO("选择部位与道具","Select slot and item");
+	const refs=PSWearRefs(n);
+	return refs.length?refs.map(PSWearTitle).join(" → "):PSIO("选择部位与道具","Select slots and items");
+}
+function PSWearTitle(r) {
 	let title=r.name;
 	try { title=AssetGet(Player.AssetFamily,r.group,r.name)?.Description || title; } catch {}
 	return PSActGroupLabel(r.group)+" · "+(r.craft?"Craft · "+r.craft+" ("+title+")":title);
@@ -7049,7 +7059,18 @@ function PSWearRelease(job,abort=false) {
 	if (job.minimized && PSUI.open && PSUI.win.minimized) PSUIMinimizeToggle();
 }
 function PSWearStart(A,n,done) {
-	const ref=PSWearRef(n.outfitItem);
+	const refs=n.outfitOnly?PSWearRefs(n):[];
+	let index=0;
+	
+	function next() {
+		PSWearOne(A,n,refs[index],index>0,approved=>{
+			if (!approved || ++index>=refs.length) done();
+			else PSExtraTimer(A,next,150);
+		});
+	}
+	next();
+}
+function PSWearOne(A,n,ref,approved,done) {
 	const job={A,C:null,group:ref?.group,opened:false,clicked:false,finished:false};
 	const live=()=>PSRuns.get(A.runKey)===A;
 	const finish=(reason,close=false)=>{
@@ -7057,7 +7078,7 @@ function PSWearStart(A,n,done) {
 		job.finished=true;
 		PSWearRelease(job,close);
 		if (reason) PSToast(reason);
-		if (live()) done();
+		if (live()) done(approved || n.outfitSafety!=="ask");
 	};
 	const busy=PSIO("角色菜单正在使用，已跳过道具","Character menu busy, item skipped");
 	const unavailable=PSIO("该部位没有可用的指定道具或 Craft","Selected item or craft unavailable in this slot");
@@ -7132,9 +7153,10 @@ function PSWearStart(A,n,done) {
 		if (!job.C) return finish(PST("outfitTargetGone"));
 		if (job.C!==Player && (n.outfitSafety==="ask" || n.outfitSafety==="temp")) return finish(blocked);
 		PSWearActive=job;
-		if (n.outfitSafety==="ask" && job.C===Player) {
+		if (!approved && n.outfitSafety==="ask" && job.C===Player) {
 			if (PSUI.confirmOkCb) return finish(busy);
 			job.confirm=guard(()=>{
+				approved=true;
 				if (n.outfitOnly) open();
 				else {
 					if (job.C===Player && PSCanSend()) PSSendOutfit(n,A,true);
@@ -13380,6 +13402,19 @@ function PSPickerOpen(opts) {
 	const tr=(zh,en)=>PSUI.lang==="en"?en:zh;
 	const wear=opts.mode==="wear", item=opts.mode==="item" || wear, multi=opts.mode==="interact";
 	let preview=wear?Player:null;
+	const selected=new Map((opts.refs || []).map(r=>[r.group,r]));
+	function matches(r) {
+		const ref=selected.get(r.group);
+		return !!ref && ref.name===r.name && (ref.craft || "")===r.craft && (!ref.by || ref.by===r.by);
+	}
+	function toggleWear(r) {
+		const ref=PSWearRef(r);
+		if (!ref) return;
+		if (matches(r)) selected.delete(r.group);
+		else selected.set(r.group,ref);
+		render();
+		summary.scrollTop=summary.scrollHeight;
+	}
 	const limit=opts.limit || PS_MAX_INTERACT_ACTIONS;
 	const zones=item?PSActZonesAll():PSActZones();
 	const groups=zones.map(g=>g.name);
@@ -13470,25 +13505,26 @@ function PSPickerOpen(opts) {
 	const summary=el(right,"div",{display:"flex",gap:"6px",flexWrap:"wrap",maxHeight:"80px",overflowY:"auto",flexShrink:"0"});
 	const footer=el(panel,"div",{...rowStyle,flexWrap:"wrap",padding:"10px 14px",borderTop:"1px solid #384156"});
 	const note=el(footer,"div",{flex:"1",fontSize:"13px",color:"#bac7df",overflowWrap:"anywhere"});
+	if (wear) btn(footer,tr("清空","Clear"),()=>{selected.clear();render();});
 	if (multi) btn(footer,tr("清空","Clear"),()=>{actions.length=0;render();});
 	btn(footer,PST("cancelBtn"),PSUIActWinClose);
 	const ok=btn(footer,tr("确认","Confirm"),()=>{
-		const value=item?picked:multi?actions:group;
+		const value=wear?[...selected.values()]:item?picked:multi?actions:group;
 		if(!value) return;
 		PSUIActWinClose();
 		opts.save(value);
 	},true);
 	ok.id="ps-picker-confirm";
 	PSStyle(ok,{background:"#268a79",color:"white",fontWeight:"650"});
-	const count=g=>actions.filter(a=>a.g===g).length;
-	const partTitle=g=>label(g)+(multi && count(g)?"  ·  "+count(g):"");
+	const count=g=>wear?Number(selected.has(g)):actions.filter(a=>a.g===g).length;
+	const partTitle=g=>label(g)+((multi || wear) && count(g)?"  ·  "+count(g):"");
 	function paint(){
 		const ctx=canvas.getContext("2d");
 		if(ctx) ctx.clearRect(0,0,canvas.width,canvas.height);
 		PSPreviewDrawZones(canvas,g=>{
 			if(g===hover) return {stroke:"#fff",fill:"#ffffff38",width:2};
 			if(g===group) return {stroke:"#60e6d4",fill:"#2bcab74a",width:2.5};
-			if(multi && count(g)) return {stroke:"#a79cff",fill:"#9580ff44",width:2};
+			if((multi || wear) && count(g)) return {stroke:"#a79cff",fill:"#9580ff44",width:2};
 			return {stroke:"#94a3bb",fill:"#7084a630",width:1.3};
 		},zones);
 		status.textContent=partTitle(hover || group);
@@ -13539,7 +13575,46 @@ function PSPickerOpen(opts) {
 		}
 		return cache.get(group);
 	}
+	
+	const images=new Map();
+	let imageTimer;
+	function drawImages(){
+		clearTimeout(imageTimer);
+		for (const [img,entry] of images) {
+			if (!img.isConnected) {images.delete(img);continue;}
+			try {
+				const data=DrawGetImage(entry.path);
+				if (data?.width && data.height) {
+					const scale=Math.min(1,300/Math.max(data.width,data.height));
+					img.width=Math.max(1,Math.round(data.width*scale));
+					img.height=Math.max(1,Math.round(data.height*scale));
+					img.getContext("2d").drawImage(data,0,0,img.width,img.height);
+					img.dataset.loaded="true";
+					images.delete(img);
+					continue;
+				}
+				if (Date.now()<entry.deadline) continue;
+			} catch {}
+			img.hidden=true;
+			images.delete(img);
+		}
+		if (images.size) imageTimer=setTimeout(drawImages,150);
+	}
+	function queueImage(img) {
+		images.set(img,{path:img.dataset.preview,deadline:Date.now()+20000});
+	}
+	const observer=item && typeof IntersectionObserver==="function"?new IntersectionObserver(entries=>{
+		for (const e of entries) if (e.target.isConnected) {
+			if (e.isIntersecting) {queueImage(e.target);observer.unobserve(e.target);}
+			else images.delete(e.target);
+		}
+		drawImages();
+	},{root:results,rootMargin:"150px"}):null;
+	function stopImages(){
+		observer?.disconnect();clearTimeout(imageTimer);images.clear();
+	}
 	function render(){
+		stopImages();
 		const scroll=results.scrollTop;
 		const focused=typeof results.contains==="function" && results.contains(document.activeElement)?Array.from(results.children).indexOf(document.activeElement):-1;
 		const query=search.value.trim().toLowerCase();
@@ -13574,7 +13649,7 @@ function PSPickerOpen(opts) {
 				const title=(PSUI.lang==="zh"?names?.zh:names?.en) || r.title;
 				if(!match(r.title,title,names?.en,names?.zh,r.name,r.craft,r.group,label(r.group))) continue;
 				const detail=[r.craft?title:r.name,label(r.group),r.worn?tr("身穿","Worn"):wear&&r.craft?"Craft"+(r.by?" #"+r.by:""):r.recipe?tr("配方","Recipe"):r.room?tr("房间","Room"):""].filter(Boolean).join(" · ");
-				const b=rowButton(r.craft || title,detail,picked===r,()=>{picked=r;render();});
+				const b=rowButton(r.craft || title,detail,wear?matches(r):picked===r,wear?()=>toggleWear(r):()=>{picked=r;render();});
 				b.setAttribute("data-asset",r.name);
 				if (wear) {
 					if (r.craft) b.setAttribute("data-craft",r.craft);
@@ -13583,17 +13658,32 @@ function PSPickerOpen(opts) {
 				b.setAttribute("data-group",r.group);
 				if(r.asset && typeof AssetGetPreviewPath==="function"){
 					try {
-						const image=el(b,"img",{order:"-1",width:"100%",height:"72px",objectFit:"contain",borderRadius:"5px",background:"#d9dfeb"});
-						image.loading="lazy";image.alt="";
-						image.addEventListener("error",()=>image.style.visibility="hidden");
-						const path=AssetGetPreviewPath(r.asset);
-						if(/^Assets\/[\w-]+\/[\w-]+\/Preview$/.test(path)) image.src=path+"/"+encodeURIComponent(r.name)+".png";
+						const image=el(b,"canvas",{position:"static",margin:"0",pointerEvents:"none",order:"-1",width:"100%",height:"72px",objectFit:"contain",borderRadius:"5px",background:"#d9dfeb"});
+						image.setAttribute("aria-hidden","true");
+						image.width=image.height=1;
+						const a=r.asset;
+						const hidden=typeof CharacterAppearanceItemIsHidden==="function" && CharacterAppearanceItemIsHidden(a.Name,a.DynamicGroupName || a.Group.Name);
+						let suffix="";
+						try {suffix=a.DynamicPreviewImage?.(preview || Player) || "";} catch {}
+						image.dataset.preview=hidden?"Icons/HiddenItem.png":AssetGetPreviewPath(a)+"/"+a.Name+suffix+".png";
+						if (observer) observer.observe(image);
+						else queueImage(image);
 					} catch {}
 				}
 			}
-			note.textContent=picked?[label(picked.group),picked.craft&&!opts.duration?picked.craft:"",picked.name].filter(Boolean).join(" · "):tr("请选择物品","Select an item");
-			el(summary,"span",{fontSize:"12px",color:"#acbcd5"},wear?tr("预览只影响列表。执行时按实际目标重新检查库存和权限，橙字表示当前不可用。","Preview only. Inventory and permissions are checked again at run time. Orange indicates currently unavailable."):opts.duration?tr("穿戴时长按物品名计算，不区分制作名称。","Duration matches the item name, regardless of craft."):tr("优先列出当前格子的物品。同名物品换到同类格子仍可触发。","This slot appears first. Matching items also work across related slots."));
-			ok.disabled=!picked;
+			if (wear) {
+				for (const ref of selected.values()) {
+					const chip=btn(summary,PSWearTitle(ref)+" ×",()=>{selected.delete(ref.group);render();},true);
+					chip.dataset.removeSlot=ref.group;
+					PSStyle(chip,{padding:"3px 8px",fontSize:"12px",maxWidth:"100%",overflowWrap:"anywhere"});
+				}
+				note.textContent=tr("已选 ","Selected ")+selected.size+tr(" 件 · 再点取消，同格换款。橙字表示当前不可用。"," · Click again to remove. One per slot. Orange means unavailable.");
+				ok.disabled=false;
+			} else {
+				note.textContent=picked?[label(picked.group),picked.craft&&!opts.duration?picked.craft:"",picked.name].filter(Boolean).join(" · "):tr("请选择物品","Select an item");
+				el(summary,"span",{fontSize:"12px",color:"#acbcd5"},opts.duration?tr("穿戴时长按物品名计算，不区分制作名称。","Duration matches the item name, regardless of craft."):tr("优先列出当前格子的物品。同名物品换到同类格子仍可触发。","This slot appears first. Matching items also work across related slots."));
+				ok.disabled=!picked;
+			}
 		} else if(multi){
 			if(!cache.has(group)) cache.set(group,PSInteractActivityNames(group).map(a=>({a,...actionText(group,a)})));
 			for(const {a,title,names} of cache.get(group)){
@@ -13617,6 +13707,7 @@ function PSPickerOpen(opts) {
 
 		if(!results.children.length) el(results,"div",{gridColumn:"1/-1",color:"#aebbd2",padding:"15px"},tr("没有匹配项，试试切换部位或清空搜索。","No matches. Try another part or clear the search."));
 		results.scrollTop=scroll;
+		if (!observer && images.size) drawImages();
 		if(focused>=0 && results.children[focused]?.tagName==="BUTTON") results.children[focused].focus({preventScroll:true});
 	}
 	Object.assign(PSUI,{actWin:overlay,actCanvas:canvas,actChipEl:note,actOpen:true,picker:{previous,paint,choose}});
@@ -13646,7 +13737,7 @@ function PSPickerOpen(opts) {
 		});
 	}
 	const retry=setTimeout(drawPlayer,550);
-	PSUI.picker.cleanup=()=>clearTimeout(retry);
+	PSUI.picker.cleanup=()=>{clearTimeout(retry);stopImages();};
 	render();
 	overlay.addEventListener("keydown",e=>{
 		if(e.key!=="Tab")return;
@@ -14520,15 +14611,15 @@ function PSUINodeEditor(box, sc, node) {
 		}
 		if (node.outfitOnly) {
 			PSUI.textareaEl=null;
-			const ref=node.outfitItem;
+			const refs=PSWearRefs(node);
 			const pick=PSSmallBtn(PSWearLabel(node),()=>PSPickerOpen({
-				mode:"wear",target:node.outfitTarget,group:ref?.group,name:ref?.name,craft:ref?.craft,by:ref?.by,
-				save:r=>{PSUpdateNode(sc.id,node.id,{outfitItem:PSWearRef(r)});PSUIRenderAll();}
+				mode:"wear",target:node.outfitTarget,group:refs[0]?.group,refs,
+				save:outfitPicks=>{PSUpdateNode(sc.id,node.id,{outfitPicks});PSUIRenderAll();}
 			}));
 			pick.id="ps-outfit-item";
 			PSStyle(pick,{flex:"1",minWidth:"0",whiteSpace:"normal",overflowWrap:"anywhere",padding:"10px"});
 			sec2.appendChild(PSUIEditorRow(PSIO("部位与道具","Slot and item"),pick));
-			const hint=PSIO("使用原版穿戴或替换流程。已穿戴同款时跳过。找不到指定 Craft 时不会改用普通款。","Uses the native wear or swap action. Skips an existing match or a missing craft.");
+			const hint=PSIO("可跨部位多选，每格一件。按选择顺序穿戴，已穿同款或缺少指定 Craft 时跳过该件。","Select one item per slot. Wears in order, skipping existing matches and missing crafts.");
 			sec2.appendChild(PSEl("div",{fontSize:"12px",lineHeight:"1.6",color:PS_TEXT_DIM,padding:"6px 0"},PSEsc(hint)));
 		} else {
 			
