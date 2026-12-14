@@ -15,7 +15,7 @@ const PSErr = (...a) => console.error("[PlayScript]", ...a);
  
 const PS_SAVE_DEBOUNCE_MS = 400;
  
-const PS_VERSION = "1.14.325.1.147";   
+const PS_VERSION = "1.14.325.1.149";   
  
 let PSLastOutfitBlocked = [];
  
@@ -662,11 +662,14 @@ const PSStore = {
 						return PSNormalizeTimeJudge(Object.assign({}, n, {
 							id: n.id,
 							type: ntype,
-							text: String(n.text ?? "").slice(0, PSNodeTextCap(ntype)),
+							text: String(ntype==="outfit" && n.outfitOnly && typeof n.outfitDraft==="string" ? n.outfitDraft : n.text ?? "").slice(0, PSNodeTextCap(ntype)),
 							delay: PSClamp(Number(n.delay) || 0, 0, PS_MAX_DELAY),
 							enabled: n.enabled !== false,
 							force: !!n.force,
 							outfitTarget: n.outfitTarget === "self" ? "self" : "target",
+							...PSOutfitSelection(n),
+							...(ntype==="outfit" && (sc.kind==="item" || sc.pkgId || n.outfitSafety)?{outfitSafety:PSOutfitMode(sc,n.outfitSafety)}:{}),
+							...(n.outfitItemsMode==="override"?{outfitItemsMode:"override"}:{}),
 							outfitClothes: PSOutfitFlagsFromNode(n).outfitClothes,
 							outfitBody: PSOutfitFlagsFromNode(n).outfitBody,
 							outfitItems: PSOutfitFlagsFromNode(n).outfitItems,
@@ -2107,7 +2110,11 @@ function PSUpdateScript(id, patch) {
 	if ("interactTrigger" in patch) sc.interactTrigger = !!patch.interactTrigger;
 	if ("interactActions" in patch) sc.interactActions = PSInteractNormalizeActions(patch.interactActions);
 	if ("cloudBio" in patch) sc.cloudBio = !!patch.cloudBio;
-	if ("kind" in patch) { sc.kind = patch.kind === "item" ? "item" : "normal"; if (sc.kind !== "item") sc.itemBind = null; }
+	if ("kind" in patch) {
+		sc.kind = patch.kind === "item" ? "item" : "normal";
+		if (sc.kind !== "item") sc.itemBind = null;
+		for (const n of sc.nodes) if (n.type==="outfit") n.outfitSafety=PSOutfitMode(sc,n.outfitSafety);
+	}
 	if ("itemBind" in patch) sc.itemBind = PSNormalizeItemBind(patch.itemBind);
 	if ("itemNoItem" in patch) sc.itemNoItem = !!patch.itemNoItem;
 	if ("itemEvent" in patch) sc.itemEvent = PS_ITEM_EVENTS.includes(patch.itemEvent) ? patch.itemEvent : "";
@@ -2146,13 +2153,14 @@ function PSAddNode(scriptId, node, atIdx) {
 		enabled: !node || node.enabled !== false,
 		force: !!(node && node.force),
 		outfitTarget: (node && node.outfitTarget === "self") ? "self" : "target",
+		...PSOutfitSelection(node),
 		outfitClothes: PSOutfitFlagsFromNode(node).outfitClothes,
 		outfitBody: PSOutfitFlagsFromNode(node).outfitBody,
 		outfitItems: PSOutfitFlagsFromNode(node).outfitItems,
 		outfitCos: PSOutfitFlagsFromNode(node).outfitCos,
 		outfitLocks: !!(node && node.outfitLocks),
 		outfitItemsMode: (node && node.outfitItemsMode === "override") ? "override" : "add",   
-		outfitSafety: (["normal", "clothes", "ask", "temp"].indexOf(node && node.outfitSafety) >= 0) ? node.outfitSafety : "normal",   
+		outfitSafety: PSOutfitMode(sc,node?.outfitSafety),   
 		outfitGroups: (node && Array.isArray(node.outfitGroups)) ? node.outfitGroups.filter((g) => typeof g === "string") : null,
 		timeRules: PSNormalizeTimeRules(node && node.timeRules),
 		varOp: ((node || {}).varOp === "add" || (node || {}).varOp === "sub" || (node || {}).varOp === "random" || (node || {}).varOp === "resetlottery" || node?.varOp === "lastlottery" || (node || {}).varOp === "calc") ? (node || {}).varOp : "set",
@@ -2348,6 +2356,15 @@ function PSUpdateNode(scriptId, nodeId, patch) {
 	if ("delay" in patch) { const dm = PSNodeDelayMin(n); n.delay = PSClamp(Number(patch.delay) || 0, dm, PS_MAX_DELAY); }
 	if ("enabled" in patch) n.enabled = patch.enabled !== false;
 	if ("force" in patch) n.force = !!patch.force;
+	if ("outfitItem" in patch) {
+		const ref=PSWearRef(patch.outfitItem);
+		if (ref) n.outfitItem=ref;
+		else delete n.outfitItem;
+	}
+	if ("outfitOnly" in patch) {
+		if (patch.outfitOnly===true) n.outfitOnly=true;
+		else delete n.outfitOnly;
+	}
 	if ("outfitTarget" in patch) n.outfitTarget = patch.outfitTarget === "self" ? "self" : "target";
 	if ("outfitMode" in patch) {
 		
@@ -2363,7 +2380,7 @@ function PSUpdateNode(scriptId, nodeId, patch) {
 	if ("outfitCos" in patch) n.outfitCos = patch.outfitCos !== false;
 	if ("outfitLocks" in patch) n.outfitLocks = !!patch.outfitLocks;
 	if ("outfitItemsMode" in patch) n.outfitItemsMode = patch.outfitItemsMode === "override" ? "override" : "add";
-	if ("outfitSafety" in patch) n.outfitSafety = ["normal", "clothes", "ask", "temp"].indexOf(patch.outfitSafety) >= 0 ? patch.outfitSafety : "normal";
+	if ("outfitSafety" in patch || n.type==="outfit") n.outfitSafety=PSOutfitMode(sc,"outfitSafety" in patch?patch.outfitSafety:n.outfitSafety);
 	if ("outfitGroups" in patch) n.outfitGroups = Array.isArray(patch.outfitGroups) ? patch.outfitGroups.filter((g) => typeof g === "string") : null;
 	if ("timeRules" in patch) n.timeRules = PSNormalizeTimeRules(patch.timeRules);
 	if ("varOp" in patch) PSSwitchDataOp(n,["add","sub","random","resetlottery","lastlottery","calc"].includes(patch.varOp)?patch.varOp:"set");
@@ -2699,6 +2716,18 @@ function PSCallCycles(scripts) {
 	for (const s of scripts) visit(s);
 	return [...warnings];
 }
+
+function PSSharedOutfitScript(sc,keepDraft) {
+	if (!sc.nodes.some(n=>n.type==="outfit" && (sc.kind==="item" || n.outfitOnly))) return sc;
+	return {...sc,nodes:sc.nodes.map(n=>{
+		if (n.type!=="outfit") return n;
+		const mode=PSOutfitMode(sc,n.outfitSafety);
+		
+		const out=mode==="normal"?n:{...n,outfitSafety:mode,...PSOutfitScope(n,mode)};
+		if (mode==="clothes") Object.assign(out,{outfitItemsMode:"add",outfitGroups:null,outfitLocks:false});
+		return n.outfitOnly?{...out,text:"",...(keepDraft && n.text?{outfitDraft:n.text}:{})}:out;
+	})};
+}
 function PSShareBundle(roots, all = false) {
 	const st = PSStore.state;
 	if (!st) return null;
@@ -2722,7 +2751,7 @@ function PSShareBundle(roots, all = false) {
 		for (const r of PSVariableRefs(sc,st.folders))
 			if (r.scope==="global" || (r.scope==="auto" && Object.hasOwn(st.vars || {},r.name))) globals.add(r.name);
 	}
-	const scripts = [...wanted].map(id => ids.get(id));
+	const scripts = [...wanted].map(id => PSSharedOutfitScript(ids.get(id),true));
 	const folders = st.folders.filter(f=>f.kind!=="hidden" && (all || folderIds.has(f.id)));
 	return {app:"PlayScript",v:1,exportedAt:PSNow(),roots,folders,scripts,requiredGlobals:[...globals],warnings:[...warnings,...PSCallCycles(scripts)]};
 }
@@ -2802,7 +2831,10 @@ function PSIOValidateScript(sc) {
 		for (const k of PSGraphRefs) link(n[k],at);
 		for (const field of ["nx","ny","verticalX","verticalY","varValue","varSetValue","varAddValue","varSubValue","varRandomMinValue","varRandomMaxValue","varLeftValue","varRightValue","countValue","varCalcRightValue","varCalcMinValue","varCalcMaxValue"])
 			PSIOCheck(n[field]==null || Number.isFinite(n[field]),"数值字段无效","Invalid numeric field",at+" · "+field);
-		for (const field of ["enabled","stop","force","showResult","countAutoReset","lotteryAutoReset"])
+		PSIOCheck(n.outfitDraft==null || (typeof n.outfitDraft==="string" && n.outfitDraft.length<=PS_MAX_CODE),"服装草稿无效","Invalid outfit draft",at);
+		PSIOCheck(n.outfitItem==null || PSWearRef(n.outfitItem),"道具引用无效","Invalid item reference",at);
+		PSIOCheck(n.outfitSafety==null || ["normal","clothes","items","ask","temp"].includes(n.outfitSafety),"安全选项无效","Invalid outfit safety",at);
+		for (const field of ["outfitOnly","enabled","stop","force","showResult","countAutoReset","lotteryAutoReset"])
 			PSIOCheck(n[field]==null || typeof n[field]==="boolean","开关字段无效","Invalid switch",at+" · "+field);
 		for (const [field,values] of Object.entries({...PSVarExtraOptions,varCalcRightKind:["value","var","random"],varCalcMinKind:["var","value"],varCalcMaxKind:["var","value"],varRightKind:["value","var"],varScope:PSVarScopes,callMode:["wait","tail","parallel"],callEnv:["caller","self"],varOp:["set","add","sub","random","calc","resetlottery","lastlottery"]}))
 			PSIOCheck(n[field]==null || values.includes(n[field]),"选项无效","Invalid option",at+" · "+field);
@@ -3307,7 +3339,7 @@ function PSPkgFromScript(scriptId, items) {
 		v: 1,
 		name: String(sc.name || "").slice(0, 64),
 		items: itemList,
-		scripts: [JSON.parse(JSON.stringify(sc))],
+		scripts: [JSON.parse(JSON.stringify(PSSharedOutfitScript(sc,false)))],
 	};
 	const hash = PSPkgHash(PSPkgCanonical(body));
 	const pkgId = "p" + hash.slice(0, 12);
@@ -3349,6 +3381,7 @@ function PSPkgInstall(body, owner, hash) {
 		if (!raw || typeof raw !== "object") continue;
 		if (state.scripts.length >= PS_MAX_SCRIPTS) break;
 		const clean = JSON.parse(JSON.stringify(raw));
+		clean.kind="item";
 		
 		if (Array.isArray(clean.nodes)) {
 			clean.nodes = clean.nodes.filter((n) => n && n.type !== "chat" && n.type !== "leave");
@@ -3441,6 +3474,57 @@ function PSPkgRemove(pkgId, opts) {
 }
 
  
+function PSOutfitOriginal(it) {
+	if (!it) return null;
+	return PSDeepClone(typeof ServerBundledItemFromAppearanceItem==="function"
+		? ServerBundledItemFromAppearanceItem(it)
+		: {Group:it.Asset.Group.Name,Name:it.Asset.Name,Color:it.Color,Property:it.Property,Craft:it.Craft,Difficulty:it.Difficulty});
+}
+function PSOutfitTemporary(A,C) {
+	if (!A || C!==Player || !Array.isArray(C.Appearance)) return null;
+	const sc=PSFindScript(A.scriptId), rec=A.pkgId?PSPkgFind(A.pkgId):null;
+	if (!sc || sc.itemNoItem || (A.pkgId && (!rec || rec.noItem || rec.state==="paused"))) return null;
+	const matches=it=>rec?PSCharCarriesPkg({Appearance:[it]},rec):PSCharCarriesBind({Appearance:[it]},sc.itemBind);
+	const bound=new Set(C.Appearance.filter(matches).map(it=>it.Asset.Group.Name));
+	if (!bound.size) return null;
+	const before=new Map();
+	for (const it of C.Appearance) {
+		const g=it.Asset?.Group?.Name;
+		if (g && !bound.has(g) && ["clothes","items"].includes(PSOutfitClassOf({Group:g},C.AssetFamily || "Female3DCG")))
+			before.set(g,PSOutfitOriginal(it));
+	}
+	return {bound,commit(onlyGroup) {
+		const after=new Map(C.Appearance.map(it=>[it.Asset?.Group?.Name,it]));
+		const changes=[];
+		for (const g of new Set([...before.keys(),...after.keys()])) {
+			if (!g || bound.has(g) || (onlyGroup && g!==onlyGroup) || !["clothes","items"].includes(PSOutfitClassOf({Group:g},C.AssetFamily || "Female3DCG"))) continue;
+			const old=before.get(g) || null;
+			if (JSON.stringify(old)!==JSON.stringify(PSOutfitOriginal(after.get(g)))) changes.push([g,old]);
+		}
+		if (!changes.length) return;
+		let owner=rec;
+		if (!owner) {
+			const list=PSStore.state.outfitTemps ??= [];
+			owner=list.find(x=>x.scriptId===sc.id);
+			if (!owner) { owner={scriptId:sc.id,bind:PSDeepClone(sc.itemBind)};list.push(owner); }
+		}
+		owner.snaps ??= {};
+		for (const [g,old] of changes) if (!Object.hasOwn(owner.snaps,g)) owner.snaps[g]=old;
+		PSStore.requestSave();
+		PSScheduleItemCheck(150);
+	}};
+}
+function PSOutfitRestoreDetached(C) {
+	const st=PSStore.state;
+	if (!Array.isArray(st.outfitTemps)) return;
+	for (const entry of st.outfitTemps.slice()) {
+		if (PSCharCarriesBind(C,entry.bind)) continue;
+		st.outfitTemps.splice(st.outfitTemps.indexOf(entry),1);
+		PSRestoreOutfitRecord(entry);
+	}
+	if (!st.outfitTemps.length) delete st.outfitTemps;
+}
+
 
  
 function PSPkgSnapshot(pkgId, C, groups) {
@@ -3453,9 +3537,7 @@ function PSPkgSnapshot(pkgId, C, groups) {
 		if (Object.prototype.hasOwnProperty.call(rec.snaps, g)) continue;
 		const it = C.Appearance.find((x) => x && x.Asset && x.Asset.Group && x.Asset.Group.Name === g) || null;
 		
-		rec.snaps[g] = !it ? null : JSON.parse(JSON.stringify(typeof ServerBundledItemFromAppearanceItem === "function"
-			? ServerBundledItemFromAppearanceItem(it)
-			: { Group: g, Name: it.Asset.Name, Color: it.Color, Property: it.Property, Craft: it.Craft, Difficulty: it.Difficulty }));
+		rec.snaps[g] = PSOutfitOriginal(it);
 		n++;
 	}
 	if (n) PSStore.requestSave();
@@ -3464,7 +3546,9 @@ function PSPkgSnapshot(pkgId, C, groups) {
 
  
 function PSPkgRestoreSnapshot(pkgId) {
-	const rec = PSPkgFind(pkgId);
+	return PSRestoreOutfitRecord(PSPkgFind(pkgId));
+}
+function PSRestoreOutfitRecord(rec) {
 	if (!rec || !rec.snaps || typeof rec.snaps !== "object") return 0;
 	const C = (typeof Player !== "undefined" && Player) ? Player : null;
 	if (!C || !Array.isArray(C.Appearance)) return 0;
@@ -3480,8 +3564,8 @@ function PSPkgRestoreSnapshot(pkgId) {
 		}
 		const idx = C.Appearance.findIndex((x) => x && x.Asset && x.Asset.Group && x.Asset.Group.Name === g);
 		if (snap && snap.Asset) {
-			if (idx >= 0) C.Appearance[idx] = Object.assign({}, snap);
-			else C.Appearance.push(Object.assign({}, snap));
+			if (idx >= 0) C.Appearance[idx] = snap;
+			else C.Appearance.push(snap);
 			n++;
 		} else if (idx >= 0) {
 			C.Appearance.splice(idx, 1);
@@ -3491,12 +3575,8 @@ function PSPkgRestoreSnapshot(pkgId) {
 	rec.snaps = null;
 	PSStore.requestSave();
 	if (n) {
-		try { if (typeof CharacterRefresh === "function") CharacterRefresh(C); } catch (e) {   }
-		try {
-			if (typeof ServerSend === "function" && C.CharacterID) {
-				ServerSend("ChatRoomCharacterUpdate", { ID: C.CharacterID, Appearance: C.Appearance, ActivePose: C.ActivePose });
-			}
-		} catch (e) {   }
+		try { if (typeof CharacterRefresh==="function") CharacterRefresh(C,true); } catch(e) { PSErr(e); }
+		try { if (PSCanSend() && typeof ChatRoomCharacterUpdate==="function") ChatRoomCharacterUpdate(C); } catch(e) { PSErr(e); }
 	}
 	return n;
 }
@@ -3698,6 +3778,7 @@ function PSItemScanCore() {
 	if (!C || !Array.isArray(C.Appearance)) return;
 	if (!C.Appearance.length) return;   
 	try { PSWatchCharacter(C); } catch (e) {   }
+	PSOutfitRestoreDetached(C);
 	const now = PSNow();
 	const seen = {};
 	let changed = false;   
@@ -3736,6 +3817,7 @@ function PSItemScanCore() {
 			}
 			continue;
 		}
+		if (rec.snaps && !PSCharCarriesPkg(C,rec)) PSPkgRestoreSnapshot(rec.pkgId);
 		if (seen[rec.pkgId]) continue;
 		if (rec.state !== "paused") {
 			rec.state = "paused";
@@ -6573,7 +6655,15 @@ function PSOutfitClassOf(b, family) {
 	return "none";
 }
 
-
+ 
+function PSOutfitMode(sc,value) {
+	if (sc?.kind!=="item" && !sc?.pkgId) return "normal";
+	return ["clothes","items","ask","temp"].includes(value)?value:"ask";
+}
+function PSOutfitScope(n,mode) {
+	if (mode==="normal") return PSOutfitFlagsFromNode(n);
+	return {outfitClothes:mode!=="items",outfitItems:mode!=="clothes",outfitBody:false,outfitCos:false};
+}
  
 function PSOutfitFlagsFromNode(n) {
 	if (n && typeof n === "object" &&
@@ -6632,7 +6722,7 @@ function PSDecodeOutfitCode(code) {
 
 
  
-function PSOutfitRemoveDependents(C, removed, fromSelf, params) {
+function PSOutfitRemoveDependents(C, removed, fromSelf, params, allowGroup) {
 	if (!C || !Array.isArray(C.Appearance) || !Array.isArray(removed) || !removed.length) return [];
 	const removedSet = new Set();
 	const queue = removed.slice();
@@ -6641,7 +6731,7 @@ function PSOutfitRemoveDependents(C, removed, fromSelf, params) {
 		const list = (parent && parent.Asset && Array.isArray(parent.Asset.RemoveItemOnRemove)) ? parent.Asset.RemoveItemOnRemove : null;
 		if (!list || !list.length) continue;
 		for (const spec of list) {
-			if (!spec || typeof spec.Group !== "string") continue;
+			if (!spec || typeof spec.Group !== "string" || (allowGroup && !allowGroup(spec.Group))) continue;
 			const idx = C.Appearance.findIndex((x) => {
 				if (!x || !x.Asset || !x.Asset.Group || x.Asset.Group.Name !== spec.Group) return false;
 				if (spec.Name && x.Asset.Name !== spec.Name) return false;
@@ -6720,7 +6810,7 @@ function PSApplyOutfit(C, bundle, opts) {
 			}
 			C.Appearance = kept;
 			
-			PSOutfitRemoveDependents(C, removed, fromSelf, params);
+			PSOutfitRemoveDependents(C, removed, fromSelf, params, opts.allowGroup);
 			didPreremove = true;
 		} catch (e) {   }
 	}
@@ -6807,6 +6897,7 @@ function PSApplyOutfit(C, bundle, opts) {
 				const it = C.Appearance[i];
 				if (!it || !it.Asset || !it.Asset.Group) continue;
 				const g = it.Asset.Group;
+				if (opts.allowGroup && !opts.allowGroup(g.Name)) continue;
 				if (codeGroups.has(g.Name)) continue;      
 				if (g.AllowNone === false) continue;       
 				const cls = PSOutfitClassOf({ Group: g.Name }, family);
@@ -6863,8 +6954,8 @@ function PSApplyOutfit(C, bundle, opts) {
  
 
  
-function PSOutfitPrepareBundle(node, bundle, family) {
-	const flags = PSOutfitFlagsFromNode(node);
+function PSOutfitPrepareBundle(node, bundle, family, mode="normal") {
+	const flags = PSOutfitScope(node,mode);
 	const locks = !!(node && node.outfitLocks);
 	const selGroups = Array.isArray(node && node.outfitGroups) ? node.outfitGroups : null;
 	const out = [];
@@ -6891,21 +6982,183 @@ function PSOutfitPrepareBundle(node, bundle, family) {
 	return out;
 }
 
-function PSSendOutfit(node) {
+
+function PSWearRef(ref) {
+	if (!ref || typeof ref!=="object" || Array.isArray(ref)) return null;
+	const {group,name,craft="",by=0}=ref;
+	if (typeof group!=="string" || !/^Item\w{1,63}$/.test(group) ||
+		typeof name!=="string" || !name.trim() || name.length>128 ||
+		typeof craft!=="string" || craft.length>128 || !Number.isSafeInteger(by) || by<0) return null;
+	return {group,name,...(craft?{craft,...(by?{by}:{})}:{})};
+}
+function PSOutfitSelection(n) {
+	const ref=PSWearRef(n?.outfitItem);
+	return {...(n?.outfitOnly===true?{outfitOnly:true}:{}),...(ref?{outfitItem:ref}:{})};
+}
+function PSWearLabel(n) {
+	const r=n.outfitItem;
+	if (!r) return PSIO("选择部位与道具","Select slot and item");
+	let title=r.name;
+	try { title=AssetGet(Player.AssetFamily,r.group,r.name)?.Description || title; } catch {}
+	return PSActGroupLabel(r.group)+" · "+(r.craft?"Craft · "+r.craft+" ("+title+")":title);
+}
+function PSWearAuthor(craft) {
+	if (craft && Player.Crafting?.includes(craft)) return Player.MemberNumber;
+	return craft?.MemberNumber || 0;
+}
+function PSWearMatches(r,it) {
+	return !!r && it?.Asset?.Group?.Name===r.group && it.Asset.Name===r.name &&
+		(r.craft ? it.Craft?.Name===r.craft && (!r.by || r.by===PSWearAuthor(it.Craft)) : !it.Craft);
+}
+function PSWearGroup(C,group) {
+	const g=AssetGroupGet(C.AssetFamily,group);
+	return g?.IsItem() && g.Zone?.length ? g : null;
+}
+
+function PSWearRows(C,group) {
+	if (!C || typeof DialogInventoryBuild!=="function" || typeof DialogMenuMapping==="undefined") return [];
+	const g=PSWearGroup(C,group);
+	if (!g || DialogMenuMode==="permissions") return [];
+	const saved=DialogInventory, offset=DialogInventoryOffset;
+	try {
+		DialogInventoryBuild(C,g,false,false,false);
+		const current=InventoryGet(C,group);
+		return DialogInventory.filter(it=>it.Asset?.Wear && it.Asset.Group.Name===group && !it.Asset.IsCharacter && !it.Craft?.Disabled)
+			.map(it=>({group,name:it.Asset.Name,title:it.Asset.Description || it.Asset.Name,asset:it.Asset,
+				craft:it.Craft?.Name || "",by:PSWearAuthor(it.Craft),worn:!!it.Worn,normal:!it.Craft,
+				status:it.Worn ? "" : DialogMenuMapping.items.GetClickStatus(C,it,current),item:it}));
+	} finally {
+		DialogInventory=saved;
+		DialogInventoryOffset=offset;
+	}
+}
+function PSWearTarget(n,A) {
+	const id=A.targetNum;
+	if (n.outfitTarget==="self" || !id || id===Player.MemberNumber) return Player;
+	return ChatRoomCharacter.find(c=>c.MemberNumber===id);
+}
+let PSWearActive=null;
+function PSWearRelease(job,abort=false) {
+	if (!job || job!==PSWearActive) return;
+	PSWearActive=null;
+	if (job.temp) { try { job.temp.commit(job.group); } catch(e) { PSErr(e); } }
+	if (job.confirm && PSUI.confirmOkCb===job.confirm) {PSUI.confirmCancelCb=null; PSUIConfirmClose();}
+	if (abort && (job.opened || job.clicked) && CurrentCharacter===job.C && (!job.clicked || DialogMenuMode==="struggle" && job.C.FocusGroup?.Name===job.group)) {
+		try { DialogLeave(); } catch(e) { PSErr(e); }
+	}
+	if (job.minimized && PSUI.open && PSUI.win.minimized) PSUIMinimizeToggle();
+}
+function PSWearStart(A,n,done) {
+	const ref=PSWearRef(n.outfitItem);
+	const job={A,C:null,group:ref?.group,opened:false,clicked:false,finished:false};
+	const live=()=>PSRuns.get(A.runKey)===A;
+	const finish=(reason,close=false)=>{
+		if (job.finished) return;
+		job.finished=true;
+		PSWearRelease(job,close);
+		if (reason) PSToast(reason);
+		if (live()) done();
+	};
+	const busy=PSIO("角色菜单正在使用，已跳过道具","Character menu busy, item skipped");
+	const unavailable=PSIO("该部位没有可用的指定道具或 Craft","Selected item or craft unavailable in this slot");
+	const blocked=PSIO("原版互动权限或当前状态不允许使用该道具","Item interaction unavailable");
+	const guard=fn=>()=>{
+		if (!live()) return;
+		try { fn(); } catch(e) { PSErr("PSWearStart",e);finish(blocked,true); }
+	};
+	const later=(fn,ms=100)=>PSExtraTimer(A,guard(fn),ms);
+	function monitor() {
+		if (!PSCanSend() || CurrentCharacter!==job.C || job.C.FocusGroup?.Name!==ref.group) {
+			finish();
+			return;
+		}
+		
+		if (DialogMenuMode==="items" || DialogMenuMode==="dialog" || !DialogMenuMode) {
+			if (job.opened) DialogLeave();
+			finish();
+			return;
+		}
+		later(monitor);
+	}
+	function click() {
+		const C=job.C;
+		if (CurrentCharacter!==C || !PSCanSend() || PSWearTarget(n,A)!==C || !C.AllowItem ||
+			!DialogIntro(Player) || !DialogAllowItemScreenException() || DialogDontAllowItemDistance()) return finish(blocked,true);
+		if (DialogMenuMode!=="dialog" && DialogMenuMode!=="items") return finish(busy);
+		DialogChangeFocusToGroup(C,ref.group);
+		if (CurrentCharacter!==C || C.FocusGroup?.Name!==ref.group || DialogMenuMode!=="items") return finish(blocked,true);
+		DialogInventoryBuild(C,C.FocusGroup,false,false,false);
+		const it=DialogInventory.find(x=>PSWearMatches(ref,x) && x.Asset.Wear && !x.Asset.IsCharacter && !x.Craft?.Disabled);
+		if (!it || it.Worn) return finish(it?null:unavailable,true);
+		const current=InventoryGet(C,ref.group);
+		const status=DialogMenuMapping.items.GetClickStatus(C,it,current);
+		if (status) return finish(status,true);
+		if (n.outfitSafety==="temp") {
+			job.temp=PSOutfitTemporary(A,C);
+			if (!job.temp || job.temp.bound.has(ref.group)) return finish(PST("outfitNoBind"),true);
+		}
+		DialogItemClick(it,C,current);
+		job.clicked=true;
+		later(monitor);
+	}
+	function awaitPermission() {
+		if (job.allowed===false || CurrentCharacter!==job.C || Date.now()>job.deadline) return finish(blocked,true);
+		if (job.allowed) click();
+		else later(awaitPermission);
+	}
+	function open() {
+		if (PSWearActive!==job) return;
+		const C=job.C;
+		if ((CurrentCharacter && CurrentCharacter!==C) || CurrentScreen!=="ChatRoom" || StruggleMinigameIsRunning()) return finish(busy);
+		if (!PSCanSend() || PSWearTarget(n,A)!==C || !PSWearGroup(C,ref.group) ||
+			(C!==Player && !ServerChatRoomGetAllowItem(Player,C))) return finish(blocked);
+		const row=PSWearRows(C,ref.group).find(r=>PSWearMatches(ref,r.item));
+		if (!row || row.worn || row.status) return finish(!row?unavailable:row.status);
+		if (!CurrentCharacter) {
+			job.deadline=Date.now()+6000;
+			ChatRoomFocusCharacter(C);
+			if (CurrentCharacter!==C) return finish(blocked);
+			job.opened=true;
+		} else if (!C.AllowItem || !["dialog","items"].includes(DialogMenuMode)) return finish(busy);
+		if (PSUI.open && !PSUI.win.minimized) { PSUIMinimizeToggle(); job.minimized=true; }
+		if (C===Player || !job.opened) click();
+		else later(awaitPermission);
+	}
+	const waitUntil=Date.now()+60000;
+	function start() {
+		if (n.outfitOnly && (!ref || n.outfitSafety==="clothes")) return finish(unavailable);
+		if (PSWearActive) return Date.now()<waitUntil ? later(start,200) : finish(busy);
+		job.C=PSWearTarget(n,A);
+		if (!job.C) return finish(PST("outfitTargetGone"));
+		if (job.C!==Player && (n.outfitSafety==="ask" || n.outfitSafety==="temp")) return finish(blocked);
+		PSWearActive=job;
+		if (n.outfitSafety==="ask" && job.C===Player) {
+			if (PSUI.confirmOkCb) return finish(busy);
+			job.confirm=guard(()=>{
+				if (n.outfitOnly) open();
+				else {
+					if (job.C===Player && PSCanSend()) PSSendOutfit(n,A,true);
+					finish();
+				}
+			});
+			if (!PSUIConfirmOpen({title:PST("outfitAskTitle"),message:n.outfitOnly?PSWearLabel(n):PST("outfitAskBody"),confirmLabel:PST("outfitAskOk"),
+				onConfirm:job.confirm,onCancel:()=>finish()})) return finish(blocked);
+			
+			const pending=()=>{if (PSUI.confirmOkCb===job.confirm) later(pending,250);};
+			pending();
+		} else open();
+	}
+	guard(start)();
+}
+
+function PSSendOutfit(node, run=PSRunContext(), approved=false) {
+	if (node?.outfitOnly) return false; 
 	const code = PSNormalizeCode(node && node.text);
 	if (!code) return false;
 	if (!PSCanSend()) return false;
 	const bundle = PSDecodeOutfitCode(code);
 	if (!bundle) { PSToast(PST("outfitBad")); return false; }
-	let C = null;
-	if (node && node.outfitTarget === "self") {
-		C = (typeof Player !== "undefined" && Player) ? Player : null;
-	} else {
-		const curRun = PSRunContext();
-		const num = curRun ? curRun.targetNum : null;
-		C = PSCharObjectOf(num);
-		if (!C) C = (typeof Player !== "undefined" && Player) ? Player : null;
-	}
+	const C=node.outfitTarget==="self" || !run?.targetNum ? Player : PSCharObjectOf(run.targetNum);
 	if (!C) return false;
 	
 	if (typeof Player === "undefined" || !Player || C !== Player) {
@@ -6915,28 +7168,21 @@ function PSSendOutfit(node) {
 		}
 	}
 	const family = (typeof C.AssetFamily === "string" && C.AssetFamily) ? C.AssetFamily : "Female3DCG";
-	const filtered = PSOutfitPrepareBundle(node, bundle, family);
-	const selGroups = (node && Array.isArray(node.outfitGroups)) ? node.outfitGroups : null;
-	
-	let clearOnly = (node && node.outfitItemsMode === "override") && !!selGroups && selGroups.length > 0;
-	if (!filtered.length && !clearOnly) { PSToast(PST("outfitNone")); return false; }
-	
-	const noneSkipped = bundle.filter((b) => b && PSOutfitClassOf(b, family) === "none");
-	
-	const safety = (node && node.outfitSafety) || "normal";
-	const run = PSRunContext();
-	let applyBundle = filtered;
-	if (safety === "clothes") {
-		applyBundle = filtered.filter((b) => PSOutfitClassOf(b, family) === "clothes");
-		if (!applyBundle.length) { PSToast(PST("outfitNone")); return false; }
-		clearOnly = false;   
-	}
+	const safety=PSOutfitMode(run?.itemScript?{kind:"item"}:PSFindScript(run?.scriptId),node.outfitSafety);
+	if (safety==="ask" && (!approved || C!==Player)) return false;
+	const temp=safety==="temp"?PSOutfitTemporary(run,C):null;
+	if (safety==="temp" && !temp) { PSToast(PST("outfitNoBind"));return false; }
+	const flags=PSOutfitScope(node,safety);
+	const allowGroup=g=>!temp?.bound.has(g) && PSOutfitClassAllowed(PSOutfitClassOf({Group:g},family),flags);
+	const applyBundle=PSOutfitPrepareBundle(node,bundle,family,safety).filter(b=>allowGroup(b.Group));
+	const selGroups=flags.outfitItems && Array.isArray(node.outfitGroups)?node.outfitGroups.filter(allowGroup):null;
+	const itemsMode=flags.outfitItems && node.outfitItemsMode==="override"?"override":"add";
+	if (!applyBundle.length && !(itemsMode==="override" && selGroups?.length)) { PSToast(PST("outfitNone"));return false; }
+	const noneSkipped=bundle.filter(b=>b && PSOutfitClassOf(b,family)==="none");
 	const doApply = () => {
-		if (safety === "temp" && run && run.pkgId) PSPkgSnapshot(run.pkgId, C, applyBundle.map((b) => b && b.Group).filter((g) => typeof g === "string"));
-		const r = PSApplyOutfit(C, applyBundle, {
-			itemsMode: (node && node.outfitItemsMode === "override") ? "override" : "add",
-			selGroups,
-		});
+		let r;
+		try { r=PSApplyOutfit(C,applyBundle,{itemsMode,selGroups,allowGroup:safety==="normal"?null:allowGroup}); }
+		finally { temp?.commit(); }
 		if (r === "fail") {
 			if (PSLastOutfitBlocked.length) {
 				const list = PSLastOutfitBlocked.slice(0, 6).join("、") + (PSLastOutfitBlocked.length > 6 ? "…" : "");
@@ -6961,15 +7207,6 @@ function PSSendOutfit(node) {
 		}
 		return true;
 	};
-	if (safety === "ask" && C === (typeof Player !== "undefined" ? Player : null)) {
-		PSUIConfirmOpen({
-			title: PST("outfitAskTitle"),
-			message: PST("outfitAskBody"),
-			confirmLabel: PST("outfitAskOk"),
-			onConfirm: () => { try { doApply(); } catch (e) { PSErr(e); } },
-		});
-		return true;
-	}
 	return doApply();
 }
 
@@ -6996,7 +7233,7 @@ function PSSendNode(node) {
 
  
 function PSPlayableNode(n) {
-	return n.enabled !== false && (["leave","judge","call","var"].includes(n.type) || !!PSNormalizeText(n.text));
+	return n.enabled !== false && (["leave","judge","call","var"].includes(n.type) || (n.type==="outfit" && n.outfitOnly===true) || !!PSNormalizeText(n.text));
 }
 
 
@@ -7167,6 +7404,7 @@ function PSRun(s, nodes, triggerNum, targetNum, opts) {
 		nodes: nodes.map((n) => ({
 			id: n.id, type: n.type,
 			text: (n.type === "outfit" ? PSNormalizeCode(n.text) : PSNormalizeText(n.text)),
+			...PSOutfitSelection(n),
 			delay: n.delay, force: !!n.force,
 			outfitTarget: n.outfitTarget === "self" ? "self" : "target",
 			outfitClothes: n.outfitClothes !== false,
@@ -7175,7 +7413,7 @@ function PSRun(s, nodes, triggerNum, targetNum, opts) {
 			outfitCos: n.outfitCos !== false,
 			outfitLocks: !!n.outfitLocks,
 			outfitItemsMode: n.outfitItemsMode === "override" ? "override" : "add",
-			outfitSafety: ["normal", "clothes", "ask", "temp"].indexOf(n.outfitSafety) >= 0 ? n.outfitSafety : "normal",
+			outfitSafety: PSOutfitMode(s,n.outfitSafety),
 			varOp: n.varOp || "set",
 			varScope: n.varScope || "script",
 			varName: String(n.varName || ""),
@@ -7385,6 +7623,11 @@ function PSAdvanceRun(A) {
 			A.nextAt = PSNow() + residual;
 			A.timer = setTimeout(fire, residual);
 			PSUIRenderStatus();
+			return;
+		}
+		if (next.type==="outfit" && (next.outfitOnly || next.outfitSafety==="ask")) {
+			if (!PSCanSend()) { PSAbortRun(A,false,"noroom"); return; }
+			PSWearStart(A,next,()=>{PSRunExtras(A,next); PSAdvanceRun(A);});
 			return;
 		}
 		const prevRun = PSCurrentRun;
@@ -7692,6 +7935,11 @@ function PSRunExtras(A,node) {
 		if (!n || seen.has(id) || PSRuns.get(A.runKey)!==A) return;
 		seen.add(id);
 		const execute=()=>{
+			if (n.type==="outfit" && (n.outfitOnly || n.outfitSafety==="ask")) {
+				if (!PSCanSend()) { PSAbortRun(A,false,"noroom"); return; }
+				PSWearStart(A,n,()=>{for (const child of n.extraIds || []) follow(child);follow(n.nextId);});
+				return;
+			}
 			const prev=PSCurrentRun, saved=A.lastJudge;
 			let nextId=n.nextId;
 			PSCurrentRun=A;
@@ -7834,6 +8082,7 @@ function PSAbortRun(A, silent, reason) {
 	if (!A) return false;
 	A.done = true;
 	A.aborted = true;
+	if (PSWearActive?.A===A) PSWearRelease(PSWearActive,true);
 	if (A.extraTimers) {
 		for (const timer of A.extraTimers) clearTimeout(timer);
 		A.extraTimers.clear();
@@ -8254,6 +8503,13 @@ function PSInstallHooks(mod) {
 		try { return fn(...args); } catch (e) { PSErr(e); }
 	};
 
+	
+	PSHookWhen(mod,"ChatRoomAllowItem",10,(args,next)=>{
+		const result=next(args),data=args[0];
+		if (PSWearActive && PSWearActive.C.MemberNumber===data?.MemberNumber && typeof data?.AllowItem==="boolean")
+			PSWearActive.allowed=data.AllowItem;
+		return result;
+	});
 	
 	PSHookWhen(mod, "ChatRoomSendChat", 10, (args, next) => {
 		if (typeof document !== "undefined") {
@@ -8940,11 +9196,12 @@ kindItem: "道具演出剧本（可随自定义拘束传输）",
 	pkgScriptUninstall: "强制卸载",
 	pkgScriptUninstallConfirm: "强制卸载剧本「{0}」？",
 itemKindHint: "道具剧本只能使用 RP / 旁白 / Action / 判定 / 服装节点；不能发送普通说话，也不能离开房间。推送时对方只接收这一份。",
-outfitSafetyLabel: "服装安全选项",
-outfitSafetyNormal: "正常应用（不额外限制）",
-outfitSafetyClothes: "只改服装类（不碰道具/身体）",
-outfitSafetyAsk: "先征求同意（穿戴者确认后才应用）",
-outfitSafetyTemp: "临时应用（拘束移除时还原）",
+outfitSafetyLabel: "操作模式",
+outfitNoBind: "临时应用需要穿戴绑定物品，且不能替换绑定物品本身。",
+outfitSafetyClothes: "只改服装",
+outfitSafetyItems: "只改道具",
+outfitSafetyAsk: "征求许可",
+outfitSafetyTemp: "临时应用",
 outfitAskTitle: "是否允许改动外观",
 outfitAskBody: "道具剧本请求改动你的外观（服装 / 道具）。同意后才会应用；不同意则跳过这一句。",
 outfitAskOk: "允许",
@@ -9597,11 +9854,12 @@ kindItem: "Item show script (travels with a custom restraint)",
 	pkgScriptUninstall: "Force uninstall",
 	pkgScriptUninstallConfirm: "Force uninstall script \"{0}\"?",
 itemKindHint: "Item scripts may only use RP / narration / action / judge / outfit nodes; they cannot send chat or leave the room. Only these can be pushed to another player.",
-outfitSafetyLabel: "Outfit safety",
-outfitSafetyNormal: "Normal (no extra limits)",
-outfitSafetyClothes: "Clothes only (no items/body)",
-outfitSafetyAsk: "Ask the wearer first",
-outfitSafetyTemp: "Temporary (restore when the restraint is removed)",
+outfitSafetyLabel: "Operation",
+outfitNoBind: "Temporary mode requires the bound item and cannot replace it.",
+outfitSafetyItems: "Items only",
+outfitSafetyClothes: "Clothing only",
+outfitSafetyAsk: "Ask permission",
+outfitSafetyTemp: "Temporary",
 outfitAskTitle: "Allow appearance change?",
 outfitAskBody: "An item script wants to change your appearance (clothes / items). Accept to apply, decline to skip this line.",
 outfitAskOk: "Allow",
@@ -12173,7 +12431,7 @@ function PSGraphBody(n, sc) {
 	} else if (n.type === "judge") {
 		body = PSJudgeSummary(n);
 	} else {
-		body = n.type === "outfit" ? PST("outfitPreview") : String(n.text || "").slice(0, 100) || PST("graphEmpty");
+		body = n.type === "outfit" ? (n.outfitOnly?PSWearLabel(n):PST("outfitPreview")) : String(n.text || "").slice(0, 100) || PST("graphEmpty");
 	}
 	return body;
 }
@@ -12771,7 +13029,7 @@ function PSUIFlowBuild() {
 		const preview = PSEl("div", {
 			fontSize: "13px", color: PS_TEXT, marginTop: "3px", whiteSpace: "pre-wrap",
 			maxHeight: "42px", overflow: "hidden", wordBreak: "break-word",
-		}, PSEsc(n.type === "leave" ? PST("leavePreview") : (n.type === "outfit" ? (PST("outfitPreview") + "：" + PSUINodePreview(n.text)) : (n.type === "judge" ? PSUIJudgePreview(n) : PSUINodePreview(n.text)))));
+		}, PSEsc(n.type === "leave" ? PST("leavePreview") : (n.type === "outfit" ? (n.outfitOnly?PSWearLabel(n):PST("outfitPreview") + "：" + PSUINodePreview(n.text)) : (n.type === "judge" ? PSUIJudgePreview(n) : PSUINodePreview(n.text)))));
 		mid.appendChild(preview);
 		card.appendChild(mid);
 		const cb = document.createElement("input");
@@ -13120,7 +13378,8 @@ function PSPickerOpen(opts) {
 	if (typeof document==="undefined" || !document.body) return;
 	PSUIActWinClose();
 	const tr=(zh,en)=>PSUI.lang==="en"?en:zh;
-	const item=opts.mode==="item", multi=opts.mode==="interact";
+	const wear=opts.mode==="wear", item=opts.mode==="item" || wear, multi=opts.mode==="interact";
+	let preview=wear?Player:null;
 	const limit=opts.limit || PS_MAX_INTERACT_ACTIONS;
 	const zones=item?PSActZonesAll():PSActZones();
 	const groups=zones.map(g=>g.name);
@@ -13162,7 +13421,7 @@ function PSPickerOpen(opts) {
 	const panel=el(overlay,"div",{width:"min(960px,96vw)",height:"min(710px,95vh)",display:"flex",flexDirection:"column",background:"#191e2c",border:"1px solid #44516b",borderRadius:"15px",boxShadow:"0 25px 85px #0009",overflow:"hidden"});
 	panel.setAttribute("role","dialog");
 	panel.setAttribute("aria-modal","true");
-	const title=item?tr("选择物品","Choose item"):multi?tr("选择互动动作","Choose interactions"):PST("actWinTitle");
+	const title=wear?tr("仅道具模式 · 选择部位和道具","Item only · Choose slot and item"):item?tr("选择物品","Choose item"):multi?tr("选择互动动作","Choose interactions"):PST("actWinTitle");
 	panel.setAttribute("aria-label",title);
 	el(panel,"style",{},`
 #ps-picker * {box-sizing:border-box}
@@ -13182,6 +13441,13 @@ function PSPickerOpen(opts) {
 `);
 	const head=el(panel,"div",{...rowStyle,padding:"12px 16px",borderBottom:"1px solid #343e53"});
 	el(head,"strong",{fontSize:"17px",flex:"1"},title);
+	if (wear && opts.target!=="self") {
+		const who=el(head,"select",{maxWidth:"42%",padding:"6px",color:"#eef4ff",background:"#293348",borderRadius:"6px"});
+		who.setAttribute("aria-label",tr("预览库存","Preview inventory"));
+		const candidates=[Player,...(typeof ChatRoomCharacter!=="undefined"?ChatRoomCharacter:[]).filter(c=>c!==Player && c.MemberNumber && ServerChatRoomGetAllowItem(Player,c))];
+		for (const c of candidates) el(who,"option",{},tr("预览 · ","Preview · ")+(c===Player?tr("自己","Self"):PSCharDisplayName(c)+" #"+c.MemberNumber)).value=String(c.MemberNumber);
+		who.addEventListener("change",()=>{preview=candidates.find(c=>String(c.MemberNumber)===who.value) || Player;cache.clear();choose(group);drawPlayer();});
+	}
 	btn(head,"×",PSUIActWinClose).setAttribute("aria-label",PST("closeTitle"));
 	const body=el(panel,"div"); body.className="ps-picker-main";
 	const left=el(body,"div",{display:"flex",flexDirection:"column",minHeight:"0",background:"#121725",padding:"10px",gap:"8px"});
@@ -13267,7 +13533,10 @@ function PSPickerOpen(opts) {
 		render();
 	}
 	function items(){
-		if(!cache.has(group)) cache.set(group,PSPickerItems(group));
+		if(!cache.has(group)) {
+			try { cache.set(group,wear?PSWearRows(preview,group):PSPickerItems(group)); }
+			catch(e) { PSErr("Picker",e);cache.set(group,[]); }
+		}
 		return cache.get(group);
 	}
 	function render(){
@@ -13280,7 +13549,7 @@ function PSPickerOpen(opts) {
 		select.value=group;
 		paint();
 		if(item){
-			for(const [id,title] of [["all",tr("全部","All")],["worn",tr("身穿","Worn")],["room",tr("房间","Room")],["craft","Craft"],["catalog",tr("资源库","Catalog")],["manual",tr("手填","Manual")]]) {
+			for(const [id,title] of wear?[["all",tr("全部","All")],["normal",tr("普通","Standard")],["craft","Craft"]]:[["all",tr("全部","All")],["worn",tr("身穿","Worn")],["room",tr("房间","Room")],["craft","Craft"],["catalog",tr("资源库","Catalog")],["manual",tr("手填","Manual")]]) {
 				btn(tabs,title,()=>{tab=id;results.scrollTop=0;render();},tab===id).setAttribute("data-tab",id);
 			}
 			search.style.display=tab==="manual"?"none":"block";
@@ -13304,9 +13573,13 @@ function PSPickerOpen(opts) {
 				const names=dictionary.get(r.group+"|"+r.name) || dictionary.get(PSActBaseGroup(r.group)+"|"+r.name);
 				const title=(PSUI.lang==="zh"?names?.zh:names?.en) || r.title;
 				if(!match(r.title,title,names?.en,names?.zh,r.name,r.craft,r.group,label(r.group))) continue;
-				const detail=[r.craft?title:r.name,label(r.group),r.worn?tr("身穿","Worn"):r.recipe?tr("配方","Recipe"):r.room?tr("房间","Room"):""].filter(Boolean).join(" · ");
+				const detail=[r.craft?title:r.name,label(r.group),r.worn?tr("身穿","Worn"):wear&&r.craft?"Craft"+(r.by?" #"+r.by:""):r.recipe?tr("配方","Recipe"):r.room?tr("房间","Room"):""].filter(Boolean).join(" · ");
 				const b=rowButton(r.craft || title,detail,picked===r,()=>{picked=r;render();});
 				b.setAttribute("data-asset",r.name);
+				if (wear) {
+					if (r.craft) b.setAttribute("data-craft",r.craft);
+					if (r.status) el(b,"span",{color:"#ffbd8c",fontSize:"11px"},String(r.status));
+				}
 				b.setAttribute("data-group",r.group);
 				if(r.asset && typeof AssetGetPreviewPath==="function"){
 					try {
@@ -13319,7 +13592,7 @@ function PSPickerOpen(opts) {
 				}
 			}
 			note.textContent=picked?[label(picked.group),picked.craft&&!opts.duration?picked.craft:"",picked.name].filter(Boolean).join(" · "):tr("请选择物品","Select an item");
-			el(summary,"span",{fontSize:"12px",color:"#acbcd5"},opts.duration?tr("穿戴时长按物品名计算，不区分制作名称。","Duration matches the item name, regardless of craft."):tr("优先列出当前格子的物品。同名物品换到同类格子仍可触发。","This slot appears first. Matching items also work across related slots."));
+			el(summary,"span",{fontSize:"12px",color:"#acbcd5"},wear?tr("预览只影响列表。执行时按实际目标重新检查库存和权限，橙字表示当前不可用。","Preview only. Inventory and permissions are checked again at run time. Orange indicates currently unavailable."):opts.duration?tr("穿戴时长按物品名计算，不区分制作名称。","Duration matches the item name, regardless of craft."):tr("优先列出当前格子的物品。同名物品换到同类格子仍可触发。","This slot appears first. Matching items also work across related slots."));
 			ok.disabled=!picked;
 		} else if(multi){
 			if(!cache.has(group)) cache.set(group,PSInteractActivityNames(group).map(a=>({a,...actionText(group,a)})));
@@ -13347,15 +13620,15 @@ function PSPickerOpen(opts) {
 		if(focused>=0 && results.children[focused]?.tagName==="BUTTON") results.children[focused].focus({preventScroll:true});
 	}
 	Object.assign(PSUI,{actWin:overlay,actCanvas:canvas,actChipEl:note,actOpen:true,picker:{previous,paint,choose}});
-	if(item && opts.name) picked=items().find(r=>r.name===opts.name && r.craft===(opts.craft || "")) || null;
+	if(item && opts.name) picked=items().find(r=>r.name===opts.name && r.craft===(opts.craft || "") && (!opts.by || r.by===opts.by)) || null;
 	
 	function drawPlayer() {
 		if (PSUI.actCanvas!==canvas) return;
 		const ctx=base.getContext("2d");
 		if(!ctx) return;
 		try {
-			if (typeof Player!=="undefined" && Player?.Canvas && typeof DrawCharacterSegment==="function") {
-				const segment=DrawCharacterSegment(Player,0,0,500,1000);
+			if (typeof Player!=="undefined" && (preview || Player)?.Canvas && typeof DrawCharacterSegment==="function") {
+				const segment=DrawCharacterSegment(preview || Player,0,0,500,1000);
 				ctx.clearRect(0,0,300,500);
 				ctx.drawImage(segment,25,0,250,500);
 				return;
@@ -14214,107 +14487,141 @@ function PSUINodeEditor(box, sc, node) {
 		sec2.appendChild(forceHint);
 		PSUI.textareaEl = null;
 	} else if (isOutfit) {
-		
-		const outfitHint = PSEl("div", {
-			padding: "10px", borderRadius: "6px", background: "#1e2a1e",
-			border: "1px solid #9fd8a0", color: "#cfeccf", fontSize: "13px", marginBottom: "8px",
-		});
-		outfitHint.textContent = PST("outfitHint");
-		sec2.appendChild(outfitHint);
-		const ta = document.createElement("textarea");
-		ta.rows = 5;
-		ta.value = node.text;
-		PSStyle(ta, {
-			width: "100%", boxSizing: "border-box", padding: "8px 10px", fontSize: "12px", borderRadius: "6px",
-			background: "#10141f", color: PS_TEXT, border: "1px solid " + PS_BORDER,
-			fontFamily: "monospace", resize: "vertical", marginBottom: "8px", wordBreak: "break-all",
-		});
-		const applyInput = () => {
-			PSUpdateNode(sc.id, node.id, { text: ta.value });
-			const card = PSUI.flowCards.find((c) => c.id === node.id);
-			if (card && card.previewEl) card.previewEl.textContent = PST("outfitPreview") + "：" + PSUINodePreview(ta.value);
-		};
-		ta.addEventListener("input", applyInput);
-		sec2.appendChild(ta);
-		PSUI.textareaEl = ta;
+		const operation=PSOutfitMode(sc,node.outfitSafety);
+		const mode=PSUISelect(node.outfitOnly?"item":"code",
+			'<option value="code">'+PSIO("衣服与道具模式","Clothing and items")+'</option><option value="item">'+PSIO("仅道具模式","Item only")+'</option>',
+			v=>{PSUpdateNode(sc.id,node.id,{outfitOnly:v==="item",...(v==="item" && operation==="clothes"?{outfitSafety:"items"}:{})});PSUIRenderAll();});
+		mode.id="ps-outfit-mode";
+		sec2.appendChild(PSUIEditorRow(PSIO("变更模式","Mode"),mode));
 		const outfitTargetSel = PSUISelect(node.outfitTarget === "self" ? "self" : "target", [
 			'<option value="target">' + PSEsc(PST("outfitTargetTarget")) + "</option>",
 			'<option value="self">' + PSEsc(PST("outfitTargetSelf")) + "</option>",
 		].join(""), (v) => { PSUpdateNode(sc.id, node.id, { outfitTarget: v }); PSUIRenderAll(); });
 		sec2.appendChild(PSUIEditorRow(PST("outfitTargetLabel"), outfitTargetSel));
-		
-		if (sc.kind === "item") {
-			const safetySel = PSUISelect(node.outfitSafety || "normal", [
-				'<option value="normal">' + PSEsc(PST("outfitSafetyNormal")) + "</option>",
-				'<option value="clothes">' + PSEsc(PST("outfitSafetyClothes")) + "</option>",
-				'<option value="ask">' + PSEsc(PST("outfitSafetyAsk")) + "</option>",
-				'<option value="temp">' + PSEsc(PST("outfitSafetyTemp")) + "</option>",
-			].join(""), (v) => { PSUpdateNode(sc.id, node.id, { outfitSafety: v }); PSUIRenderAll(); });
-			sec2.appendChild(PSUIEditorRow(PST("outfitSafetyLabel"), safetySel));
+		if (operation!=="normal") {
+			const options=[["clothes","Clothes"],["items","Items"],["ask","Ask"],["temp","Temp"]];
+			const safetySel=PSUISelect(operation,options.map(([id,label])=>
+				'<option value="'+id+'">'+PSEsc(PST("outfitSafety"+label))+'</option>').join(""),v=>{
+				PSUpdateNode(sc.id,node.id,{outfitSafety:v,...(v==="clothes"?{outfitOnly:false}:{})});
+				PSUIRenderAll();
+			});
+			safetySel.id="ps-outfit-operation";
+			sec2.appendChild(PSUIEditorRow(PST("outfitSafetyLabel"),safetySel));
+			const help={
+				clothes:PSIO("只应用代码中的服装，保留道具。","Apply clothing and leave items unchanged."),
+				items:PSIO("只应用道具，保留现有服装。","Apply items and leave clothing unchanged."),
+				ask:PSIO("穿戴者同意后才应用。整套代码可同时更换服装与道具。","Requires wearer approval for clothing and items."),
+				temp:PSIO("临时更换服装与道具。移除绑定物品时还原。","Restore clothing and items when the bound item is removed.")
+			};
+			const tip=operation==="temp" && sc.itemNoItem?PSIO(" 无道具剧本没有可供还原的绑定物品，执行时跳过。"," Requires a bound item."):
+				["ask","temp"].includes(operation) && node.outfitTarget!=="self"?
+				PSIO(" 仅能对运行剧本的穿戴者生效，目标为他人会跳过。"," Only available for the local wearer."):"";
+			sec2.appendChild(PSEl("div",{fontSize:"12px",lineHeight:"1.6",color:PS_TEXT_DIM,marginBottom:"8px"},PSEsc(help[operation]+tip)));
 		}
-		
-		const flags = PSOutfitFlagsFromNode(node);
-		const scopeRow = PSEl("div", { display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap", marginBottom: "8px" });
-		const scopeLab = PSEl("label", { width: "110px", minWidth: "110px", fontSize: "13px", color: PS_TEXT_DIM });
-		scopeLab.textContent = PST("outfitModeLabel");
-		scopeRow.appendChild(scopeLab);
-		const mkFlag = (key, labelKey, val) => {
-			const box = PSEl("div", { display: "flex", alignItems: "center", gap: "4px" });
-			const cb = document.createElement("input");
-			cb.type = "checkbox";
-			cb.checked = !!val;
-			cb.addEventListener("change", () => { PSUpdateNode(sc.id, node.id, { [key]: cb.checked }); PSUIRenderAll(); });
-			box.appendChild(cb);
-			const lab = PSEl("span", { fontSize: "13px", color: PS_TEXT });
-			lab.textContent = PST(labelKey);
-			box.appendChild(lab);
-			return box;
-		};
-		scopeRow.appendChild(mkFlag("outfitBody", "outfitBodyLabel", flags.outfitBody));
-		scopeRow.appendChild(mkFlag("outfitClothes", "outfitClothesLabel", flags.outfitClothes));
-		scopeRow.appendChild(mkFlag("outfitItems", "outfitItemsLabel", flags.outfitItems));
-		scopeRow.appendChild(mkFlag("outfitCos", "outfitCosLabel", flags.outfitCos));
-		sec2.appendChild(scopeRow);
-		
-		const locksRow = PSEl("div", { display: "flex", alignItems: "center", gap: "8px", marginBottom: "8px" });
-		const locksLab = PSEl("label", { width: "110px", minWidth: "110px", fontSize: "13px", color: PS_TEXT_DIM });
-		locksLab.textContent = PST("outfitLocksLabel");
-		locksRow.appendChild(locksLab);
-		const locksCb = document.createElement("input");
-		locksCb.type = "checkbox";
-		locksCb.checked = !!node.outfitLocks;
-		locksCb.addEventListener("change", () => { PSUpdateNode(sc.id, node.id, { outfitLocks: locksCb.checked }); PSUIRenderAll(); });
-		locksRow.appendChild(locksCb);
-		sec2.appendChild(locksRow);
-		const locksHint = PSEl("div", { fontSize: "12px", color: PS_TEXT_DIM, marginBottom: "8px" });
-		locksHint.textContent = PST("outfitLocksHint");
-		sec2.appendChild(locksHint);
-		
-		if (flags.outfitItems) {
-			const modeRow = PSEl("div", { display: "flex", alignItems: "center", gap: "8px", marginBottom: "8px" });
-			const modeLab = PSEl("label", { width: "110px", minWidth: "110px", fontSize: "13px", color: PS_TEXT_DIM });
-			modeLab.textContent = PST("outfitItemsModeLabel");
-			modeRow.appendChild(modeLab);
-			const modeSel = PSUISelect(node.outfitItemsMode === "override" ? "override" : "add", [
-				'<option value="add">' + PSEsc(PST("outfitItemsModeAdd")) + "</option>",
-				'<option value="override">' + PSEsc(PST("outfitItemsModeOverride")) + "</option>",
-			].join(""), (v) => { PSUpdateNode(sc.id, node.id, { outfitItemsMode: v }); PSUIRenderAll(); });
-			modeSel.style.flex = "1";
-			modeRow.appendChild(modeSel);
-			sec2.appendChild(modeRow);
-			const pickRow = PSEl("div", { display: "flex", alignItems: "center", gap: "8px", marginBottom: "8px" });
-			const pickLab = PSEl("label", { width: "110px", minWidth: "110px", fontSize: "13px", color: PS_TEXT_DIM });
-			pickLab.textContent = PST("outfitPickLabel");
-			pickRow.appendChild(pickLab);
-			const pickBtn = PSSmallBtn(PST("outfitPickBtn"), PSUIOutfitWinOpen);
-			pickBtn.style.flex = "1";
-			pickRow.appendChild(pickBtn);
-			const chipText = Array.isArray(node.outfitGroups) ? PST("outfitGroupsN", node.outfitGroups.length, 0) : PST("outfitGroupsAll");
-			pickRow.appendChild(PSEl("span", {
-				padding: "6px 10px", borderRadius: "6px", background: "#10141f",
-				border: "1px solid " + PS_BORDER, fontSize: "13px", color: "#9fd8a0",
-			}, PSEsc(chipText)));
-			sec2.appendChild(pickRow);
+		if (node.outfitOnly) {
+			PSUI.textareaEl=null;
+			const ref=node.outfitItem;
+			const pick=PSSmallBtn(PSWearLabel(node),()=>PSPickerOpen({
+				mode:"wear",target:node.outfitTarget,group:ref?.group,name:ref?.name,craft:ref?.craft,by:ref?.by,
+				save:r=>{PSUpdateNode(sc.id,node.id,{outfitItem:PSWearRef(r)});PSUIRenderAll();}
+			}));
+			pick.id="ps-outfit-item";
+			PSStyle(pick,{flex:"1",minWidth:"0",whiteSpace:"normal",overflowWrap:"anywhere",padding:"10px"});
+			sec2.appendChild(PSUIEditorRow(PSIO("部位与道具","Slot and item"),pick));
+			const hint=PSIO("使用原版穿戴或替换流程。已穿戴同款时跳过。找不到指定 Craft 时不会改用普通款。","Uses the native wear or swap action. Skips an existing match or a missing craft.");
+			sec2.appendChild(PSEl("div",{fontSize:"12px",lineHeight:"1.6",color:PS_TEXT_DIM,padding:"6px 0"},PSEsc(hint)));
+		} else {
+			
+			const outfitHint = PSEl("div", {
+				padding: "10px", borderRadius: "6px", background: "#1e2a1e",
+				border: "1px solid #9fd8a0", color: "#cfeccf", fontSize: "13px", marginBottom: "8px",
+			});
+			outfitHint.textContent = PST("outfitHint");
+			sec2.appendChild(outfitHint);
+			const ta = document.createElement("textarea");
+			ta.rows = 5;
+			ta.value = node.text;
+			PSStyle(ta, {
+				width: "100%", boxSizing: "border-box", padding: "8px 10px", fontSize: "12px", borderRadius: "6px",
+				background: "#10141f", color: PS_TEXT, border: "1px solid " + PS_BORDER,
+				fontFamily: "monospace", resize: "vertical", marginBottom: "8px", wordBreak: "break-all",
+			});
+			const applyInput = () => {
+				PSUpdateNode(sc.id, node.id, { text: ta.value });
+				const card = PSUI.flowCards.find((c) => c.id === node.id);
+				if (card && card.previewEl) card.previewEl.textContent = PST("outfitPreview") + "：" + PSUINodePreview(ta.value);
+			};
+			ta.addEventListener("input", applyInput);
+			sec2.appendChild(ta);
+			PSUI.textareaEl = ta;
+			
+			const flags=PSOutfitScope(node,operation);
+			if (operation==="normal") {
+				const scopeRow = PSEl("div", { display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap", marginBottom: "8px" });
+				const scopeLab = PSEl("label", { width: "110px", minWidth: "110px", fontSize: "13px", color: PS_TEXT_DIM });
+				scopeLab.textContent = PST("outfitModeLabel");
+				scopeRow.appendChild(scopeLab);
+				const mkFlag = (key, labelKey, val) => {
+					const box = PSEl("div", { display: "flex", alignItems: "center", gap: "4px" });
+					const cb = document.createElement("input");
+					cb.type = "checkbox";
+					cb.checked = !!val;
+					cb.addEventListener("change", () => { PSUpdateNode(sc.id, node.id, { [key]: cb.checked }); PSUIRenderAll(); });
+					box.appendChild(cb);
+					const lab = PSEl("span", { fontSize: "13px", color: PS_TEXT });
+					lab.textContent = PST(labelKey);
+					box.appendChild(lab);
+					return box;
+				};
+				scopeRow.appendChild(mkFlag("outfitBody", "outfitBodyLabel", flags.outfitBody));
+				scopeRow.appendChild(mkFlag("outfitClothes", "outfitClothesLabel", flags.outfitClothes));
+				scopeRow.appendChild(mkFlag("outfitItems", "outfitItemsLabel", flags.outfitItems));
+				scopeRow.appendChild(mkFlag("outfitCos", "outfitCosLabel", flags.outfitCos));
+				sec2.appendChild(scopeRow);
+			}
+			if (flags.outfitItems) {
+				
+				const locksRow = PSEl("div", { display: "flex", alignItems: "center", gap: "8px", marginBottom: "8px" });
+				const locksLab = PSEl("label", { width: "110px", minWidth: "110px", fontSize: "13px", color: PS_TEXT_DIM });
+				locksLab.textContent = PST("outfitLocksLabel");
+				locksRow.appendChild(locksLab);
+				const locksCb = document.createElement("input");
+				locksCb.type = "checkbox";
+				locksCb.checked = !!node.outfitLocks;
+				locksCb.addEventListener("change", () => { PSUpdateNode(sc.id, node.id, { outfitLocks: locksCb.checked }); PSUIRenderAll(); });
+				locksRow.appendChild(locksCb);
+				sec2.appendChild(locksRow);
+				const locksHint = PSEl("div", { fontSize: "12px", color: PS_TEXT_DIM, marginBottom: "8px" });
+				locksHint.textContent = PST("outfitLocksHint");
+				sec2.appendChild(locksHint);
+			}
+			
+			if (flags.outfitItems) {
+				const modeRow = PSEl("div", { display: "flex", alignItems: "center", gap: "8px", marginBottom: "8px" });
+				const modeLab = PSEl("label", { width: "110px", minWidth: "110px", fontSize: "13px", color: PS_TEXT_DIM });
+				modeLab.textContent = PST("outfitItemsModeLabel");
+				modeRow.appendChild(modeLab);
+				const modeSel = PSUISelect(node.outfitItemsMode === "override" ? "override" : "add", [
+					'<option value="add">' + PSEsc(PST("outfitItemsModeAdd")) + "</option>",
+					'<option value="override">' + PSEsc(PST("outfitItemsModeOverride")) + "</option>",
+				].join(""), (v) => { PSUpdateNode(sc.id, node.id, { outfitItemsMode: v }); PSUIRenderAll(); });
+				modeSel.style.flex = "1";
+				modeRow.appendChild(modeSel);
+				sec2.appendChild(modeRow);
+				const pickRow = PSEl("div", { display: "flex", alignItems: "center", gap: "8px", marginBottom: "8px" });
+				const pickLab = PSEl("label", { width: "110px", minWidth: "110px", fontSize: "13px", color: PS_TEXT_DIM });
+				pickLab.textContent = PST("outfitPickLabel");
+				pickRow.appendChild(pickLab);
+				const pickBtn = PSSmallBtn(PST("outfitPickBtn"), PSUIOutfitWinOpen);
+				pickBtn.style.flex = "1";
+				pickRow.appendChild(pickBtn);
+				const chipText = Array.isArray(node.outfitGroups) ? PST("outfitGroupsN", node.outfitGroups.length, 0) : PST("outfitGroupsAll");
+				pickRow.appendChild(PSEl("span", {
+					padding: "6px 10px", borderRadius: "6px", background: "#10141f",
+					border: "1px solid " + PS_BORDER, fontSize: "13px", color: "#9fd8a0",
+				}, PSEsc(chipText)));
+				sec2.appendChild(pickRow);
+			}
 		}
 	} else if (isJudge) {
 		PSUIJudgeEditor(sec2, sc, node);
@@ -16011,6 +16318,7 @@ function PSUIConfirmBuild() {
 	bar.appendChild(PSBigBtn(PST("cancelBtn"), () => PSUIConfirmClose()));
 	PSUI.confirmOkBtn = PSBigBtn(PST("folderPickConfirm"), () => {
 		const cb = PSUI.confirmOkCb;
+		PSUI.confirmCancelCb=null;
 		PSUIConfirmClose();
 		if (cb) { try { cb(); } catch (e) { PSErr(e); } }
 	}, { bg: "#7a2c3a" });
@@ -16021,6 +16329,7 @@ function PSUIConfirmBuild() {
 }
 
 function PSUIConfirmOpen(opts) {
+	if (PSUI.confirmCancelCb) return false;
 	opts = opts || {};
 	PSUIConfirmBuild();
 	if (!PSUI.confirmWin) return false;
@@ -16030,6 +16339,7 @@ function PSUIConfirmOpen(opts) {
 		PSUI.confirmOkBtn.textContent = String(opts.confirmLabel || PST("folderPickConfirm"));
 		PSUI.confirmOkBtn.style.background = opts.danger === false ? "#2c7a70" : "#7a2c3a";
 	}
+	PSUI.confirmCancelCb=opts.onCancel || null;
 	PSUI.confirmOkCb = (typeof opts.onConfirm === "function") ? opts.onConfirm : null;
 	PSUI.confirmWin.style.display = "block";
 	return true;
@@ -16038,6 +16348,9 @@ function PSUIConfirmOpen(opts) {
 function PSUIConfirmClose() {
 	if (PSUI.confirmWin) PSUI.confirmWin.style.display = "none";
 	PSUI.confirmOkCb = null;
+	const cancel=PSUI.confirmCancelCb;
+	PSUI.confirmCancelCb=null;
+	if (cancel) cancel();
 }
 
  
@@ -17046,7 +17359,7 @@ if (typeof module !== "undefined" && module.exports) {
 		PSExportJSON, PSExportScriptJSON, PSExportCode, PSImportJSON, PSPreviewImport, PSClearAll,
 		PSNormalizeText, PSNodeTextCap, PSNormalizeCode, PSSendChat, PSSendRp, PSSendNarr, PSSendAction, PSSendNode,
 		PSSendLeave, PSSendOutfit,
-		PSDecodeOutfitCode, PSApplyOutfit, PSOutfitRemoveDependents, PSOutfitClassOf, PSOutfitFlagsFromNode, PSOutfitClassAllowed, PSOutfitPrepareBundle,
+		PSOutfitMode, PSOutfitScope, PSWearRef, PSWearRows, PSWearMatches, PSDecodeOutfitCode, PSApplyOutfit, PSOutfitRemoveDependents, PSOutfitClassOf, PSOutfitFlagsFromNode, PSOutfitClassAllowed, PSOutfitPrepareBundle,
 		PSSendEmoteDirect, PSEmoteBlocked, PSChatReplyId,
 		PS_NICK_TOKEN, PSCharDisplayName, PSCharObjectOf, PSTriggerName, PSApplyTokens,
 		PS_TARGET_TOKEN, PSCharIsSelf, PSTargetInRoom,
