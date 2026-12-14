@@ -15,7 +15,7 @@ const PSErr = (...a) => console.error("[PlayScript]", ...a);
  
 const PS_SAVE_DEBOUNCE_MS = 400;
  
-const PS_VERSION = "1.14.325.1.142";   
+const PS_VERSION = "1.14.325.1.147";   
  
 let PSLastOutfitBlocked = [];
  
@@ -674,7 +674,7 @@ const PSStore = {
 							outfitLocks: !!n.outfitLocks,
 							outfitGroups: Array.isArray(n.outfitGroups) ? n.outfitGroups.filter((g) => typeof g === "string") : null,
 							timeRules: PSNormalizeTimeRules(n.timeRules),
-							varOp: (n.varOp === "add" || n.varOp === "sub" || n.varOp === "random" || n.varOp === "resetlottery" || n.varOp === "calc") ? n.varOp : "set",
+							varOp: (n.varOp === "add" || n.varOp === "sub" || n.varOp === "random" || n.varOp === "resetlottery" || n.varOp === "lastlottery" || n.varOp === "calc") ? n.varOp : "set",
 							varScope: (n.varScope === "run" || n.varScope === "script" || n.varScope === "folder" || n.varScope === "global") ? n.varScope : "script",
 							varName: String(n.varName || "").slice(0, 32),
 							varValue: Number(n.varValue) || 0,
@@ -686,9 +686,10 @@ const PSStore = {
 			varCalcMinValue: Number(n.varCalcMinValue) || 0,
 			varCalcMinVar: String(n.varCalcMinVar || "").slice(0, 32),
 			varCalcMaxKind: n.varCalcMaxKind === "var" ? "var" : "value",
-			varCalcMaxValue: Number(n.varCalcMaxValue) || 1,
+			varCalcMaxValue: PSRangeMax(n.varCalcMaxValue),
 			varCalcMaxVar: String(n.varCalcMaxVar || "").slice(0, 32),
 							varTargetNode: (typeof n.varTargetNode === "string" && n.varTargetNode) ? n.varTargetNode : null,
+							...PSVarExtraFields(n),
 							varLeft: String(n.varLeft || "").slice(0, 32),
 							varLeft2: String(n.varLeft2 || "").slice(0, 32),
 							varRightKind: n.varRightKind === "var" ? "var" : "value",
@@ -711,7 +712,7 @@ const PSStore = {
 							noId: (typeof n.noId === "string" && n.noId) ? n.noId : null,
 							judgeType: PSNormalizeJudgeType(n.judgeType),
 							coinYesIs: n.coinYesIs === "tails" ? "tails" : "heads",
-							diceExpr: PSValidDiceExpr(n.diceExpr) ? String(n.diceExpr).trim() : "1d6",
+							diceExpr: PSStoredDiceExpr(n.diceExpr),
 							diceRule: n.diceRule === "lte" ? "lte" : "gte",
 							diceThreshold: PSClamp(Number(n.diceThreshold) || 4, 1, 100000),
 							showResult: n.showResult === true,
@@ -734,6 +735,7 @@ const PSStore = {
 							lotteryBalls: PSNormalizeLotteryBalls(n.lotteryBalls),
 							lotteryEmptyId: (typeof n.lotteryEmptyId === "string" && n.lotteryEmptyId) ? n.lotteryEmptyId : null,
 							lotteryDrawn: PSNormalizeLotteryDrawn(n.lotteryDrawn),
+							...(n.judgeType==="lottery" && Number.isInteger(n.lotteryLast) && n.lotteryLast>0 && n.lotteryLast<=6 ? {lotteryLast:n.lotteryLast} : {}),
 							lotteryAutoReset: n.lotteryAutoReset === true,
 							lotteryResetSecs: PSClamp(Number(n.lotteryResetSecs) || 86400, 1, 315360000),
 							lotteryNextResetAt: (typeof n.lotteryNextResetAt === "number") ? n.lotteryNextResetAt : null,
@@ -2132,6 +2134,7 @@ function PSUpdateScript(id, patch) {
  
 
 function PSAddNode(scriptId, node, atIdx) {
+	if (node && !PSCheckVarInputs(node)) return null;
 	const sc = PSFindScript(scriptId);
 	if (!sc) return null;
 	if (sc.nodes.length >= PS_MAX_NODES) { PSToast(PST("toastMaxNodes", PS_MAX_NODES)); return null; }
@@ -2152,11 +2155,22 @@ function PSAddNode(scriptId, node, atIdx) {
 		outfitSafety: (["normal", "clothes", "ask", "temp"].indexOf(node && node.outfitSafety) >= 0) ? node.outfitSafety : "normal",   
 		outfitGroups: (node && Array.isArray(node.outfitGroups)) ? node.outfitGroups.filter((g) => typeof g === "string") : null,
 		timeRules: PSNormalizeTimeRules(node && node.timeRules),
-		varOp: ((node || {}).varOp === "add" || (node || {}).varOp === "sub" || (node || {}).varOp === "random" || (node || {}).varOp === "resetlottery") ? (node || {}).varOp : "set",
+		varOp: ((node || {}).varOp === "add" || (node || {}).varOp === "sub" || (node || {}).varOp === "random" || (node || {}).varOp === "resetlottery" || node?.varOp === "lastlottery" || (node || {}).varOp === "calc") ? (node || {}).varOp : "set",
 		varScope: ((node || {}).varScope === "run" || (node || {}).varScope === "script" || (node || {}).varScope === "folder" || (node || {}).varScope === "global") ? (node || {}).varScope : "script",
 		varName: String((node || {}).varName || "").slice(0, 32),
 		varValue: Number((node || {}).varValue) || 0,
+		varCalcOp: ["+","-","*","/"].includes(node?.varCalcOp) ? node.varCalcOp : "+",
+		varCalcRightKind: ["var","random"].includes(node?.varCalcRightKind) ? node.varCalcRightKind : "value",
+		varCalcRightVar: String(node?.varCalcRightVar || "").slice(0,32),
+		varCalcRightValue: Number(node?.varCalcRightValue) || 0,
+		varCalcMinKind: node?.varCalcMinKind==="var"?"var":"value",
+		varCalcMaxKind: node?.varCalcMaxKind==="var"?"var":"value",
+		varCalcMinValue: Number(node?.varCalcMinValue) || 0,
+		varCalcMaxValue: PSRangeMax(node?.varCalcMaxValue),
+		varCalcMinVar: String(node?.varCalcMinVar || "").slice(0,32),
+		varCalcMaxVar: String(node?.varCalcMaxVar || "").slice(0,32),
 		varTargetNode: (typeof (node || {}).varTargetNode === "string" && (node || {}).varTargetNode) ? (node || {}).varTargetNode : null,
+		...PSVarExtraFields(node),
 		varLeft: String((node || {}).varLeft || "").slice(0, 32),
 		varLeft2: String((node || {}).varLeft2 || "").slice(0, 32),
 		varRightKind: (node || {}).varRightKind === "var" ? "var" : "value",
@@ -2179,7 +2193,7 @@ function PSAddNode(scriptId, node, atIdx) {
 		noId: (node && typeof node.noId === "string" && node.noId) ? node.noId : null,
 		judgeType: PSNormalizeJudgeType(node && node.judgeType),
 		coinYesIs: (node && node.coinYesIs === "tails") ? "tails" : "heads",
-		diceExpr: PSValidDiceExpr(node && node.diceExpr) ? String(node.diceExpr).trim() : "1d6",
+		diceExpr: PSValidDiceExpr(node && node.diceExpr) ? String(node.diceExpr).trim() : (node?.judgeType==="dice"?"1d20":"1d6"),
 		diceRule: (node && node.diceRule === "lte") ? "lte" : "gte",
 		diceThreshold: PSClamp(Number((node && node.diceThreshold) || 4), 1, 100000),
 		showResult: !!(node && node.showResult === true),
@@ -2223,13 +2237,19 @@ function PSDeleteNode(scriptId, nodeId) {
 	const node = sc.nodes.find((n) => n.id === nodeId);
 	if (!node) return false;
 	
-	const sub = (node.type === "judge" && !(sc.graphVersion===1 && node.judgeType==="timewin")) ? PSJudgeBranchSubtree(sc, node) : new Set();
+	const sub = (node.type === "judge" && sc.graphVersion!==1) ? PSJudgeBranchSubtree(sc, node) : new Set();
 	const before = sc.nodes.length;
 	sc.nodes = sc.nodes.filter((n) => n.id !== nodeId && !sub.has(n.id));
 	if (sc.nodes.length === before) return false;
-	if (sc.graphVersion === 1) PSScanScriptLinks(sc);
+	if (sc.graphVersion === 1) {
+		PSScanScriptLinks(sc);
+		if (PSUI.selNodeId===nodeId) PSUI.selNodeId=null;
+		PSStore.requestSave();
+		return true;
+	}
 	
 	sc.nodes.forEach((n) => {
+		if (n.varTargetNode===nodeId || sub.has(n.varTargetNode)) n.varTargetNode=null;
 		if (n.nextId && (n.nextId === nodeId || sub.has(n.nextId))) n.nextId = null;
 		if (n.yesId && (n.yesId === nodeId || sub.has(n.yesId))) n.yesId = null;
 		if (n.noId && (n.noId === nodeId || sub.has(n.noId))) n.noId = null;
@@ -2312,11 +2332,17 @@ function PSMoveNodeTo(sc, nodeId, toIdx) {
 }
 
 function PSUpdateNode(scriptId, nodeId, patch) {
+	if (patch && !PSCheckVarInputs(patch)) return false;
 	PSHistoryTouch(PSFindScript(scriptId), "node:" + scriptId + ":" + nodeId);
 	const sc = PSFindScript(scriptId);
 	if (!sc) return false;
 	const n = sc.nodes.find((x) => x.id === nodeId);
 	if (!n || !patch || typeof patch !== "object") return false;
+	if (n.type==="judge" && n.judgeType==="lottery" &&
+		((PSTypeNames.includes(patch.type) && patch.type!=="judge") || ("judgeType" in patch && patch.judgeType!=="lottery"))) {
+		for (const ref of sc.nodes) if (ref.varTargetNode===nodeId) ref.varTargetNode=null;
+		delete n.lotteryLast;
+	}
 	if ("type" in patch && PSTypeNames.includes(patch.type)) n.type = patch.type;
 	if ("text" in patch) n.text = String(patch.text ?? "").slice(0, PSNodeTextCap(n.type));
 	if ("delay" in patch) { const dm = PSNodeDelayMin(n); n.delay = PSClamp(Number(patch.delay) || 0, dm, PS_MAX_DELAY); }
@@ -2340,7 +2366,7 @@ function PSUpdateNode(scriptId, nodeId, patch) {
 	if ("outfitSafety" in patch) n.outfitSafety = ["normal", "clothes", "ask", "temp"].indexOf(patch.outfitSafety) >= 0 ? patch.outfitSafety : "normal";
 	if ("outfitGroups" in patch) n.outfitGroups = Array.isArray(patch.outfitGroups) ? patch.outfitGroups.filter((g) => typeof g === "string") : null;
 	if ("timeRules" in patch) n.timeRules = PSNormalizeTimeRules(patch.timeRules);
-	if ("varOp" in patch) n.varOp = (patch.varOp === "add" || patch.varOp === "sub" || patch.varOp === "random" || patch.varOp === "resetlottery" || patch.varOp === "calc") ? patch.varOp : "set";
+	if ("varOp" in patch) PSSwitchDataOp(n,["add","sub","random","resetlottery","lastlottery","calc"].includes(patch.varOp)?patch.varOp:"set");
 	if ("varScope" in patch) n.varScope = (patch.varScope === "run" || patch.varScope === "folder" || patch.varScope === "global") ? patch.varScope : "script";
 	if ("varName" in patch) n.varName = String(patch.varName || "").slice(0, 32);
 	if ("varValue" in patch) n.varValue = Number(patch.varValue) || 0;
@@ -2352,9 +2378,10 @@ function PSUpdateNode(scriptId, nodeId, patch) {
 	if ("varCalcMinValue" in patch) n.varCalcMinValue = Number(patch.varCalcMinValue) || 0;
 	if ("varCalcMinVar" in patch) n.varCalcMinVar = String(patch.varCalcMinVar || "").slice(0, 32);
 	if ("varCalcMaxKind" in patch) n.varCalcMaxKind = patch.varCalcMaxKind === "var" ? "var" : "value";
-	if ("varCalcMaxValue" in patch) n.varCalcMaxValue = Number(patch.varCalcMaxValue) || 1;
+	if ("varCalcMaxValue" in patch) n.varCalcMaxValue = PSRangeMax(patch.varCalcMaxValue);
 	if ("varCalcMaxVar" in patch) n.varCalcMaxVar = String(patch.varCalcMaxVar || "").slice(0, 32);
 	if ("varTargetNode" in patch) n.varTargetNode = (patch.varTargetNode && typeof patch.varTargetNode === "string") ? patch.varTargetNode : null;
+	Object.assign(n,PSVarExtraFields(patch));
 	if ("varLeft" in patch) n.varLeft = String(patch.varLeft || "").slice(0, 32);
 	if ("varLeft2" in patch) n.varLeft2 = String(patch.varLeft2 || "").slice(0, 32);
 	if ("varRightKind" in patch) n.varRightKind = patch.varRightKind === "var" ? "var" : "value";
@@ -2554,33 +2581,105 @@ function PSLinkTargets(sc, pool) {
 	}
 	return out;
 }
+
+const PSVarScopes = ["run","script","folder","global"];
+const PSDataOps = {set:"varSet",add:"varAdd",sub:"varSub"};
+const PSDataNames = ["varName","varSetVar","varAddVar","varSubVar","varRandomMinVar","varRandomMaxVar","varCalcRightVar","varCalcMinVar","varCalcMaxVar","lotteryVar"];
+const PSVarExtraOptions = {
+	varSetKind:["value","var"],varAddKind:["value","var"],varSubKind:["value","var"],
+	varSetScope:PSVarScopes,varAddScope:PSVarScopes,varSubScope:PSVarScopes,varCalcRightScope:PSVarScopes,
+	varLeftOp:["none","+","-","*","/"],varLeftKind:["value","var"],
+	varLeftScope:PSVarScopes,varLeft2Scope:PSVarScopes,varRightScope:PSVarScopes,
+	varRandomMinKind:["value","var"],varRandomMaxKind:["value","var"],
+	varRandomMinScope:PSVarScopes,varRandomMaxScope:PSVarScopes,
+	varCalcMinScope:PSVarScopes,varCalcMaxScope:PSVarScopes
+};
+function PSVarExtraFields(source) {
+	const fields={};
+	if (!source) return fields;
+	for (const [key,allowed] of Object.entries(PSVarExtraOptions)) {
+		if (allowed.includes(source[key])) fields[key]=source[key];
+	}
+	for (const key of ["varSetValue","varAddValue","varSubValue","varLeftValue","varRandomMinValue","varRandomMaxValue"]) {
+		if (source[key]!=null) fields[key]=Number.isFinite(Number(source[key]))?Number(source[key]):0;
+	}
+	for (const key of ["varSetVar","varAddVar","varSubVar","varRandomMinVar","varRandomMaxVar"]) {
+		if (source[key]!=null) fields[key]=String(source[key]).slice(0,32);
+	}
+	return fields;
+}
+function PSDataOperand(n) {
+	const key=n.varOp==="calc"?"varCalcRight":PSDataOps[n.varOp || "set"];
+	if (!key) return null;
+	return {key,kind:n[key+"Kind"] || "value",name:n[key+"Var"] || "",
+		scope:n[key+"Scope"] || n.varScope || "script",
+		value:n.varOp==="calc"?(n.varCalcRightValue ?? 0):(n.varValue ?? 0)};
+}
+
+function PSSwitchDataOp(n,next) {
+	const old=n.varOp || "set";
+	if (old===next) return;
+	if (PSDataOps[old]) n[PSDataOps[old]+"Value"]=n.varValue || 0;
+	if (old==="random" && n.varRandomMaxValue==null) n.varRandomMaxValue=PSRandomBounds(n)[1].value;
+	n.varValue=PSDataOps[next]?(n[PSDataOps[next]+"Value"] ?? 0):0;
+	n.varOp=next;
+}
+function PSCompareOp(n) {
+	return n.varLeftOp || (n.varLeft2?"+":"none");
+}
+function PSCompareKind(n) {
+	return n.varLeftKind || (n.varLeft2?"var":"value");
+}
+function PSCompareScope(n,key) {
+	return n[key==="varRightVar"?"varRightScope":key+"Scope"] || n.varScope || "script";
+}
+function PSArithmetic(left,op,right) {
+	switch(op) {
+		case "+": return left+right;
+		case "-": return left-right;
+		case "*": return left*right;
+		case "/": return right===0?0:left/right;
+		default: return left;
+	}
+}
+function PSCompareExpression(n) {
+	const op=PSCompareOp(n);
+	const rhs=n.varRightKind==="var"?(n.varRightVar || "?"):String(n.varRightValue || 0);
+	const operand=PSCompareKind(n)==="var"?(n.varLeft2 || "?"):String(n.varLeftValue || 0);
+	const sign=({"*":"×","/":"÷","-":"−","+":"+"})[op];
+	return (n.varLeft || "?")+(sign?" "+sign+" "+operand:"")+"  vs  "+rhs;
+}
+
 function PSVariableRefs(sc, folders) {
 	const folder = folders.find(f => f.id === sc.folderId);
 	const refs = [], scriptNames = new Set(Object.keys(sc.vars || {})), folderNames = new Set(Object.keys(folder?.vars || {}));
 	for (const n of sc.nodes) {
+		if (n.type==="judge" && n.judgeType==="lottery" && n.lotteryVar) {
+			if (n.varScope==="folder") folderNames.add(n.lotteryVar);
+			if (n.varScope==="script" || n.varScope==="run") scriptNames.add(n.lotteryVar);
+		}
 		if (n.type === "var" && n.varName && n.varOp !== "resetlottery") {
-			if (n.varScope === "script") scriptNames.add(n.varName);
+			if (!n.varScope || n.varScope === "script" || n.varScope === "run") scriptNames.add(n.varName);
 			if (n.varScope === "folder") folderNames.add(n.varName);
 		}
 	}
 	for (const n of sc.nodes) {
-		const add = key => { if (n[key]) refs.push({n,key,name:n[key],scope:n.varScope || "script"}); };
+		const add = (key,scope=n.varScope || "script") => { if (n[key]) refs.push({n,key,name:n[key],scope}); };
 		if (n.type === "var" && n.varOp !== "resetlottery") {
 			add("varName");
-			if (n.varOp === "calc") {
-				if (n.varCalcRightKind === "var") add("varCalcRightVar");
-				if (n.varCalcRightKind === "random") {
-					if (n.varCalcMinKind === "var") add("varCalcMinVar");
-					if (n.varCalcMaxKind === "var") add("varCalcMaxVar");
-				}
+			const operand=PSDataOperand(n);
+			if (operand?.kind==="var") add(operand.key+"Var",operand.scope);
+			if (n.varOp==="random" || (n.varOp==="calc" && n.varCalcRightKind==="random")) {
+				for (const b of PSRandomBounds(n)) if (b.kind==="var") add(b.key+"Var",b.scope);
 			}
 		}
 		if (n.type === "judge" && n.judgeType === "lottery") add("lotteryVar");
 		if (n.type === "judge" && n.judgeType === "var") {
-			add("varLeft"); add("varLeft2");
-			if (n.varRightKind === "var") add("varRightVar");
+			add("varLeft",PSCompareScope(n,"varLeft"));
+			if (PSCompareOp(n)!=="none" && PSCompareKind(n)==="var") add("varLeft2",PSCompareScope(n,"varLeft2"));
+			if (n.varRightKind === "var") add("varRightVar",PSCompareScope(n,"varRightVar"));
 		}
-		if (n.type !== "outfit") for (const m of String(n.text || "").matchAll(/\{var\.([A-Za-z0-9_]+)\}/g)) {
+		if (n.type !== "outfit") for (const m of String(n.text || "").matchAll(/\{var\.([^{}\r\n]{1,32})\}/g)) {
 			const name = m[1];
 			refs.push({n,name,scope:scriptNames.has(name) ? "script" : folderNames.has(name) ? "folder" : "auto"});
 		}
@@ -2701,11 +2800,11 @@ function PSIOValidateScript(sc) {
 		PSIOCheck((n.text==null || typeof n.text==="string" && n.text.length<=PSNodeTextCap(n.type)) &&
 			(n.delay==null || Number.isFinite(n.delay) && n.delay>=0 && n.delay<=PS_MAX_DELAY),"文本或延时无效","Invalid text or delay",at);
 		for (const k of PSGraphRefs) link(n[k],at);
-		for (const field of ["nx","ny","verticalX","verticalY","varValue","varRightValue","countValue","varCalcRightValue","varCalcMinValue","varCalcMaxValue"])
+		for (const field of ["nx","ny","verticalX","verticalY","varValue","varSetValue","varAddValue","varSubValue","varRandomMinValue","varRandomMaxValue","varLeftValue","varRightValue","countValue","varCalcRightValue","varCalcMinValue","varCalcMaxValue"])
 			PSIOCheck(n[field]==null || Number.isFinite(n[field]),"数值字段无效","Invalid numeric field",at+" · "+field);
 		for (const field of ["enabled","stop","force","showResult","countAutoReset","lotteryAutoReset"])
 			PSIOCheck(n[field]==null || typeof n[field]==="boolean","开关字段无效","Invalid switch",at+" · "+field);
-		for (const [field,values] of Object.entries({varScope:["run","script","folder","global"],callMode:["wait","tail","parallel"],callEnv:["caller","self"],varOp:["set","add","sub","random","calc","resetlottery"]}))
+		for (const [field,values] of Object.entries({...PSVarExtraOptions,varCalcRightKind:["value","var","random"],varCalcMinKind:["var","value"],varCalcMaxKind:["var","value"],varRightKind:["value","var"],varScope:PSVarScopes,callMode:["wait","tail","parallel"],callEnv:["caller","self"],varOp:["set","add","sub","random","calc","resetlottery","lastlottery"]}))
 			PSIOCheck(n[field]==null || values.includes(n[field]),"选项无效","Invalid option",at+" · "+field);
 		PSIOCheck((n.callScriptName==null || typeof n.callScriptName==="string" && n.callScriptName.length<=64) &&
 			(n.callArgs==null || typeof n.callArgs==="string" && n.callArgs.length<=2000),"调用参数无效","Invalid call parameters",at);
@@ -2715,14 +2814,14 @@ function PSIOValidateScript(sc) {
 			for (const rule of n.timeRules || []) link(rule.nodeId,at);
 			PSIOUnique((n.timeRules || []).filter(r=>r.id!==undefined),at);
 		}
-		if (n.varTargetNode && n.varOp==="resetlottery") {
+		if (n.varTargetNode && ["resetlottery","lastlottery"].includes(n.varOp)) {
 			const dest=nodes.find(x=>x.id===n.varTargetNode);
-			PSIOCheck(dest?.type==="judge" && dest.judgeType==="lottery","抽奖重置目标无效","Invalid lottery reset target",at);
+			PSIOCheck(dest?.type==="judge" && dest.judgeType==="lottery","抽奖目标无效","Invalid lottery target",at);
 		}
 		PSIOCheck(n.extraIds==null || Array.isArray(n.extraIds) && n.extraIds.length<=PS_MAX_NODES && n.extraIds.every(x=>ids.has(x)),
 			"并行连线无效","Invalid parallel link",at);
 		for (const field of ["callScriptId","countScriptId"]) PSIOCheck(!n[field] || PSIOKey(n[field]),"剧本引用无效","Invalid script reference",at);
-		for (const field of ["varName","varLeft","varLeft2","varRightVar","varCalcRightVar","varCalcMinVar","varCalcMaxVar","lotteryVar"])
+		for (const field of [...PSDataNames,"varLeft","varLeft2","varRightVar"])
 			PSIOCheck(!n[field] || PSIOKey(n[field]) && n[field].length<=32,"变量引用无效","Invalid variable reference",at);
 		for (const key of PSCodecBranches) {
 			const list=PSIOList(n,key,key==="callBranches"?30:PS_MAX_JUDGE_BRANCHES,at);
@@ -5017,7 +5116,7 @@ function PSApplyTokens(text, triggerNum, targetNum, timeRules, rollLabel) {
 	
 	if (curRun) {
 		const vsc = PSFindScript(curRun.scriptId);
-		t = t.replace(/\{var\.([A-Za-z0-9_]+)\}/g, (m0, key) => String(PSVarGet(key, curRun, vsc, "auto")));
+		t = t.replace(/\{var\.([^{}\r\n]{1,32})\}/g, (m0, key) => String(PSVarGet(key, curRun, vsc, "auto")));
 	}
 	if (curRun && curRun.args) {
 		const argData = curRun.args || {};
@@ -5202,10 +5301,16 @@ function PSTimeTriggerScan() {
  
 
  
+function PSStoredDiceExpr(value) {
+	
+	const expr=String(value ?? "").trim();
+	const normalized=Number.parseInt(expr,10)>100 ? expr.replace(/^\d{3}(?=d)/i,"100") : expr;
+	return PSValidDiceExpr(normalized)?normalized:"1d6";
+}
 function PSValidDiceExpr(v) {
 	const s = String(v ?? "").trim();
 	const m = /^(\d{1,3})[dD](\d{1,4})$/.exec(s);
-	return !!m && Number(m[1]) >= 1 && Number(m[2]) >= 2;
+	return !!m && Number(m[1]) >= 1 && Number(m[1])<=100 && Number(m[2]) >= 2;
 }
 
  
@@ -5408,7 +5513,8 @@ function PSJudgeRoll(node, targetNum, scriptId) {
 			return { yes: false, label: count + "人", targetId: br ? br.nodeId : null };
 		}
 		if (node && node.judgeType === "count") {
-			const count = Math.max(0, Number(node.countValue) || 0);
+			const live=scriptId && PSFindScript(scriptId)?.nodes.find(n=>n.id===node.id && n.type==="judge" && n.judgeType==="count");
+			const count = Math.max(0, PSCounterValue(live || node));
 			const branches = PSNormalizeCountBranches(node.countBranches);
 			const br = branches.find((b) => count >= b.from && count <= b.to);
 			return { yes: false, label: count + "次", targetId: br ? br.nodeId : null };
@@ -5418,6 +5524,7 @@ function PSJudgeRoll(node, targetNum, scriptId) {
 		}
 		if (node && node.judgeType === "lottery") {
 			const drawn = PSLotteryDraw(scriptId, node.id);
+			
 			if (drawn && node.lotteryVar) {
 				const balls = PSNormalizeLotteryBalls(node.lotteryBalls);
 				const idx = balls.findIndex((b) => b.color === drawn);
@@ -5430,13 +5537,20 @@ function PSJudgeRoll(node, targetNum, scriptId) {
 		if (node && node.judgeType === "var") {
 			const sc = PSFindScript(scriptId);
 			const A = PSRunContext();
-			const scope = node.varScope || "script";
-			const left = PSVarGet(node.varLeft, A, sc, scope) + (node.varLeft2 ? PSVarGet(node.varLeft2, A, sc, scope) : 0);
-			const right = node.varRightKind === "var" ? PSVarGet(node.varRightVar, A, sc, scope) : (Number(node.varRightValue) || 0);
-			const label = left + (left > right ? ">" : (left < right ? "<" : "=")) + right;
-			if (left > right) return { yes: false, label: label, targetId: node.varGtId || null };
-			if (left < right) return { yes: false, label: label, targetId: node.varLtId || null };
-			return { yes: false, label: label, targetId: node.varEqId || null };
+			const read = key => PSVarGet(node[key],A,sc,PSCompareScope(node,key));
+			const op=PSCompareOp(node);
+			const operand=op==="none"?0:PSCompareKind(node)==="var"?read("varLeft2"):(Number(node.varLeftValue)||0);
+			const left=PSArithmetic(read("varLeft"),op,operand);
+			const right=node.varRightKind==="var"?read("varRightVar"):(Number(node.varRightValue)||0);
+			if (!Number.isFinite(left) || !Number.isFinite(right)) {
+				const label=PSIO("比较数值溢出","Comparison overflow");
+				PSVarFail(label);
+				return {yes:false,label,targetId:null};
+			}
+			const equal=left===right || (!(Number.isInteger(left) && Number.isInteger(right)) &&
+				Math.abs(left-right)<=Number.EPSILON*4*Math.max(1,Math.abs(left),Math.abs(right)));
+			const label=equal && left!==right ? left+" ≈ "+right : left+(equal?"=":left>right?">":"<")+right;
+			return {yes:false,label,targetId:(equal?node.varEqId:left>right?node.varGtId:node.varLtId)||null};
 	}
 		if (node && node.judgeType === "dice") {
 			const m = /^(\d{1,3})[dD](\d{1,4})$/.exec(String(node.diceExpr || "1d6"));
@@ -5540,7 +5654,7 @@ function PSJudgeAddCountBranch(scriptId, nodeId) {
 	const last = branches[branches.length - 1];
 	const from = last ? last.to + 1 : 1;
 	const to = from + 4;
-	const n = PSAddNode(scriptId, { type: "chat", text: PST("judgeBranchPh", branches.length + 1), delay: 0, enabled: true });
+	const n = PSAddNode(scriptId, { type: sc.kind==="item"?"narr":"chat", text: PST("judgeBranchPh", branches.length + 1), delay: 0, enabled: true });
 	if (!n) return null;
 	const branch = { id: PSUid("cb"), from, to, nodeId: n.id };
 	branches.push(branch);
@@ -5655,7 +5769,8 @@ function PSCounterRecordNode(scriptId, nodeId) {
 
  
 
-const PS_LOTTERY_COLORS = ["red", "yellow", "blue", "green", "white", "purple"];
+
+const PS_LOTTERY_COLORS = Object.freeze(["red", "yellow", "blue", "green", "white", "purple"]);
 const PS_LOTTERY_COLOR_MAP = { red: "#e74c3c", yellow: "#f1c40f", blue: "#3498db", green: "#2ecc71", white: "#ecf0f1", purple: "#9b59b6" };
 
 function PSLotteryColorLabel(color) {
@@ -5745,13 +5860,18 @@ function PSLotteryDraw(scriptId, nodeId) {
 		const rem = PSLotteryRemainingOf(node, b.color);
 		if (rem > 0) entries.push({ color: b.color, rem });
 	}
-	if (!entries.length) return null;
+	if (!entries.length) {
+		delete node.lotteryLast;
+		PSStore.requestSave();
+		return null;
+	}
 	let total = entries.reduce((s, e) => s + e.rem, 0);
 	let r = Math.floor(Math.random() * total);
 	for (const e of entries) {
 		if (r < e.rem) {
 			node.lotteryDrawn = node.lotteryDrawn || {};
 			node.lotteryDrawn[e.color] = PSLotteryDrawnOf(node, e.color) + 1;
+			node.lotteryLast=PS_LOTTERY_COLORS.indexOf(e.color)+1;
 			PSStore.requestSave();
 			return e.color;
 		}
@@ -5771,7 +5891,7 @@ function PSJudgeAddLotteryBranch(scriptId, nodeId) {
 	const used = new Set(balls.map((b) => b.color));
 	const color = PS_LOTTERY_COLORS.find((c) => !used.has(c));
 	if (!color) return null;
-	const n = PSAddNode(scriptId, { type: "chat", text: PST("judgeBranchPh", balls.length + 1), delay: 0, enabled: true });
+	const n = PSAddNode(scriptId, { type: sc.kind==="item"?"narr":"chat", text: PST("judgeBranchPh", balls.length + 1), delay: 0, enabled: true });
 	if (!n) return null;
 	const branch = { id: PSUid("lb"), color, count: 1, nodeId: n.id };
 	balls.push(branch);
@@ -5788,7 +5908,7 @@ function PSJudgeAddDiceBranch(scriptId, nodeId) {
 	const last = branches[branches.length - 1];
 	const from = last ? last.to + 1 : 1;
 	const to = from + 9;
-	const n = PSAddNode(scriptId, { type: "chat", text: PST("judgeBranchPh", branches.length + 1), delay: 0, enabled: true });
+	const n = PSAddNode(scriptId, { type: sc.kind==="item"?"narr":"chat", text: PST("judgeBranchPh", branches.length + 1), delay: 0, enabled: true });
 	if (!n) return null;
 	const branch = { id: PSUid("db"), from, to, nodeId: n.id };
 	branches.push(branch);
@@ -5804,7 +5924,7 @@ function PSJudgeAddPlayerBranch(scriptId, nodeId) {
 	if (!node || node.type !== "judge") return null;
 	const branches = PSNormalizePlayerBranches(node.playerBranches);
 	if (branches.length >= PS_MAX_JUDGE_BRANCHES) { PSToast(PST("judgeBranchMax")); return null; }
-	const n = PSAddNode(scriptId, { type: "chat", text: PST("judgeBranchPh", branches.length + 1), delay: 0, enabled: true });
+	const n = PSAddNode(scriptId, { type: sc.kind==="item"?"narr":"chat", text: PST("judgeBranchPh", branches.length + 1), delay: 0, enabled: true });
 	if (!n) return null;
 	const branch = { id: PSUid("pb"), ids: [], nodeId: n.id };
 	branches.push(branch);
@@ -5823,7 +5943,7 @@ function PSJudgeAddRelationBranch(scriptId, nodeId) {
 	if (branches.length >= PS_MAX_JUDGE_BRANCHES) { PSToast(PST("judgeBranchMax")); return null; }
 	const used = new Set(branches.map((b) => b.rel));
 	const rel = PS_RELATION_ORDER.find((r) => !used.has(r)) || "none";
-	const n = PSAddNode(scriptId, { type: "chat", text: PST("judgeBranchPh", branches.length + 1), delay: 0, enabled: true });
+	const n = PSAddNode(scriptId, { type: sc.kind==="item"?"narr":"chat", text: PST("judgeBranchPh", branches.length + 1), delay: 0, enabled: true });
 	if (!n) return null;
 	const branch = { id: PSUid("rb"), rel, nodeId: n.id };
 	branches.push(branch);
@@ -5842,7 +5962,7 @@ function PSJudgeAddRoomBranch(scriptId, nodeId) {
 	const last = branches[branches.length - 1];
 	const from = last ? last.to + 1 : 1;
 	const to = from + 4;
-	const n = PSAddNode(scriptId, { type: "chat", text: PST("judgeBranchPh", branches.length + 1), delay: 0, enabled: true });
+	const n = PSAddNode(scriptId, { type: sc.kind==="item"?"narr":"chat", text: PST("judgeBranchPh", branches.length + 1), delay: 0, enabled: true });
 	if (!n) return null;
 	const branch = { id: PSUid("rmb"), from, to, nodeId: n.id };
 	branches.push(branch);
@@ -5895,134 +6015,80 @@ function PSJudgeBranchSubtree(sc, judge) {
 	return out;
 }
 
-
  
 function PSJudgeSwitchType(scriptId, nodeId, newType) {
-	const sc = PSFindScript(scriptId);
-	if (!sc) return false;
-	const node = sc.nodes.find((n) => n.id === nodeId);
-	if (!node || node.type !== "judge") return false;
-	if (node.judgeType === newType) return true;
-	if (newType === "timewin") {
-		
-		const rules=node.timeRules?.length ? node.timeRules : [{from:"10:00",to:"11:00",tz:"local"}];
-		PSHistoryTouch(sc,"node:"+sc.id+":"+nodeId);
-		for (const [id,ph,label] of [[node.yesId,"judgeYesPh",PST("judgeBranchPh",1)],[node.noId,"judgeNoPh",PST("judgeTimeOther")]]) {
-			const target=sc.nodes.find(n=>n.id===id);
-			if (target && target.text===PST(ph)) target.text=label;
+	const sc=PSFindScript(scriptId);
+	const node=sc?.nodes.find(n=>n.id===nodeId);
+	if (node?.type!=="judge" || PSNormalizeJudgeType(newType)!==newType) return false;
+	if (node.judgeType===newType) return true;
+	PSUIHistoryPush(sc);
+	const history=PSHistories.get(sc), previous=history.batch;
+	history.batch=true;
+	try {
+		const patch={
+			judgeType:newType,yesId:null,noId:null,elseId:null,varGtId:null,varLtId:null,varEqId:null,
+			diceBranches:[],playerBranches:[],relationBranches:[],roomBranches:[],countBranches:[],
+			lotteryBalls:[],lotteryEmptyId:null
+		};
+		if (sc.graphVersion===1 && PSJudgePorts(node).some(p=>p.id)) {
+			const layout=PSGraphLayout(sc);
+			for (const a of layout.nodes.values()) if (!a.fixed) PSGraphSetPos(sc,a,layout.vertical);
 		}
-		return PSUpdateNode(sc.id,nodeId,{
-			judgeType:newType,timeRules:rules,yesId:node.yesId,noId:node.noId,elseId:node.elseId,
-			diceBranches:[],playerBranches:[],relationBranches:[],roomBranches:[],countBranches:[],lotteryBalls:[],lotteryEmptyId:null,
-			varGtId:null,varLtId:null,varEqId:null
-		});
-	}
-	const sub = node.judgeType==="timewin" && sc.graphVersion===1 ? new Set() : PSJudgeBranchSubtree(sc, node);
-	if (sub.size) {
-		sc.nodes = sc.nodes.filter((n) => !sub.has(n.id));
 		
-		sc.nodes.forEach((n) => {
-			if (n.nextId && sub.has(n.nextId)) n.nextId = null;
-			if (n.yesId && sub.has(n.yesId)) n.yesId = null;
-			if (n.noId && sub.has(n.noId)) n.noId = null;
-			if (Array.isArray(n.diceBranches)) n.diceBranches = n.diceBranches.filter((b) => b && b.nodeId && !sub.has(b.nodeId));
-			if (Array.isArray(n.playerBranches)) n.playerBranches = n.playerBranches.filter((b) => b && b.nodeId && !sub.has(b.nodeId));
-			if (Array.isArray(n.relationBranches)) n.relationBranches = n.relationBranches.filter((b) => b && b.nodeId && !sub.has(b.nodeId));
-			for (const r of n.timeRules || []) if (sub.has(r.nodeId)) r.nodeId=null;
-			if (Array.isArray(n.roomBranches)) n.roomBranches = n.roomBranches.filter((b) => b && b.nodeId && !sub.has(b.nodeId));
-			if (Array.isArray(n.countBranches)) n.countBranches = n.countBranches.filter((b) => b && b.nodeId && !sub.has(b.nodeId));
-			if (Array.isArray(n.lotteryBalls)) n.lotteryBalls = n.lotteryBalls.filter((b) => b && b.nodeId && !sub.has(b.nodeId));
-			if (n.lotteryEmptyId && sub.has(n.lotteryEmptyId)) n.lotteryEmptyId = null;
-			if (n.elseId && sub.has(n.elseId)) n.elseId = null;
-		});
-		if (PSUI.selNodeId && sub.has(PSUI.selNodeId)) PSUI.selNodeId = nodeId;
+		const needed=["var","player","lottery"].includes(newType)?3:2;
+		const canAdd=sc.nodes.length+needed<=PS_MAX_NODES;
+		const mk=text=>canAdd?PSAddNode(scriptId,{type:sc.kind==="item"?"narr":"chat",text})?.id || null:null;
+		const branch=(prefix,i,data)=>({id:PSUid(prefix),...data,nodeId:mk(PST("judgeBranchPh",i))});
+		switch(newType) {
+			case "timewin":
+				patch.timeRules=node.timeRules?.length?node.timeRules:[{from:"10:00",to:"11:00",tz:"local"}];
+				if (node.judgeType==="coin") {
+					patch.yesId=node.yesId;
+					patch.noId=node.noId;
+					for (const [id,ph,label] of [[node.yesId,"judgeYesPh",PST("judgeBranchPh",1)],[node.noId,"judgeNoPh",PST("judgeTimeOther")]]) {
+						const target=sc.nodes.find(n=>n.id===id);
+						if (target && target.text===PST(ph)) target.text=label;
+					}
+				}
+				break;
+			case "dice":
+				patch.diceExpr="1d20";
+				patch.diceBranches=[branch("db",1,{from:1,to:10}),branch("db",2,{from:11,to:20})];
+				break;
+			case "var":
+				patch.varGtId=mk(PST("judgeVarGtPh"));
+				patch.varLtId=mk(PST("judgeVarLtPh"));
+				patch.varEqId=mk(PST("judgeVarEqPh"));
+				break;
+			case "player":
+				patch.playerBranches=[branch("pb",1,{ids:[]}),branch("pb",2,{ids:[]})];
+				patch.elseId=mk(PST("judgePlayerElse"));
+				break;
+			case "relation":
+				patch.relationBranches=[branch("rb",1,{rel:"owner"}),branch("rb",2,{rel:"none"})];
+				break;
+			case "room":
+			case "count": {
+				const prefix=newType==="room"?"rmb":"cb";
+				patch[newType+"Branches"]=[branch(prefix,1,{from:1,to:5}),branch(prefix,2,{from:6,to:10})];
+				if (newType==="count") Object.assign(patch,{countMode:"script",countScriptId:sc.id,countInteractActions:[],
+					countValue:0,countAutoReset:false,countResetSecs:86400,countNextResetAt:null,countOrgasmBaseline:null});
+				break;
+			}
+			case "lottery":
+				patch.lotteryBalls=[branch("lb",1,{color:"red",count:5}),branch("lb",2,{color:"white",count:5})];
+				patch.lotteryEmptyId=mk(PST("lotteryEmptyPh"));
+				Object.assign(patch,{lotteryDrawn:{},lotteryAutoReset:false,lotteryResetSecs:86400,lotteryNextResetAt:null});
+				break;
+			default:
+				patch.yesId=mk(PST("judgeYesPh"));
+				patch.noId=mk(PST("judgeNoPh"));
+		}
+		return PSUpdateNode(scriptId,nodeId,patch);
+	} finally {
+		history.batch=previous;
+		history.key=null;
 	}
-	
-	const mk = (text) => PSAddNode(scriptId, { type: "chat", text, delay: 0, enabled: true });
-	if (newType === "dice") {
-		const a = mk(PST("judgeBranchPh", 1));
-		const b = mk(PST("judgeBranchPh", 2));
-		PSUpdateNode(sc.id, nodeId, {
-			judgeType: newType, yesId: null, noId: null, elseId: null, playerBranches: [], relationBranches: [], roomBranches: [], countBranches: [], lotteryBalls: [], lotteryEmptyId: null,
-			diceBranches: [
-				{ id: PSUid("db"), from: 1, to: 10, nodeId: a ? a.id : null },
-				{ id: PSUid("db"), from: 11, to: 20, nodeId: b ? b.id : null },
-			],
-		});
-	} else if (newType === "var") {
-		const a = mk(PST("judgeVarGtPh"));
-		const b = mk(PST("judgeVarLtPh"));
-		const c = mk(PST("judgeVarEqPh"));
-		PSUpdateNode(sc.id, nodeId, {
-			judgeType: newType, yesId: null, noId: null, diceBranches: [], playerBranches: [], relationBranches: [], roomBranches: [], countBranches: [], lotteryBalls: [], lotteryEmptyId: null, elseId: null,
-			varGtId: a ? a.id : null, varLtId: b ? b.id : null, varEqId: c ? c.id : null,
-		});
-		} else if (newType === "player") {
-		const a = mk(PST("judgeBranchPh", 1));
-		const b = mk(PST("judgeBranchPh", 2));
-		const e = mk(PST("judgeNoPh"));
-		PSUpdateNode(sc.id, nodeId, {
-			judgeType: newType, yesId: null, noId: null, diceBranches: [], relationBranches: [], roomBranches: [], countBranches: [], lotteryBalls: [], lotteryEmptyId: null, elseId: e ? e.id : null,
-			playerBranches: [
-				{ id: PSUid("pb"), ids: [], nodeId: a ? a.id : null },
-				{ id: PSUid("pb"), ids: [], nodeId: b ? b.id : null },
-			],
-		});
-	} else if (newType === "relation") {
-		const a = mk(PST("judgeBranchPh", 1));
-		const b = mk(PST("judgeBranchPh", 2));
-		PSUpdateNode(sc.id, nodeId, {
-			judgeType: newType, yesId: null, noId: null, diceBranches: [], playerBranches: [], roomBranches: [], countBranches: [], lotteryBalls: [], lotteryEmptyId: null, elseId: null,
-			relationBranches: [
-				{ id: PSUid("rb"), rel: "owner", nodeId: a ? a.id : null },
-				{ id: PSUid("rb"), rel: "none", nodeId: b ? b.id : null },
-			],
-		});
-	} else if (newType === "room") {
-		const a = mk(PST("judgeBranchPh", 1));
-		const b = mk(PST("judgeBranchPh", 2));
-		PSUpdateNode(sc.id, nodeId, {
-			judgeType: newType, yesId: null, noId: null, diceBranches: [], playerBranches: [], relationBranches: [], countBranches: [], lotteryBalls: [], lotteryEmptyId: null, elseId: null,
-			roomBranches: [
-				{ id: PSUid("rmb"), from: 1, to: 5, nodeId: a ? a.id : null },
-				{ id: PSUid("rmb"), from: 6, to: 10, nodeId: b ? b.id : null },
-			],
-		});
-	} else if (newType === "count") {
-		const a = mk(PST("judgeBranchPh", 1));
-		const b = mk(PST("judgeBranchPh", 2));
-		PSUpdateNode(sc.id, nodeId, {
-			judgeType: newType, yesId: null, noId: null, diceBranches: [], playerBranches: [], relationBranches: [], roomBranches: [], lotteryBalls: [], lotteryEmptyId: null, elseId: null,
-			countMode: "script", countScriptId: sc.id, countInteractActions: [],
-			countValue: 0, countAutoReset: false, countResetSecs: 86400, countNextResetAt: null, countOrgasmBaseline: null,
-			countBranches: [
-				{ id: PSUid("cb"), from: 1, to: 5, nodeId: a ? a.id : null },
-				{ id: PSUid("cb"), from: 6, to: 10, nodeId: b ? b.id : null },
-			],
-		});
-	} else if (newType === "lottery") {
-		const a = mk(PST("judgeBranchPh", 1));
-		const b = mk(PST("judgeBranchPh", 2));
-		const e = mk(PST("lotteryEmptyPh"));
-		PSUpdateNode(sc.id, nodeId, {
-			judgeType: newType, yesId: null, noId: null, diceBranches: [], playerBranches: [], relationBranches: [], roomBranches: [], countBranches: [], elseId: null,
-			lotteryBalls: [
-				{ id: PSUid("lb"), color: "red", count: 5, nodeId: a ? a.id : null },
-				{ id: PSUid("lb"), color: "white", count: 5, nodeId: b ? b.id : null },
-			],
-			lotteryEmptyId: e ? e.id : null,
-			lotteryDrawn: {},
-			lotteryAutoReset: false, lotteryResetSecs: 86400, lotteryNextResetAt: null,
-		});
-	} else {
-		const a = mk(PST("judgeYesPh"));
-		const b = mk(PST("judgeNoPh"));
-		PSUpdateNode(sc.id, nodeId, {
-			judgeType: newType, yesId: a ? a.id : null, noId: b ? b.id : null,
-			diceBranches: [], playerBranches: [], relationBranches: [], roomBranches: [], countBranches: [], lotteryBalls: [], lotteryEmptyId: null, elseId: null,
-		});
-	}
-	return true;
 }
 
 
@@ -6480,7 +6546,8 @@ function PSSendJudge(node) {
 		let text = PSApplyTokens(node.text, A ? A.triggerNum : null, A ? A.targetNum : null, node.timeRules, res.label);
 		text = PSNormalizeText(text);
 		if (!text) text = res.label;   
-		const send = PSSendByType[node.judgeLineType] || PSSendChat;
+		const kind=PSFindScript(A?.scriptId)?.kind==="item" && (!node.judgeLineType || node.judgeLineType==="chat")?"narr":node.judgeLineType;
+		const send = PSSendByType[kind] || PSSendChat;
 		try { send(text); } catch (e) { PSErr("PSSendJudge", e); }
 	}
 	return true;
@@ -7121,9 +7188,10 @@ function PSRun(s, nodes, triggerNum, targetNum, opts) {
 			varCalcMinValue: Number(n.varCalcMinValue) || 0,
 			varCalcMinVar: String(n.varCalcMinVar || "").slice(0, 32),
 			varCalcMaxKind: n.varCalcMaxKind === "var" ? "var" : "value",
-			varCalcMaxValue: Number(n.varCalcMaxValue) || 1,
+			varCalcMaxValue: PSRangeMax(n.varCalcMaxValue),
 			varCalcMaxVar: String(n.varCalcMaxVar || "").slice(0, 32),
 			varTargetNode: n.varTargetNode || null,
+			...PSVarExtraFields(n),
 			varLeft: String(n.varLeft || ""),
 			varLeft2: String(n.varLeft2 || ""),
 			varRightKind: n.varRightKind === "var" ? "var" : "value",
@@ -7220,7 +7288,7 @@ function PSRun(s, nodes, triggerNum, targetNum, opts) {
 function PSNodeNext(A, cur) {
 	if (cur.type === "judge") {
 		const j = A.lastJudge || { yes: false };
-		if (cur.judgeType === "timewin" && !j.targetId) return null;
+		if ((cur.judgeType === "timewin" || cur.judgeType === "var") && !j.targetId) return null;
 		if (j.targetId) return A.nodes.find((n) => n.id === j.targetId) || null;   
 		const id = j.yes ? cur.yesId : cur.noId;
 		return id ? (A.nodes.find((n) => n.id === id) || null) : null;
@@ -7277,17 +7345,31 @@ function PSAdvanceRun(A) {
 	
 	if (next.type === "var") {
 		A.idx = A.nodes.indexOf(next);
-		try { PSVarApply(A, next); } catch (e) { PSErr(e); }
-		PSRunExtras(A, next);
-		PSAdvanceRun(A);
+		const apply=()=>{
+			A.timer=null;
+			if (PSRuns.get(A.runKey)!==A) return;
+			try { PSVarApply(A,next); } catch (e) { PSErr(e); }
+			PSRunExtras(A,next);
+			PSAdvanceRun(A);
+		};
+		const delay=Math.max(0,Number(next.delay)||0)*1000;
+		A.nextAt=PSNow()+delay;
+		if (delay) { A.timer=setTimeout(apply,delay); PSUIRenderStatus(); }
+		else apply();
 		return;
 	}
 	
 	if (next.type === "call") {
-		const cd = Math.max(0, (Number(next.delay) || 0) * 1000);
-		if (cd > 0) {
-			A.timer = setTimeout(() => { A.timer = null; if (PSRuns.get(A.runKey) === A) PSCallNode(A, next); }, cd);
-		} else { PSCallNode(A, next); }
+		const call=()=>{
+			A.timer=null;
+			if (PSRuns.get(A.runKey)!==A) return;
+			PSRunExtras(A,next);
+			PSCallNode(A,next);
+		};
+		const cd=Math.max(0,Number(next.delay)||0)*1000;
+		A.nextAt=PSNow()+cd;
+		if (cd) A.timer=setTimeout(call,cd);
+		else call();
 		return;
 	}
 
@@ -7450,6 +7532,19 @@ function PSItemResumeAll() {
 function PSReadableVarNames(sc, scope) {
 	const set = new Set();
 	const add = (o) => { if (o && typeof o === "object") Object.keys(o).forEach((k) => { if (k !== "__proto__") set.add(k); }); };
+	
+	for (const script of PSStore.state?.scripts || []) {
+		if (script!==sc) {
+			if (scope!=="folder" && scope!=="global") continue;
+			if (script.pkgId || PSScriptHidden(script)) continue;
+			if (scope==="folder" && (!sc?.folderId || script.folderId!==sc.folderId)) continue;
+		}
+		for (const n of script.nodes || []) {
+			if ((n.varScope || "script")!==scope) continue;
+			if (n.type==="var" && n.varOp!=="resetlottery" && n.varName) set.add(n.varName);
+			if (n.type==="judge" && n.judgeType==="lottery" && n.lotteryVar) set.add(n.lotteryVar);
+		}
+	}
 	if (scope === "run") {
 		for (const A of PSRuns.values()) {
 			if (!A || A.done) continue;
@@ -7475,7 +7570,7 @@ function PSVarGet(name, A, sc, scope) {
 	const order = (scope && scope !== "auto") ? [scope] : ["run", "script", "folder", "global"];
 	for (const s of order) {
 		const st = PSVarStore(s, sc, A);
-		if (st && st[name] !== undefined) {
+		if (st && Object.hasOwn(st,name)) {
 			const num = Number(st[name]);
 			return isFinite(num) ? num : 0;
 		}
@@ -7483,123 +7578,140 @@ function PSVarGet(name, A, sc, scope) {
 	return 0;
 }
 
- 
-function PSVarSet(name, value, A, sc, scope) {
-	if (!name) return false;
-	const st = PSVarStore(scope || "auto", sc, A);
-	if (!st) return false;
-	st[name] = Number(value) || 0;
-	PSStore.requestSave();
+function PSVarFail(message) {
+	PSLog(message);
+	
+	if (typeof document!=="undefined") setTimeout(()=>PSToast(message),0);
+	return false;
+}
+function PSValidVarName(name) {
+	return PSIOKey(name) && name.length<=32 && !/[{}\r\n]/.test(name);
+}
+function PSCheckVarInputs(fields) {
+	for (const key of PSDataNames) if (fields[key] && !PSValidVarName(fields[key]))
+		return PSVarFail(PSIO("变量名无效，请使用 1 到 32 个字符，避开保留名、花括号和换行。","Invalid variable name. Use 1–32 characters without braces, newlines or reserved names."));
+	for (const key of ["varValue","varCalcRightValue","varCalcMinValue","varCalcMaxValue","varRandomMinValue","varRandomMaxValue","varLeftValue","varRightValue"])
+		if (fields[key]!=null && !Number.isFinite(Number(fields[key]))) return PSVarFail(PSIO("数值超出范围","Number out of range"));
 	return true;
+}
+function PSVarSet(name, value, A, sc, scope) {
+	if (!PSValidVarName(name)) return PSVarFail(PSIO("未写入，请检查变量名（1 到 32 个字符）","Write skipped. Check variable name (1–32 characters)."));
+	const num=Number(value);
+	if (!Number.isFinite(num)) return PSVarFail(PSIO("计算溢出，已保留原值","Overflow. Previous value retained."));
+	const st=PSVarStore(scope || "script",sc,A);
+	if (!st) return PSVarFail(scope==="folder"?PSIO("未写入目录变量，请先选择目录。","Choose a folder before writing folder variables."):PSIO("变量作用域不可用","Variable scope unavailable"));
+	if (!Object.hasOwn(st,name) && Object.keys(st).length>=100) return PSVarFail(PSIO("已达 100 个变量上限，未新增变量","Limit of 100 variables reached. Write skipped."));
+	st[name]=num;
+	if (scope!=="run") PSStore.requestSave();
+	return true;
+}
+
+function PSRangeMax(value) {
+	return value!=null && Number.isFinite(Number(value)) ? Number(value) : 1;
+}
+
+
+function PSRandomBounds(node) {
+	const calc=node.varOp==="calc";
+	const prefix=calc?"varCalc":"varRandom";
+	return ["Min","Max"].map(side=>{
+		const key=prefix+side;
+		const fallback=side==="Min"?(calc?0:1):(calc?1:Math.max(1,Math.floor(Number(node.varValue)||1)));
+		return {key,side,kind:node[key+"Kind"]==="var"?"var":"value",
+			name:node[key+"Var"] || "",scope:node[key+"Scope"] || node.varScope || "script",
+			value:node[key+"Value"] ?? fallback};
+	});
+}
+function PSRandomInteger(bounds,A,sc) {
+	const [a,b]=bounds.map(bound=>{
+		const value=bound.kind==="var"?PSVarGet(bound.name,A,sc,bound.scope):Number(bound.value);
+		return Number.isFinite(value)?Math.floor(value):0;
+	});
+	const lo=Math.min(a,b), hi=Math.max(a,b);
+	return lo+Math.floor(Math.random()*(hi-lo+1));
+}
+function PSRandomLabel(node) {
+	return "random("+PSRandomBounds(node).map(b=>b.kind==="var"?(b.name || "?"):String(b.value)).join(" ~ ")+")";
 }
 
  
 function PSVarApply(A, node) {
 	const sc = A ? PSFindScript(A.scriptId) : null;
 	const scope = node.varScope || "script";
-	if (node.varOp === "resetlottery") {
-		const target = A ? A.nodes.find((n) => n.id === node.varTargetNode) : null;
-		if (target && target.type === "judge" && target.judgeType === "lottery") {
-			target.lotteryDrawn = {};
-			PSStore.requestSave();
-		}
+	if (node.varOp === "resetlottery" || node.varOp === "lastlottery") {
+		const target=sc?.nodes.find(n=>n.id===node.varTargetNode);
+		if (target?.type!=="judge" || target.judgeType!=="lottery")
+			return PSVarFail(PSIO("未找到所选奖池","Lottery pool not found"));
+		if (node.varOp==="lastlottery") return PSVarSet(node.varName,target.lotteryLast || 0,A,sc,scope);
+		PSLotteryReset(target);
 		return true;
 	}
-	const name = String(node.varName || "").slice(0, 32);
-	if (!name) return false;
-	const op = node.varOp || "set";
-	if (op === "set") { PSVarSet(name, Number(node.varValue) || 0, A, sc, scope); return true; }
-	if (op === "add") { PSVarSet(name, PSVarGet(name, A, sc, scope) + (Number(node.varValue) || 0), A, sc, scope); return true; }
-	if (op === "sub") { PSVarSet(name, PSVarGet(name, A, sc, scope) - (Number(node.varValue) || 0), A, sc, scope); return true; }
-	if (op === "random") {
-		const max = Math.max(1, Math.floor(Number(node.varValue) || 1));
-		PSVarSet(name, Math.floor(Math.random() * max) + 1, A, sc, scope);
-		return true;
+	const name=node.varName, op=node.varOp || "set";
+	const operand=PSDataOperand(node);
+	let right;
+	if (op==="random" || operand?.kind==="random") {
+		const bounds=PSRandomBounds(node);
+		if (bounds.some(b=>b.kind==="var" && b.scope==="folder") && !PSVarStore("folder",sc,A)) return PSVarFail(PSIO("随机范围变量没有所属目录","No folder for the range variable"));
+		if (bounds.some(b=>b.kind==="var" && !b.name)) return PSVarFail(PSIO("请先选择随机范围变量","Select the range variable first."));
+		right=PSRandomInteger(bounds,A,sc);
 	}
-	if (op === "calc") {
-		let right;
-		if (node.varCalcRightKind === "var") right = PSVarGet(node.varCalcRightVar, A, sc, scope);
-		else if (node.varCalcRightKind === "random") {
-			const minV = node.varCalcMinKind === "var" ? PSVarGet(node.varCalcMinVar, A, sc, scope) : (Number(node.varCalcMinValue) || 0);
-			const maxV = node.varCalcMaxKind === "var" ? PSVarGet(node.varCalcMaxVar, A, sc, scope) : (Number(node.varCalcMaxValue) || 1);
-			const lo = Math.floor(Math.min(minV, maxV)), hi = Math.floor(Math.max(minV, maxV));
-			right = lo + Math.floor(Math.random() * (hi - lo + 1));
-		} else right = Number(node.varCalcRightValue) || 0;
-		const left = PSVarGet(name, A, sc, scope);
-		let val = left + right;
-		if (node.varCalcOp === "-") val = left - right;
-		else if (node.varCalcOp === "*") val = left * right;
-		else if (node.varCalcOp === "/") val = right === 0 ? 0 : left / right;
-		PSVarSet(name, val, A, sc, scope);
-		return true;
-	}
-	return false;
+	else if (operand?.kind==="var") {
+		if (!operand.name) return PSVarFail(PSIO("请先选择来源变量","Select a source variable first."));
+		if (operand.scope==="folder" && !PSVarStore("folder",sc,A)) return PSVarFail(PSIO("来源变量没有所属目录","No folder for the source variable"));
+		right=PSVarGet(operand.name,A,sc,operand.scope);
+	} else if (operand) right=Number(operand.value);
+	else return false;
+	if (op==="set" || op==="random") return PSVarSet(name,right,A,sc,scope);
+	const operator=op==="calc"?(node.varCalcOp || "+"):(op==="add"?"+":"-");
+	const result=PSArithmetic(PSVarGet(name,A,sc,scope),operator,right);
+	return PSVarSet(name,result,A,sc,scope);
 }
 
- 
-function PSRunExtras(A, node) {
-	if (!A || !node || !Array.isArray(node.extraIds) || !node.extraIds.length) return;
-	const seen = new Set();
-	for (const id of node.extraIds) {
-		const n = A.nodes.find((x) => x.id === id);
-		if (!n) continue;
-		PSRunExtraChain(A, n, 0, seen);
-	}
-}
 
- 
-function PSRunExtraChain(A, n, depth, seen) {
-	if (!A || !n || depth > 40) return;
-	const visited = seen || new Set();
-	if (visited.has(n.id)) return;   
-	visited.add(n.id);
-	const follow = (id) => {
-		if (!id) return;
-		const nx = A.nodes.find((x) => x.id === id);
-		if (nx) PSRunExtraChain(A, nx, depth + 1, visited);
-	};
-	if (n.type === "var") {
-		try { PSVarApply(A, n); } catch (e) { PSErr(e); }
-		follow(n.nextId);
-		return;
-	}
-	if (n.type === "call") {
-		const sc = n.callScriptId ? PSFindScript(n.callScriptId) : null;
-		if (sc) {
-			try {
-				PSFire(sc.id, { manual: true, senderNum: A.senderNum, targetNum: A.targetNum });
-			} catch (e) { PSErr(e); }
-		}
-		follow(n.nextId);
-		return;
-	}
-	const wait = Math.max(0, (Number(n.delay) || 0) * 1000);
-	const go = () => {
-		if (PSRuns.get(A.runKey) !== A) return;
-		const prev = PSCurrentRun;
-		PSCurrentRun = A;
-		let nextId = n.nextId;
-		const savedJudge = A.lastJudge;
+function PSExtraTimer(A,fn,ms) {
+	if (!A.extraTimers) A.extraTimers=new Set();
+	A.extraPending=(A.extraPending || 0)+1;
+	const timer=setTimeout(()=>{
+		A.extraTimers.delete(timer);
 		try {
-			PSSendNode(n);
-			if (n.type === "judge") {
-				const nx = PSNodeNext(A, n);
-				nextId = nx ? nx.id : null;
-			}
-		} catch (e) { PSErr(e); } finally {
-			PSCurrentRun = prev;
-			if (n.type === "judge") A.lastJudge = savedJudge;
-		}
-		follow(nextId);
-	};
-	if (!wait) return go();
-	A.extraPending = (A.extraPending || 0) + 1;
-	setTimeout(()=>{
-		try { go(); } finally {
+			if (PSRuns.get(A.runKey)===A) fn();
+		} finally {
 			A.extraPending--;
-			if (!A.extraPending && A.mainFinished && PSRuns.get(A.runKey) === A) PSFinishRun(A);
+			if (!A.extraPending && A.mainFinished && PSRuns.get(A.runKey)===A) PSFinishRun(A);
 		}
-	},wait);
+	},ms);
+	A.extraTimers.add(timer);
+}
+
+function PSRunExtras(A,node) {
+	if (!node.extraIds?.length || PSRuns.get(A.runKey)!==A) return;
+	const seen=new Set([node.id]);
+	const nodes=new Map(A.nodes.map(n=>[n.id,n]));
+	function follow(id) {
+		const n=nodes.get(id);
+		if (!n || seen.has(id) || PSRuns.get(A.runKey)!==A) return;
+		seen.add(id);
+		const execute=()=>{
+			const prev=PSCurrentRun, saved=A.lastJudge;
+			let nextId=n.nextId;
+			PSCurrentRun=A;
+			try {
+				if (n.type==="var") PSVarApply(A,n);
+				else if (n.type!=="call") {
+					if (PSSendNode(n)==="offline") { PSAbortRun(A,false,"noroom");return; }
+					if (n.type==="judge") nextId=PSNodeNext(A,n)?.id;
+				}
+			} catch(e) { PSErr(e); }
+			finally { PSCurrentRun=prev; A.lastJudge=saved; }
+			for (const child of n.extraIds || []) follow(child);
+			if (n.type==="call") PSCallNode(A,n,follow);
+			else follow(nextId);
+		};
+		const ms=Math.max(0,Number(n.delay)||0)*1000;
+		if (ms) PSExtraTimer(A,execute,ms);
+		else execute();
+	}
+	for (const id of node.extraIds) follow(id);
 }
 
  
@@ -7659,10 +7771,17 @@ function PSContinueAt(A, nodeId) {
 	PSAdvanceRun(A);
 }
 
-function PSCallNode(A, node) {
+function PSCallNode(A, node, branchNext = null) {
 	if (!A || !node) return;
-	A.idx = A.nodes.indexOf(node);
-	A.lastNodeId = node.id;
+	if (!branchNext) {
+		A.idx = A.nodes.indexOf(node);
+		A.lastNodeId = node.id;
+	}
+	const advance=()=>branchNext?branchNext(node.nextId):PSAdvanceRun(A);
+	const schedule=fn=>{
+		if (branchNext) PSExtraTimer(A,fn,150);
+		else A.timer=setTimeout(fn,150);
+	};
 	let targetId = node.callScriptId;
 	if (!targetId && node.callScriptName) {
 		const nm = String(node.callScriptName).trim();
@@ -7671,10 +7790,10 @@ function PSCallNode(A, node) {
 	}
 	const mode = (node.callMode === "wait") ? "wait" : ((node.callMode === "tail") ? "tail" : "parallel");
 	const chain = Array.isArray(A.callChain) ? A.callChain : [];
-	if (!targetId) { PSLog("调用节点没有选择目标剧本，跳过"); PSAdvanceRun(A); return; }
-	if (chain.includes(targetId) || chain.length >= 3) { PSLog("调用循环或层数过深，已跳过：", targetId); PSAdvanceRun(A); return; }
+	if (!targetId) { PSLog("调用节点没有选择目标剧本，跳过"); advance(); return; }
+	if (chain.includes(targetId) || chain.length >= 3) { PSLog("调用循环或层数过深，已跳过：", targetId); advance(); return; }
 	const s = PSFindScript(targetId);
-	if (!s || !Array.isArray(s.nodes) || !s.nodes.length) { PSLog("调用的剧本不存在或为空：", targetId); PSAdvanceRun(A); return; }
+	if (!s || !Array.isArray(s.nodes) || !s.nodes.length) { PSLog("调用的剧本不存在或为空：", targetId); advance(); return; }
 
 	const opts = { manual: true, senderNum: A.triggerNum, targetNum: A.targetNum, callChain: chain.concat([A.scriptId]), sharedVars: A.vars };
 	if (node.callArgs) {
@@ -7691,22 +7810,23 @@ function PSCallNode(A, node) {
 	if (A.event && typeof A.event === "object") opts.event = { kind: A.event.kind, data: A.event.data };
 	const r = PSFire(targetId, opts);
 	const child = (r && r.run) ? r.run : null;
-	if (!child) { PSLog("调用失败：", targetId); PSAdvanceRun(A); return; }
-	if (mode === "tail") { PSFinishRun(A); return; }
-	if (mode === "parallel") { PSAdvanceRun(A); return; }
+	if (!child) { PSLog("调用失败：", targetId); advance(); return; }
+	if (mode === "tail") { if (!branchNext) PSFinishRun(A); return; }
+	if (mode === "parallel") { advance(); return; }
 	
 	const startedAt = PSNow();
 	const poll = () => {
 		if (PSRuns.get(A.runKey) !== A) return;
-		A.timer = null;
-		const still = (PSRuns.get(targetId) === child) && !child.done;
-		if (still && (PSNow() - startedAt) < 120000) { A.timer = setTimeout(poll, 150); return; }
+		if (!branchNext) A.timer = null;
+		const still = (PSRuns.get(child.runKey) === child) && !child.done;
+		if (still && (PSNow() - startedAt) < 120000) { schedule(poll); return; }
 		if (still) PSLog("调用等待超时（120 秒），按默认分支继续：", s.name);
 		const exitId = child.exitId || null;
 		const nextId = PSCallBranchFor(node, exitId);
-		PSContinueAt(A, nextId);
+		if (branchNext) branchNext(nextId);
+		else PSContinueAt(A, nextId);
 	};
-	A.timer = setTimeout(poll, 150);
+	schedule(poll);
 }
 
  
@@ -7714,6 +7834,10 @@ function PSAbortRun(A, silent, reason) {
 	if (!A) return false;
 	A.done = true;
 	A.aborted = true;
+	if (A.extraTimers) {
+		for (const timer of A.extraTimers) clearTimeout(timer);
+		A.extraTimers.clear();
+	}
 	if (A.itemScript && reason && reason !== "noroom") PSItemResumeClear(A.scriptId);
 	if (A.timer) { clearTimeout(A.timer); A.timer = null; }
 	if (PSRuns.get(A.runKey) === A) PSRuns.delete(A.runKey);
@@ -8472,7 +8596,7 @@ function PSActivityDispatch(content, sender, forceSelf) {
 		if (PSInteractLastAt[key] && now - PSInteractLastAt[key] < 200) return;
 		PSInteractLastAt[key] = now;
 		PSLog("互动事件：", group, actName, "target=" + target, "other=" + other);
-		PSCounterRecordInteract(group, actName);
+		if (target==="self" && other!==me) PSCounterRecordInteract(group, actName);
 		const ev = { type: "interact", char: (target === "self" ? other : me), data: { action: actName, group: group, from: (target === "self" ? other : me), target: target, other: other } };
 		if (other !== me) PSRecentInteractions.set(other, { ev, at: now });
 		PSDispatchTriggered(ev);
@@ -8715,7 +8839,7 @@ toastScriptCopied: "剧本已复制",
 		judgePlayerElse: "其他玩家",
 		judgePlayerBranchPh: "分支{0}",
 		judgeRelation: "玩家关系判定",
-		judgeRelationHint: "判定对方与我的关系，按 主人→恋人→M（我是对方的主人）→白名单→好友→无关系 的固定顺序走对应分支",
+		judgeRelationHint: "按主人→恋人→M→白名单→好友匹配已设置的分支，未命中走其他。结果台词显示最高优先级的实际关系。",
 		judgeRoom: "房间人数判定",
 		judgeRoomHint: "判定当前房间人数，走第一个「人数在区间内」的分支（含上下限）。例如：2~5、6~10；最多 6 个分支",
 		judgeRoomBranchRangeLabel: "{0}~{1}人",
@@ -8763,7 +8887,7 @@ toastScriptCopied: "剧本已复制",
 		relLover: "恋人",
 		relWhite: "白名单",
 		relFriend: "好友",
-		relNone: "无关系",
+		relNone: "其他",
 		judgeShowResult: "显示判定结果",
 		judgeLineType: "结果台词类型",
 		judgeDefaultLine: "判定结果：<roll>",
@@ -8874,8 +8998,7 @@ entryDelete: "删除入口",
 entryStartFirst: "起点：第一个节点",
 		typeVar: "数据（变量）",
 		judgeVar: "变量比较",
-judgeVarLeft: "变量 / 左值 1",
-judgeVarLeft2: "左值 2（可选，与左值 1 相加）",
+judgeVarLeft: "左侧变量",
 judgeVarRightKind: "右值类型",
 judgeVarRightValue: "数值",
 judgeVarRightVarOpt: "变量",
@@ -8891,8 +9014,9 @@ varOpLabel: "操作",
 varOpSet: "设为",
 varOpAdd: "增加",
 varOpSub: "减少",
-varOpRandom: "随机（1 到该值）",
+varOpRandom: "随机整数",
 varOpResetLottery: "重置抽奖奖池",
+varOpLastLottery: "记录最后一次抽奖结果",
 varNameLabel: "变量名",
 varValueLabel: "数值",
 varTargetLabel: "重置哪个抽奖节点",
@@ -9372,10 +9496,10 @@ toastScriptCopied: "Script copied",
 		judgePlayerElse: "Other players",
 		judgePlayerBranchPh: "Branch {0}",
 		judgeRelation: "Relationship",
-		judgeRelationHint: "Judge the other player's relationship to you, routed in fixed order: Owner → Lover → M (you own them) → Whitelist → Friend → No relationship",
+		judgeRelationHint: "Match configured branches in order of Owner → Lover → M → Whitelist → Friend → Other. The result line shows the highest actual relationship.",
 		judgeRoom: "Room population",
 		judgeRoomHint: "Judge the current room population, routed to the first branch whose range contains the current count (inclusive). Example: 2–5, 6–10; up to 6 branches",
-		judgeRoomBranchRangeLabel: "{0}–{1}",
+		judgeRoomBranchRangeLabel: "{0}–{1} players",
 		judgeCount: "Trigger counter",
 		judgeCountHint: "Count script triggers or interactions from others, then route by count range; up to 6 branches",
 		judgeCountSettings: "Trigger counter settings",
@@ -9394,7 +9518,7 @@ toastScriptCopied: "Script copied",
 		judgeCountHours: "h",
 		judgeCountMinutes: "m",
 		judgeCountSeconds: "s",
-		judgeCountBranchRangeLabel: "{0}–{1}",
+		judgeCountBranchRangeLabel: "{0}–{1} times",
 		countPickScriptTitle: "Pick script",
 		judgeLottery: "Lottery balls",
 		judgeLotteryHint: "Set the count for each color. Each check draws one ball without replacement from the remaining balls; when none remain it takes the \"empty\" branch. Up to red/yellow/blue/green/white/purple (6 colors); the empty branch cannot be deleted",
@@ -9420,7 +9544,7 @@ toastScriptCopied: "Script copied",
 		relLover: "Lover",
 		relWhite: "Whitelist",
 		relFriend: "Friend",
-		relNone: "None",
+		relNone: "Other",
 		judgeShowResult: "Show the result",
 		judgeLineType: "Result line type",
 		judgeDefaultLine: "Result: <roll>",
@@ -9531,8 +9655,7 @@ entryDelete: "Delete entry",
 entryStartFirst: "Start: first node",
 		typeVar: "Data (variable)",
 		judgeVar: "Variable compare",
-judgeVarLeft: "Variable / left 1",
-judgeVarLeft2: "Left 2 (optional, added)",
+judgeVarLeft: "Left variable",
 judgeVarRightKind: "Right side",
 judgeVarRightValue: "Number",
 judgeVarRightVarOpt: "Variable",
@@ -9548,8 +9671,9 @@ varOpLabel: "Operation",
 varOpSet: "Set",
 varOpAdd: "Add",
 varOpSub: "Subtract",
-varOpRandom: "Random (1..value)",
+varOpRandom: "Random integer",
 varOpResetLottery: "Reset lottery pool",
+varOpLastLottery: "Record last lottery result",
 varNameLabel: "Variable",
 varValueLabel: "Value",
 varTargetLabel: "Lottery node to reset",
@@ -11589,10 +11713,10 @@ function PSJudgePorts(n) {
 	if (!n || n.type !== "judge") return [];
 	const jb = PSJudgeBranchArray(n);
 	const outs = [];
-	if (jb && (jb.list.length || n.judgeType === "timewin")) {
-		jb.list.forEach((b, bi) => outs.push({ kind: "jbr:" + bi, label: PSJudgeBranchLabel(n, b), color: "#7ee0c8", id: b && b.nodeId }));
+	if (jb && (jb.list.length || n.judgeType !== "dice")) {
+		jb.list.forEach((b, bi) => outs.push({ kind: "jbr:" + bi, label: PSJudgeBranchLabel(n, b, bi), color: "#7ee0c8", id: b && b.nodeId }));
 		if (n.judgeType === "timewin") outs.push({kind:"else",label:PST("judgeTimeOther"),color:"#f0b3ff",id:n.elseId});
-		else if (n.judgeType === "player" || n.elseId) outs.push({ kind: "else", label: PST("portElse"), color: "#f0b3ff", id: n.elseId });
+		else if (n.judgeType === "player") outs.push({ kind: "else", label: PST("judgePlayerElse"), color: "#f0b3ff", id: n.elseId });
 		if (n.judgeType === "lottery") outs.push({ kind: "lotteryEmpty", label: PST("lotteryEmptyLabel"), color: "#f0b3ff", id: n.lotteryEmptyId });
 		return outs;
 	}
@@ -11602,26 +11726,20 @@ function PSJudgePorts(n) {
 		outs.push({ kind: "eq", label: PST("portEq"), color: "#f0b3ff", id: n.varEqId });
 		return outs;
 	}
-	if (n.judgeType === "coin") {
-		outs.push({ kind: "yes", label: PST("portYes"), color: "#7ee0c8", id: n.yesId });
-		outs.push({ kind: "no", label: PST("portNo"), color: "#f08080", id: n.noId });
-		return outs;
-	}
 	outs.push({ kind: "yes", label: PST("portYes"), color: "#7ee0c8", id: n.yesId });
 	outs.push({ kind: "no", label: PST("portNo"), color: "#f08080", id: n.noId });
-	outs.push({ kind: "else", label: PST("portElse"), color: "#f0b3ff", id: n.elseId });
 	return outs;
 }
 
-function PSJudgeBranchLabel(n, b) {
+function PSJudgeBranchLabel(n, b, bi) {
 	if (!b) return "?";
 	if (n.judgeType === "timewin") return PSTimeBranchLabel(b);
 	if (n.judgeType === "dice") return (Number(b.from) === Number(b.to)) ? String(b.from) : (String(b.from) + "-" + String(b.to));
-	if (n.judgeType === "player") return (Array.isArray(b.ids) && b.ids.length) ? b.ids.slice(0, 2).join("/") : "ID";
-	if (n.judgeType === "relation") return String(b.relation || b.name || b.mode || "?");
-	if (n.judgeType === "room") return String(b.room || b.name || b.id || "?");
-	if (n.judgeType === "count") return String(b.count === undefined ? "?" : b.count);
-	if (n.judgeType === "lottery") return String(b.color || "?");
+	if (n.judgeType === "player") return (Array.isArray(b.ids) && b.ids.length) ? b.ids.join("/") : PST("judgePlayerBranchPh", bi + 1);
+	if (n.judgeType === "relation") return PSRelationLabel(b.rel);
+	if (n.judgeType === "room") return PST("judgeRoomBranchRangeLabel", b.from, b.to);
+	if (n.judgeType === "count") return PST("judgeCountBranchRangeLabel", b.from, b.to);
+	if (n.judgeType === "lottery") return PSLotteryColorLabel(b.color);
 	return "?";
 }
 
@@ -11635,18 +11753,13 @@ function PSJudgeSummary(n) {
 		const op = n.diceRule === "lte" ? "≤" : (n.diceRule === "eq" ? "=" : "≥");
 		return PST("judgeDice") + " " + expr + " " + op + " " + (Number(n.diceThreshold) || 0);
 	}
-	if (t === "player") return PST("judgePlayer") + " · " + (Array.isArray(n.playerTargets) ? n.playerTargets.length : 0) + PST("judgePeopleSuffix");
+	if (t === "player") return PST("judgePlayer") + " · " + new Set(PSNormalizePlayerBranches(n.playerBranches).flatMap(b => b.ids)).size + PST("judgePeopleSuffix");
 	if (t === "relation") return PST("judgeRelation");
 	if (t === "room") return PST("judgeRoom");
 	if (t === "count") return PST("judgeCount") + (n.countMode === "node" ? PST("judgeByNodeSuffix") : "");
 	if (t === "timewin") return PST("judgeTimeWin") + " · " + (Array.isArray(n.timeRules) ? n.timeRules.length : 0) + PST("judgeRulesSuffix");
 	if (t === "lottery") return PST("judgeLottery") + " · " + (Array.isArray(n.lotteryBalls) ? n.lotteryBalls.length : 0) + PST("judgeBallsSuffix");
-	if (t === "var") {
-		const left = n.varLeft || "?";
-		const l2 = n.varLeft2 || "";
-		const right = n.varRightKind === "var" ? (n.varRightVar || "?") : String(n.varRightValue === undefined ? "?" : n.varRightValue);
-		return PST("judgeVar") + " " + left + (l2 ? "+" + l2 : "") + " vs " + right;
-	}
+	if (t === "var") return PST("judgeVar")+" · "+PSCompareExpression(n);
 	return PST("judgeDice");
 }
 
@@ -11702,7 +11815,7 @@ function PSGraphLayout(sc, reset, vertical = PSGraphVertical()) {
 	const nodes = new Map(), entries = [], links = [];
 	sc.nodes.forEach((n, i) => {
 		const ports = PSGraphPorts(n);
-		nodes.set(n.id, { n, i, ports, w: vertical ? Math.max(PS_GRAPH_W,ports.length*(n.type==="judge" && n.judgeType==="timewin"?96:66)) : PS_GRAPH_W, h: vertical ? 116 : 84 + 22 * ports.length, depth: 0, parents: [], kids: [] });
+		nodes.set(n.id, { n, i, ports, w: vertical ? Math.max(PS_GRAPH_W,ports.length*(n.type==="judge" && ["timewin","room","count","player"].includes(n.judgeType)?(PSUI.lang==="en"?132:96):66)) : PS_GRAPH_W, h: vertical ? 116 : 84 + 22 * ports.length, depth: 0, parents: [], kids: [] });
 	});
 	const add = (a, b, port, index) => {
 		if (!b || a === b) return;
@@ -11833,6 +11946,7 @@ function PSGraphEdit(sc, graph, selected, copy) {
 			delete n.nx; delete n.ny; delete n.verticalX; delete n.verticalY;
 			PSGraphSetPos(sc,{n,x:a.x,y:a.y+dy},graph.vertical);
 			PSGraphMapLinks(n, id => ids.get(id) || null);
+			if (a.n.varTargetNode) n.varTargetNode=ids.get(a.n.varTargetNode) || a.n.varTargetNode;
 			sc.nodes.push(n);
 			view.selected.add(n.id);
 		}
@@ -12036,21 +12150,23 @@ function PSUISelectScript(id) {
 function PSGraphBody(n, sc) {
 	let body = "";
 	if (n.type === "var") {
-		const cur = PSVarGet(n.varName, null, sc, n.varScope || "script");
-		const op = n.varOp || "set";
-		const nm = n.varName || "?";
-		const v = Number(n.varValue) || 0;
-		let expr;
-		if (op === "calc") {
-			const rk = n.varCalcRightKind || "value";
-			const rtxt = rk === "var" ? (n.varCalcRightVar || "?") : (rk === "random" ? "random(" + (n.varCalcMinVar || n.varCalcMinValue || 0) + "~" + (n.varCalcMaxVar || n.varCalcMaxValue || 0) + ")" : (Number(n.varCalcRightValue) || 0));
-			expr = nm + " " + (n.varCalcOp || "+") + " " + rtxt;
-		} else if (op === "add") expr = nm + "+" + v;
-		else if (op === "sub") expr = nm + "-" + v;
-		else if (op === "random") expr = nm + "=random(" + v + ")";
-		else if (op === "resetlottery") expr = PST("varOpResetLottery");
-		else expr = nm + "=" + v;
-		body = op + " " + expr + "\n" + PST("varCurrent", nm, cur);
+		const op=n.varOp || "set", name=n.varName || "?";
+		const target=PSScopedLabel(n.varScope || "script",name);
+		const source=PSDataOperand(n);
+		if (op==="resetlottery" || op==="lastlottery") {
+			const index=sc.nodes.findIndex(x=>x.id===n.varTargetNode && x.type==="judge" && x.judgeType==="lottery");
+			body=(op==="lastlottery"?PST("varOpLastLottery"):PST("varOpResetLottery"))+" · "+(index<0?"?":"#"+(index+1));
+			if (op==="lastlottery") body+="\n→ "+target;
+		} else {
+			const random=op==="random" || source?.kind==="random";
+			const right=random?PSRandomLabel(n):source?.kind==="var"?PSScopedLabel(source.scope,source.name || "?"):String(source?.value ?? 0);
+			const sign=op==="calc"?({"+":"+=","-":"−=","*":"×=","/":"÷="})[n.varCalcOp || "+"]:op==="add"?"+=":op==="sub"?"−=":"=";
+			body=target+" "+sign+" "+right;
+			if (random) {
+				const vars=PSRandomBounds(n).filter(b=>b.kind==="var");
+				if (vars.length) body+="\n"+vars.map(b=>PSScopedLabel(b.scope,b.name || "?")).join(" / ");
+			} else if (n.varScope!=="run" && n.varName) body+="\n"+PST("varCurrent",name,PSVarGet(name,null,sc,n.varScope || "script"));
+		}
 	} else if (n.type === "call") {
 		const t = n.callScriptId ? PSFindScript(n.callScriptId) : null;
 		body = (n.callMode || "parallel") + " → " + (t ? t.name : "?");
@@ -12248,6 +12364,7 @@ function PSUICanvasBuild(box, sc, toolbar, btn) {
 		const text = n ? PSGraphBody(n,sc) : PST("graphTriggers",(en.triggers || []).length);
 		const preview = el(card,"div",{margin:"8px 14px",lineHeight:"18px",height:"36px",wordBreak:"break-word",overflow:"hidden",display:"-webkit-box",webkitLineClamp:"2",webkitBoxOrient:"vertical",color:n?"#e3e8f6":"#aebbd0"},text);
 		if (n) {
+			if (n.type==="var" || n.type==="judge") preview.title=text;
 			PSUI.flowCards.push({id:n.id,el:card,previewEl:preview});
 			el(card,"div",{position:"absolute",height:"1px",background:"#ffffff16",top:"79px",left:"12px",right:"12px"});
 			el(card,"div",{position:"absolute",top:vertical?"-7px":(inputY-7)+"px",left:vertical?(a.w/2-7)+"px":"-7px",width:"10px",height:"10px",borderRadius:"50%",border:"2px solid #141824",background:"#a0aec7"}).title=PST("portInHint");
@@ -12511,10 +12628,10 @@ function PSUIFlowBuild() {
 		const sel = PSUI.selNodeId ? sc2.nodes.find((x) => x.id === PSUI.selNodeId) : null;
 		let n = null;
 		if (sel && sel.type !== "judge") {
-			n = PSAddNodeAfter(sc2.id, sel.id, { type: "chat", text: "", delay: 0, enabled: true }, PSUI.canvasMode);
+			n = PSAddNodeAfter(sc2.id, sel.id, { type: sc2.kind==="item"?"narr":"chat", text: "", delay: 0, enabled: true }, PSUI.canvasMode);
 		} else {
 			const prev = sc2.nodes.length ? sc2.nodes[sc2.nodes.length - 1] : null;
-			n = PSAddNode(sc2.id, { type: "chat", text: "", delay: 0, enabled: true });
+			n = PSAddNode(sc2.id, { type: sc2.kind==="item"?"narr":"chat", text: "", delay: 0, enabled: true });
 			if (sc2.graphVersion !== 1 && n && prev && prev.type !== "judge") Object.assign(prev, { nextId: n.id, stop: false });
 		}
 		if (n) {
@@ -12752,7 +12869,7 @@ function PSUINodePreview(text) {
 
  
 function PSUIJudgePreview(n) {
-	if (n?.judgeType === "timewin") return PSJudgeSummary(n);
+	if (n?.judgeType === "timewin" || n?.judgeType === "var") return PSJudgeSummary(n);
 	if (n && n.judgeType === "relation") {
 		const rbs = PSNormalizeRelationBranches(n.relationBranches);
 		const parts = rbs.map((b) => PSRelationLabel(b.rel));
@@ -13968,8 +14085,8 @@ function PSUINodeEditor(box, sc, node) {
 				h.batch = true;
 				try {
 					const idx = sc.nodes.indexOf(node);
-					const yesN = PSAddNode(sc.id, { type: "chat", text: PST("judgeYesPh"), delay: 0, enabled: true }, idx + 1);
-					const noN = PSAddNode(sc.id, { type: "chat", text: PST("judgeNoPh"), delay: 0, enabled: true }, idx + 2);
+					const yesN = PSAddNode(sc.id, { type: sc.kind==="item"?"narr":"chat", text: PST("judgeYesPh"), delay: 0, enabled: true }, idx + 1);
+					const noN = PSAddNode(sc.id, { type: sc.kind==="item"?"narr":"chat", text: PST("judgeNoPh"), delay: 0, enabled: true }, idx + 2);
 					PSUpdateNode(sc.id, node.id, { type: "judge", text: PST("judgeDefaultLine"), showResult: false, yesId: yesN.id, noId: noN.id, nextId: null, stop: false });
 				} finally { h.batch=false; h.key=null; }
 				PSGraphView(sc).fit=true;
@@ -14036,57 +14153,29 @@ function PSUINodeEditor(box, sc, node) {
 			'<option value="sub">' + PSEsc(PST("varOpSub")) + "</option>",
 			'<option value="random">' + PSEsc(PST("varOpRandom")) + "</option>",
 			'<option value="calc">' + PSEsc(PST("varOpCalc")) + "</option>",
+			'<option value="lastlottery">' + PSEsc(PST("varOpLastLottery")) + "</option>",
 			'<option value="resetlottery">' + PSEsc(PST("varOpResetLottery")) + "</option>",
 		].join(""), (v) => { PSUpdateNode(sc.id, node.id, { varOp: v }); PSUIRenderAll(); });
 		varSec.appendChild(PSUIEditorRow(PST("varOpLabel"), opSel));
-		if (node.varOp === "resetlottery") {
+		if (node.varOp === "resetlottery" || node.varOp === "lastlottery") {
 			const targets = sc.nodes.filter((n) => n.type === "judge" && n.judgeType === "lottery" && n.id !== node.id);
-			const tOpts = ['<option value="">' + PSEsc(PST("judgeVarNoBranch")) + "</option>"].concat(targets.map((n, i) => '<option value="' + PSEsc(n.id) + '"' + (n.id === node.varTargetNode ? " selected" : "") + ">" + PSEsc("#" + (i + 1) + " " + String(n.text || "").slice(0, 14)) + "</option>")).join("");
-			varSec.appendChild(PSUIEditorRow(PST("varTargetLabel"), PSUISelect(node.varTargetNode || "", tOpts, (v) => { PSUpdateNode(sc.id, node.id, { varTargetNode: v || null }); PSUIRenderAll(); })));
-		} else {
+			const tOpts = ['<option value="">' + PSIO("选择奖池…","Select a lottery pool…") + "</option>"].concat(targets.map((n, i) => '<option value="' + PSEsc(n.id) + '"' + (n.id === node.varTargetNode ? " selected" : "") + ">" + PSEsc("#" + (sc.nodes.indexOf(n) + 1) + " " + String(n.text || "").slice(0, 14)) + "</option>")).join("");
+			const poolSelect=PSUISelect(node.varTargetNode || "", tOpts, (v) => { PSUpdateNode(sc.id, node.id, { varTargetNode: v || null }); PSUIRenderAll(); });
+			poolSelect.id="ps-data-lottery";
+			varSec.appendChild(PSUIEditorRow(node.varOp==="lastlottery"?PSIO("抽奖节点","Lottery node"):PST("varTargetLabel"),poolSelect));
+			if (node.varOp==="lastlottery") {
+				const hint=PSIO("0 未抽取或空池","0 No draw or empty pool")+" · "+PS_LOTTERY_COLORS.map((c,i)=>(i+1)+" "+PSLotteryColorLabel(c)).join(" · ");
+				varSec.appendChild(PSEl("div",{fontSize:"12px",color:PS_TEXT_DIM},PSEsc(hint)));
+			}
+		}
+		if (node.varOp!=="resetlottery") {
 			varSec.appendChild(PSUIEditorRow(PST("varScopeLabel"), PSUISelect(node.varScope || "script", [
 				'<option value="run">' + PSEsc(PST("varScopeRun")) + "</option>",
 				'<option value="script">' + PSEsc(PST("varScopeScript")) + "</option>",
 				'<option value="folder">' + PSEsc(PST("varScopeFolder")) + "</option>",
 				'<option value="global">' + PSEsc(PST("varScopeGlobal")) + "</option>",
 			].join(""), (v) => { PSUpdateNode(sc.id, node.id, { varScope: v }); PSUIRenderAll(); })));
-			const varNameInput = (val, onChange) => {
-				const dlId = PSUid("dl");
-				const inp = PSUIInput(val, onChange, { type: "text", placeholder: PST("varNamePlaceholder") });
-				inp.setAttribute("list", dlId);
-				const dl = document.createElement("datalist");
-				dl.id = dlId;
-				PSReadableVarNames(sc, node.varScope || "script").forEach((nm) => { const o = document.createElement("option"); o.value = nm; dl.appendChild(o); });
-				const wrap = PSEl("span", { display: "flex", flex: "1", gap: "4px" });
-				wrap.appendChild(inp);
-				wrap.appendChild(dl);
-				return wrap;
-			};
-			varSec.appendChild(PSUIEditorRow(PST(node.varOp === "calc" ? "varCalcLeftLabel" : "varNameLabel"), varNameInput(node.varName || "", (v) => { PSUpdateNode(sc.id, node.id, { varName: v }); })));
-			if (node.varOp === "calc") {
-				varSec.appendChild(PSUIEditorRow(PST("varCalcOpLabel"), PSUISelect(node.varCalcOp || "+", ["+", "-", "*", "/"].map((o) => '<option value="' + o + '">' + o + "</option>").join(""), (v) => { PSUpdateNode(sc.id, node.id, { varCalcOp: v }); PSUIRenderAll(); })));
-				varSec.appendChild(PSUIEditorRow(PST("varCalcRightLabel"), PSUISelect(node.varCalcRightKind || "value", [
-					'<option value="var">' + PSEsc(PST("varCalcKindVar")) + "</option>",
-					'<option value="value">' + PSEsc(PST("varCalcKindValue")) + "</option>",
-					'<option value="random">' + PSEsc(PST("varCalcKindRandom")) + "</option>",
-				].join(""), (v) => { PSUpdateNode(sc.id, node.id, { varCalcRightKind: v }); PSUIRenderAll(); })));
-				if (node.varCalcRightKind === "var") {
-					varSec.appendChild(PSUIEditorRow(PST("varCalcRightVarLabel"), varNameInput(node.varCalcRightVar || "", (v) => { PSUpdateNode(sc.id, node.id, { varCalcRightVar: v }); })));
-				} else if (node.varCalcRightKind === "random") {
-					const rangeRow = (label, kindField, valueField, varField, kind, val, vname) => {
-						const row = PSEl("div", { display: "flex", gap: "6px", flex: "1", alignItems: "center" });
-						row.appendChild(PSUISelect(kind || "value", ['<option value="value">' + PSEsc(PST("varCalcRangeValue")) + "</option>", '<option value="var">' + PSEsc(PST("varCalcRangeVar")) + "</option>"].join(""), (v) => { PSUpdateNode(sc.id, node.id, { [kindField]: v }); PSUIRenderAll(); }));
-						if (kind === "var") row.appendChild(varNameInput(vname || "", (v) => { PSUpdateNode(sc.id, node.id, { [varField]: v }); }));
-						else row.appendChild(PSUIInput(String(val || 0), (v) => { PSUpdateNode(sc.id, node.id, { [valueField]: v }); }, { type: "number" }));
-						varSec.appendChild(PSUIEditorRow(label, row));
-					};
-					rangeRow(PST("varCalcMinLabel"), "varCalcMinKind", "varCalcMinValue", "varCalcMinVar", node.varCalcMinKind, node.varCalcMinValue, node.varCalcMinVar);
-					rangeRow(PST("varCalcMaxLabel"), "varCalcMaxKind", "varCalcMaxValue", "varCalcMaxVar", node.varCalcMaxKind, node.varCalcMaxValue, node.varCalcMaxVar);
-				} else {
-					varSec.appendChild(PSUIEditorRow(PST("varCalcRightValueLabel"), PSUIInput(String(node.varCalcRightValue || 0), (v) => { PSUpdateNode(sc.id, node.id, { varCalcRightValue: v }); }, { type: "number" })));
-				}
-			}
-			if (node.varOp !== "calc") varSec.appendChild(PSUIEditorRow(PST("varValueLabel"), PSUIInput(String(node.varValue || 0), (v) => { PSUpdateNode(sc.id, node.id, { varValue: v }); }, { type: "number" })));
+			PSUIDataFields(varSec,sc,node);
 		}
 		sec2.appendChild(varSec);
 	}
@@ -14328,24 +14417,14 @@ function PSUINodeEditor(box, sc, node) {
  
  
 function PSUIVarNames(sc) {
-	const set = new Set();
-	const add = (obj) => {
-		if (obj && typeof obj === "object") for (const k of Object.keys(obj)) { if (k) set.add(k); }
-	};
-	if (sc) {
-		add(sc.vars);
-		const f = PSFolderById(sc.folderId);
-		if (f) add(f.vars);
-	}
-	if (PSStore.state) add(PSStore.state.vars);
-	return Array.from(set).sort();
+	return [...new Set(PSVarScopes.flatMap(scope=>PSReadableVarNames(sc,scope)))].sort();
 }
 
  
 function PSUIVarPlaceholderSection(box, sc, node) {
 	const text = String(node.text || "");
 	const names = [];
-	const re = /\{var\.([^}]*)\}/g;
+	const re = /\{var\.([^{}\r\n]{1,32})\}/g;
 	let m;
 	while ((m = re.exec(text))) { if (names.indexOf(m[1]) < 0) names.push(m[1]); }
 	if (!names.length) return;
@@ -14506,7 +14585,188 @@ function PSUIConnectPrevEditorRow(box, sc, node) {
 	box.appendChild(row);
 }
 
- 
+
+function PSScopedLabel(scope,name) {
+	return ({run:PSIO("运行","Run"),script:PSIO("剧本","Script"),folder:PSIO("目录","Folder"),global:PSIO("全局","Global")})[scope]+" · "+name;
+}
+function PSUIVariablePicker(sc) {
+	const t=PSIO;
+	const options=new Map();
+	for (const scope of PSVarScopes) {
+		for (const name of PSReadableVarNames(sc,scope)) {
+			if (PSValidVarName(name)) options.set(scope+":"+name,PSScopedLabel(scope,name));
+		}
+	}
+	function select(scope,name,change) {
+		const val=name?scope+":"+name:"";
+		const items=new Map([["",t("选择变量…","Select variable…")],...options]);
+		if (val && !items.has(val)) items.set(val,PSScopedLabel(scope,name)+t("（未找到）"," (missing)"));
+		const html=Array.from(items,([v,text])=>'<option value="'+PSEsc(v)+'">'+PSEsc(text)+'</option>').join("");
+		return PSUISelect(val,html,v=>{
+			const i=v.indexOf(":");
+			change(i<0?scope:v.slice(0,i),v.slice(i+1));
+		});
+	}
+	return {select,empty:!options.size};
+}
+
+function PSUIDataFields(panel,sc,node) {
+	const t=PSIO, scope=node.varScope || "script";
+	const update=patch=>{if (PSUpdateNode(sc.id,node.id,patch)) PSUIRenderAll();};
+	const names=PSReadableVarNames(sc,scope).filter(PSValidVarName);
+	const current=node.varName || "";
+	const options=['<option value="">'+t("新建变量…","New variable…")+'</option>',...names.map(name=>'<option value="'+PSEsc(name)+'">'+PSEsc(name)+'</option>')];
+	const nameBox=PSEl("div",{display:"grid",gap:"5px",minWidth:"0",flex:"1"});
+	const input=PSUIInput("",v=>{
+		const name=v.trim();
+		if (!name) {input.value="";return;}
+		if (PSUpdateNode(sc.id,node.id,{varName:name})) PSUIRenderAll();
+		else input.value="";
+	},{placeholder:t("输入新变量名（最多 32 字）","New name (max 32)")});
+	input.id="ps-data-new";
+	const target=PSUISelect(current,options.join(""),v=>{
+		if (v) update({varName:v});
+		else {
+			PSUpdateNode(sc.id,node.id,{varName:""});
+			input.style.display="block";input.focus();PSUIFlowBuild();
+		}
+	});
+	target.id="ps-data-target";
+	input.style.display=current?"none":"block";
+	nameBox.appendChild(target);nameBox.appendChild(input);
+	panel.appendChild(PSUIEditorRow(PST("varNameLabel"),nameBox));
+	if (scope==="folder" && !sc.folderId && !sc.pkgId)
+		panel.appendChild(PSEl("div",{color:"#ffbe88",fontSize:"12px"},t("未分组。写入目录变量需要所属目录或调用方提供目录。","A folder or caller folder is required.")));
+	if (node.varOp==="random") {PSUIRandomRange(panel,sc,node);return;}
+	const calc=node.varOp==="calc", source=PSDataOperand(node);
+	if (!source) return;
+	if (calc) {
+		const signs=["+","-","*","/"].map(op=>'<option value="'+op+'">'+op+'</option>').join("");
+		panel.appendChild(PSUIEditorRow(PST("varCalcOpLabel"),PSUISelect(node.varCalcOp || "+",signs,v=>update({varCalcOp:v}))));
+	}
+	const kinds='<option value="value">'+t("固定值","Number")+'</option><option value="var">'+PST("varCalcKindVar")+'</option>'+
+		(calc?'<option value="random">'+PST("varCalcKindRandom")+'</option>':"");
+	const kind=PSUISelect(source.kind,kinds,v=>update({[source.key+"Kind"]:v}));
+	kind.id="ps-data-kind";
+	panel.appendChild(PSUIEditorRow(t("数据来源","Source"),kind));
+	if (source.kind==="random") {PSUIRandomRange(panel,sc,node);return;}
+	if (source.kind==="var") {
+		const select=PSUIVariablePicker(sc).select(source.scope,source.name,(scope,name)=>update({[source.key+"Scope"]:scope,[source.key+"Var"]:name}));
+		select.id="ps-data-source";
+		panel.appendChild(PSUIEditorRow(t("来源变量","Variable"),select));
+	} else {
+		const field=calc?"varCalcRightValue":"varValue";
+		const amount=PSUIInput(String(source.value),v=>{
+			if (!v.trim() || !PSUpdateNode(sc.id,node.id,{[field]:Number(v)})) amount.value=String(node[field] ?? 0);
+			else PSUIFlowBuild();
+		},{type:"number",step:"any"});
+		amount.id="ps-data-value";
+		panel.appendChild(PSUIEditorRow(PST("varValueLabel"),amount));
+	}
+	if (calc && node.varCalcOp==="/") panel.appendChild(PSEl("div",{color:PS_TEXT_DIM,fontSize:"12px"},t("除数为 0 时写入 0。","Division by zero writes 0.")));
+}
+
+function PSUIRandomRange(panel,sc,node) {
+	const bounds=PSRandomBounds(node);
+	const picker=bounds.some(b=>b.kind==="var")?PSUIVariablePicker(sc):null;
+	const update=patch=>{PSUpdateNode(sc.id,node.id,patch);PSUIRenderAll();};
+	for (const b of bounds) {
+		const group=PSEl("div",{padding:"8px",background:"#141a2c",borderRadius:"7px",display:"grid",gap:"6px"});
+		const type=PSUISelect(b.kind,'<option value="value">'+PSIO("固定值","Number")+'</option><option value="var">'+PST("varCalcRangeVar")+'</option>',
+			kind=>update({[b.key+"Kind"]:kind}));
+		type.id="ps-range-"+b.side+"Kind";
+		const row=PSUIEditorRow(PST("varCalc"+b.side+"Label"),type);
+		PSStyle(row.children[0],{width:"90px",minWidth:"90px"});
+		row.style.marginBottom="0";
+		group.appendChild(row);
+		let input;
+		if (b.kind==="var") {
+			input=picker.select(b.scope,b.name,(scope,name)=>update({[b.key+"Scope"]:scope,[b.key+"Var"]:name}));
+		} else {
+			input=PSUIInput(String(b.value),v=>{
+				const number=Number(v);
+				if (!v.trim() || !Number.isFinite(number)) {input.value=String(b.value);return;}
+				b.value=Math.floor(number);
+				input.value=String(b.value);
+				PSUpdateNode(sc.id,node.id,{[b.key+"Value"]:b.value});
+				PSUIFlowBuild();
+			},{type:"number",step:"1"});
+		}
+		input.id="ps-range-"+b.side;
+		input.title=PST("varCalc"+b.side+"Label");
+		group.appendChild(input);
+		panel.appendChild(group);
+	}
+	const hint=PSEl("div",{fontSize:"12px",lineHeight:"1.5",color:PS_TEXT_DIM});
+	hint.textContent=PSIO("两端向下取整，包含两端。填反时自动交换。","Both bounds are rounded down and included. Reversed bounds are swapped.");
+	if (picker?.empty) hint.textContent+=PSIO(" 暂无可选变量。"," No variables available.");
+	panel.appendChild(hint);
+}
+
+function PSUICompareEditor(box,sc,node) {
+	const t=PSIO;
+	const panel=PSEl("div",{padding:"10px",background:"#141a2c",borderRadius:"8px",marginBottom:"10px"});
+	panel.id="ps-compare";
+	const picker=PSUIVariablePicker(sc);
+	const update=patch=>{
+		PSUpdateNode(sc.id,node.id,patch);
+		PSUIRenderAll();
+	};
+	function field(label,key,control) {
+		control.id="ps-compare-"+key;
+		control.title=label;
+		const row=PSUIEditorRow(label,control);
+		PSStyle(row.children[0],{width:"76px",minWidth:"76px"});
+		panel.appendChild(row);
+	}
+	function select(label,key,value,items,change) {
+		const html=Array.from(items,([v,text])=>'<option value="'+PSEsc(v)+'">'+PSEsc(text)+'</option>').join("");
+		field(label,key,PSUISelect(value,html,change));
+	}
+	function variable(label,key) {
+		const scope=PSCompareScope(node,key), name=node[key];
+		const scopeKey=key==="varRightVar"?"varRightScope":key+"Scope";
+		field(label,key,picker.select(scope,name,(scope,name)=>update({[key]:name,[scopeKey]:scope})));
+	}
+	const preview=PSEl("div",{fontSize:"13px",fontWeight:"bold",color:PS_ACCENT,overflowWrap:"anywhere",lineHeight:"1.5"});
+	function operand(left) {
+		const key=left?"varLeftKind":"varRightKind";
+		const kind=left?PSCompareKind(node):node.varRightKind;
+		select(left?t("运算项类型","Operand type"):PST("judgeVarRightKind"),key,kind,
+			[["value",t("固定值","Number")],["var",PST("judgeVarRightVarOpt")]],v=>update({[key]:v}));
+		const label=left?t("运算项","Operand"):t("右侧","Right");
+		if (kind==="var") variable(label,left?"varLeft2":"varRightVar");
+		else {
+			const valueKey=left?"varLeftValue":"varRightValue";
+			const input=PSUIInput(String(node[valueKey] || 0),v=>{
+				const value=Number(v);
+				if (!v.trim() || !Number.isFinite(value)) {input.value=String(node[valueKey] || 0);return;}
+				PSUpdateNode(sc.id,node.id,{[valueKey]:value});
+				preview.textContent=PSCompareExpression(node);
+				PSUIFlowBuild();
+			},{type:"number",step:"any"});
+			field(label,valueKey,input);
+		}
+	}
+	variable(PST("judgeVarLeft"),"varLeft");
+	const op=PSCompareOp(node);
+	select(PST("varCalcOpLabel"),"varLeftOp",op,[
+		["none",t("不运算","None")],["+",t("＋ 加","＋ Add")],["-",t("− 减","− Subtract")],
+		["*",t("× 乘","× Multiply")],["/",t("÷ 除","÷ Divide")]
+	],v=>update({varLeftOp:v}));
+	if (op!=="none") operand(true);
+	panel.appendChild(PSEl("div",{borderTop:"1px solid "+PS_BORDER,margin:"10px 0"}));
+	operand(false);
+	preview.textContent=PSCompareExpression(node);
+	panel.appendChild(preview);
+	const hint=PSEl("div",{color:PS_TEXT_DIM,fontSize:"12px",lineHeight:"1.5",marginTop:"5px"});
+	hint.textContent=picker.empty?t("暂无变量。可先在数据节点设置变量名。","Define a variable on a data node first."):
+		t("仅比较，不改写变量。未赋值按 0 读取。","Read only. Unset variables count as 0.");
+	if (op==="/") hint.textContent+=t(" 除数为 0 时左侧按 0 比较。"," Division by zero yields 0.");
+	panel.appendChild(hint);
+	box.appendChild(panel);
+}
+
 function PSUIJudgeEditor(box, sc, node) {
 	const sec = PSEl("div", { padding: "10px", borderRadius: "8px", background: "#1f1830", border: "1px solid #9f7fd0", marginBottom: "8px" });
 	sec.appendChild(PSEl("div", { fontWeight: "700", marginBottom: "8px", color: "#f0b3ff" }, PSEsc(PST("judgeEdit"))));
@@ -14526,7 +14786,7 @@ function PSUIJudgeEditor(box, sc, node) {
 	sec.appendChild(PSUIEditorRow(PST("judgeType"), typeSel));
 
 	if (node.judgeType === "dice") {
-		const exprInp = PSUIInput(node.diceExpr || "1d6", (v) => { PSUpdateNode(sc.id, node.id, { diceExpr: v }); PSUIRenderAll(); }, { placeholder: "1d6 / 1d100 / 2d100" });
+		const exprInp = PSUIInput(node.diceExpr || "1d6", (v) => { if (!PSValidDiceExpr(v)) PSToast(PSIO("骰子格式为 1d20，最多 100 颗，每颗 2 到 9999 面","Use 1d20 format, 1–100 dice with 2–9999 sides")); PSUpdateNode(sc.id, node.id, { diceExpr: v }); PSUIRenderAll(); }, { placeholder: "1d6 / 1d100 / 2d100" });
 		sec.appendChild(PSUIEditorRow(PST("judgeDiceExpr"), exprInp));
 	} else if (node.judgeType === "player") {
 		const playerHint = PSEl("div", { fontSize: "12px", color: PS_TEXT_DIM, marginBottom: "8px" });
@@ -14542,18 +14802,7 @@ function PSUIJudgeEditor(box, sc, node) {
 		sec.appendChild(roomHint);
 	} else if (node.judgeType === "var") {
 
-		sec.appendChild(PSUIEditorRow(PST("judgeVarLeft"), PSUIInput(node.varLeft || "", (v) => { PSUpdateNode(sc.id, node.id, { varLeft: v }); })));
-		sec.appendChild(PSUIEditorRow(PST("judgeVarLeft2"), PSUIInput(node.varLeft2 || "", (v) => { PSUpdateNode(sc.id, node.id, { varLeft2: v }); })));
-		const rightKindSel = PSUISelect(node.varRightKind === "var" ? "var" : "value", [
-			'<option value="value">' + PSEsc(PST("judgeVarRightValue")) + "</option>",
-			'<option value="var">' + PSEsc(PST("judgeVarRightVarOpt")) + "</option>",
-		].join(""), (v) => { PSUpdateNode(sc.id, node.id, { varRightKind: v }); PSUIRenderAll(); });
-		sec.appendChild(PSUIEditorRow(PST("judgeVarRightKind"), rightKindSel));
-		if (node.varRightKind === "var") {
-			sec.appendChild(PSUIEditorRow(PST("judgeVarRightVar"), PSUIInput(node.varRightVar || "", (v) => { PSUpdateNode(sc.id, node.id, { varRightVar: v }); })));
-		} else {
-			sec.appendChild(PSUIEditorRow(PST("judgeVarRightValue"), PSUIInput(String(node.varRightValue || 0), (v) => { PSUpdateNode(sc.id, node.id, { varRightValue: v }); })));
-		}
+		PSUICompareEditor(sec,sc,node);
 	} else if (node.judgeType === "count") {
 		const countHint = PSEl("div", { fontSize: "12px", color: PS_TEXT_DIM, marginBottom: "8px" });
 		countHint.textContent = PST("judgeCountHint");
@@ -14587,8 +14836,8 @@ function PSUIJudgeEditor(box, sc, node) {
 
 	if (node.showResult !== false) {
 		
-		const lineSel = PSUISelect(node.judgeLineType || "chat", [
-			'<option value="chat">' + PSEsc(PST("typeChat")) + "</option>",
+		const lineSel = PSUISelect(sc.kind==="item" && node.judgeLineType==="chat"?"narr":node.judgeLineType || "chat", [
+			sc.kind==="item"?"":'<option value="chat">' + PSEsc(PST("typeChat")) + "</option>",
 			'<option value="rp">' + PSEsc(PST("typeRp")) + "</option>",
 			'<option value="narr">' + PSEsc(PST("typeNarr")) + "</option>",
 			'<option value="action">' + PSEsc(PST("typeAction")) + "</option>",
@@ -14704,6 +14953,16 @@ function PSUIJudgeTimeBranches(box, sc, node) {
 }
 
  
+function PSJudgeEditRange(branches,id,key,value,min) {
+	return branches.map(b=>{
+		if (b.id!==id) return b;
+		if (key==="nodeId") return {...b,nodeId:value};
+		if (String(value).trim()==="" || !Number.isFinite(Number(value))) return b;
+		const v=PSClamp(Math.trunc(Number(value)),min,100000);
+		return key==="from" ? {...b,from:v,to:Math.max(v,b.to)} : {...b,from:Math.min(v,b.from),to:v};
+	});
+}
+
 function PSUIJudgeDiceBranches(box, sc, node) {
 	const sec = PSEl("div", { padding: "8px", borderRadius: "6px", background: "#141a2c", border: "1px solid " + PS_BORDER, marginBottom: "8px" });
 	sec.appendChild(PSEl("div", { fontWeight: "700", fontSize: "13px", color: "#f0b3ff", marginBottom: "6px" }, PSEsc(PST("judgeDiceBranches"))));
@@ -14713,16 +14972,18 @@ function PSUIJudgeDiceBranches(box, sc, node) {
 
 	const branches = PSNormalizeDiceBranches(node.diceBranches);
 	const commit = (next) => { PSUpdateNode(sc.id, node.id, { diceBranches: next }); PSUIRenderAll(); };
-	const setField = (bid, key, val) => commit(branches.map((b) => (b.id === bid ? Object.assign({}, b, { [key]: val }) : b)));
+	const setField = (bid,key,val) => commit(PSJudgeEditRange(branches,bid,key,val,1));
 	const del = (bid) => commit(branches.filter((b) => b.id !== bid));
 
 	branches.forEach((b, i) => {
 		const row1 = PSEl("div", { display: "flex", gap: "6px", alignItems: "center", marginBottom: "4px" });
 		const fromInp = PSUIInput(String(b.from), (v) => setField(b.id, "from", v), { type: "number", min: "1", step: "1" });
+		fromInp.dataset.judgeBound="from";
 		fromInp.style.flex = "0 1 70px";
 		row1.appendChild(fromInp);
 		row1.appendChild(PSEl("span", { color: PS_TEXT_DIM, fontSize: "12px" }, "~"));
 		const toInp = PSUIInput(String(b.to), (v) => setField(b.id, "to", v), { type: "number", min: "1", step: "1" });
+		toInp.dataset.judgeBound="to";
 		toInp.style.flex = "0 1 70px";
 		row1.appendChild(toInp);
 		const t = b.nodeId ? PSUINodeTargetLabel(sc, b.nodeId) : null;
@@ -14818,7 +15079,7 @@ function PSUIJudgeRelationBranches(box, sc, node) {
 
 	branches.forEach((b) => {
 		const row = PSEl("div", { display: "flex", gap: "6px", alignItems: "center", marginBottom: "6px" });
-		const relSel = PSUISelect(b.rel, PS_RELATION_ORDER.map((r) => '<option value="' + r + '">' + PSEsc(PSRelationLabel(r)) + "</option>").join(""), (v) => setRel(b.id, v));
+		const relSel = PSUISelect(b.rel, PS_RELATION_ORDER.filter(r=>r===b.rel || !branches.some(x=>x.rel===r)).map((r) => '<option value="' + r + '">' + PSEsc(PSRelationLabel(r)) + "</option>").join(""), (v) => setRel(b.id, v));
 		relSel.style.flex = "1 1 110px";
 		relSel.style.minWidth = "84px";
 		row.appendChild(relSel);
@@ -14855,18 +15116,19 @@ function PSUIJudgeRoomBranches(box, sc, node) {
 
 	const branches = PSNormalizeRoomBranches(node.roomBranches);
 	const commit = (next) => { PSUpdateNode(sc.id, node.id, { roomBranches: next }); PSUIRenderAll(); };
-	const clampNum = (v, fallback) => Math.max(1, Math.min(100000, Number(v) || fallback));
-	const setField = (bid, key, val) => commit(branches.map((b) => (b.id === bid ? Object.assign({}, b, { [key]: clampNum(val, key === "from" ? 1 : b.from) }) : b)));
+	const setField = (bid,key,val) => commit(PSJudgeEditRange(branches,bid,key,val,1));
 	const del = (bid) => commit(branches.filter((b) => b.id !== bid));
 
 	branches.forEach((b, i) => {
 		const row = PSEl("div", { display: "flex", gap: "6px", alignItems: "center", marginBottom: "6px" });
 		row.appendChild(PSEl("span", { width: "46px", minWidth: "46px", fontSize: "12px", color: "#f0b3ff" }, PSEsc(PST("judgePlayerBranchPh", i + 1))));
 		const fromInp = PSUIInput(String(b.from), (v) => setField(b.id, "from", v), { type: "number", min: "1", step: "1" });
+		fromInp.dataset.judgeBound="from";
 		fromInp.style.flex = "0 1 70px";
 		row.appendChild(fromInp);
 		row.appendChild(PSEl("span", { color: PS_TEXT_DIM, fontSize: "12px" }, "~"));
 		const toInp = PSUIInput(String(b.to), (v) => setField(b.id, "to", v), { type: "number", min: "1", step: "1" });
+		toInp.dataset.judgeBound="to";
 		toInp.style.flex = "0 1 70px";
 		row.appendChild(toInp);
 		row.appendChild(PSEl("span", { fontSize: "12px", color: PS_TEXT_DIM }, PSEsc("人")));
@@ -15077,18 +15339,19 @@ function PSUIJudgeCountBranches(box, sc, node) {
 	const sec = PSEl("div", { padding: "8px", borderRadius: "6px", background: "#141a2c", border: "1px solid " + PS_BORDER, marginBottom: "8px" });
 	const branches = PSNormalizeCountBranches(node.countBranches);
 	const commit = (next) => { PSUpdateNode(sc.id, node.id, { countBranches: next }); PSUIRenderAll(); };
-	const clampNum = (v, fallback) => Math.max(0, Math.min(100000, Number(v) || fallback));
-	const setField = (bid, key, val) => commit(branches.map((b) => (b.id === bid ? Object.assign({}, b, { [key]: clampNum(val, key === "from" ? 0 : b.from) }) : b)));
+	const setField = (bid,key,val) => commit(PSJudgeEditRange(branches,bid,key,val,0));
 	const del = (bid) => commit(branches.filter((b) => b.id !== bid));
 
 	branches.forEach((b, i) => {
 		const row = PSEl("div", { display: "flex", gap: "6px", alignItems: "center", marginBottom: "6px" });
 		row.appendChild(PSEl("span", { width: "46px", minWidth: "46px", fontSize: "12px", color: "#f0b3ff" }, PSEsc(PST("judgePlayerBranchPh", i + 1))));
 		const fromInp = PSUIInput(String(b.from), (v) => setField(b.id, "from", v), { type: "number", min: "0", step: "1" });
+		fromInp.dataset.judgeBound="from";
 		fromInp.style.flex = "0 1 70px";
 		row.appendChild(fromInp);
 		row.appendChild(PSEl("span", { color: PS_TEXT_DIM, fontSize: "12px" }, "~"));
 		const toInp = PSUIInput(String(b.to), (v) => setField(b.id, "to", v), { type: "number", min: "0", step: "1" });
+		toInp.dataset.judgeBound="to";
 		toInp.style.flex = "0 1 70px";
 		row.appendChild(toInp);
 		row.appendChild(PSEl("span", { fontSize: "12px", color: PS_TEXT_DIM }, PSEsc("次")));
@@ -16788,7 +17051,7 @@ if (typeof module !== "undefined" && module.exports) {
 		PS_NICK_TOKEN, PSCharDisplayName, PSCharObjectOf, PSTriggerName, PSApplyTokens,
 		PS_TARGET_TOKEN, PSCharIsSelf, PSTargetInRoom,
 		PS_TIME_TOKEN, PSTimeBranchResult, PSTimeHMToMin, PSTimeRuleMinutes, PSTimeRuleMatch, PSTimeRuleText, PSNormalizeTimeRules, PSNormalizeTimeTriggerRules, PSTimeTriggerScan,
-		PS_ROLL_TOKEN, PSJudgeRoll, PSNormalizeDiceBranches, PSJudgeAddDiceBranch, PSJudgeBranchSubtree, PSJudgeSwitchType, PSNodeEdges, PSNodeConnectionWouldCycle, PSBranchNodeSet, PSNodeConnect, PSNodeDisconnect, PSNodePreviousOf, PSNodeIncomingInfo, PSNodeIncomingInfos, PSNodeConnectPrevious, PSNodeDisconnectPrevious, PSMainChainOrder, PSAddNodeAfter, PSValidDiceExpr, PSNormalizeJudgeType, PSNormalizePlayerIds, PSNormalizePlayerBranches, PSJudgeAddPlayerBranch, PSPortTarget,
+		PS_ROLL_TOKEN, PSJudgeRoll, PSJudgeEditRange, PSNormalizeDiceBranches, PSJudgeAddDiceBranch, PSJudgeBranchSubtree, PSJudgeSwitchType, PSNodeEdges, PSNodeConnectionWouldCycle, PSBranchNodeSet, PSNodeConnect, PSNodeDisconnect, PSNodePreviousOf, PSNodeIncomingInfo, PSNodeIncomingInfos, PSNodeConnectPrevious, PSNodeDisconnectPrevious, PSMainChainOrder, PSAddNodeAfter, PSValidDiceExpr, PSNormalizeJudgeType, PSNormalizePlayerIds, PSNormalizePlayerBranches, PSJudgeAddPlayerBranch, PSPortTarget,
 		PS_RELATION_ORDER, PSRelationLabel, PSNormalizeRelationBranches, PSJudgeAddRelationBranch, PSRelationOf, PSAFCIsExtendedLover,
 		PSRoomPlayerCount, PSNormalizeRoomBranches, PSJudgeAddRoomBranch,
 		PSNormalizeCountBranches, PSJudgeAddCountBranch, PSCounterResetIfDue, PSCounterValue, PSCounterReset, PSCounterRecordScript, PSCounterRecordInteract, PSOrgasmCountNow, PSCounterRecordOrgasm, PSCounterRecordNode,
