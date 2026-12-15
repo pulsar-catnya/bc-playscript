@@ -14,7 +14,7 @@ const PSErr = (...a) => console.error("[PlayScript]", ...a);
  
 const PS_SAVE_DEBOUNCE_MS = 400;
  
-const PS_VERSION = "1.14.325.1.155";   
+const PS_VERSION = "1.14.325.1.156";   
  
 let PSLastOutfitBlocked = [];
  
@@ -7069,15 +7069,11 @@ function PSWearTarget(n,A) {
 	return ChatRoomCharacter.find(c=>c.MemberNumber===id);
 }
 let PSWearActive=null;
-function PSWearRelease(job,abort=false) {
+function PSWearRelease(job) {
 	if (!job || job!==PSWearActive) return;
 	PSWearActive=null;
 	if (job.temp) { try { job.temp.commit(job.group); } catch(e) { PSErr(e); } }
 	if (job.confirm && PSUI.confirmOkCb===job.confirm) {PSUI.confirmCancelCb=null; PSUIConfirmClose();}
-	if (abort && (job.opened || job.clicked) && CurrentCharacter===job.C && (!job.clicked || DialogMenuMode==="struggle" && job.C.FocusGroup?.Name===job.group)) {
-		try { DialogLeave(); } catch(e) { PSErr(e); }
-	}
-	if (job.minimized && PSUI.open && PSUI.win.minimized) PSUIMinimizeToggle();
 }
 
 function PSReceivedOutfit(A,n) {
@@ -7111,12 +7107,12 @@ function PSWearStart(A,n,done) {
 }
 function PSWearOne(A,n,ref,approved,done) {
 	const ask=n.receiveAsk ?? (n.outfitSafety==="ask");
-	const job={A,C:null,group:ref?.group,opened:false,clicked:false,finished:false};
+	const job={A,C:null,group:ref?.group,finished:false};
 	const live=()=>PSRuns.get(A.runKey)===A;
-	const finish=(reason,close=false)=>{
+	const finish=(reason)=>{
 		if (job.finished) return;
 		job.finished=true;
-		PSWearRelease(job,close);
+		PSWearRelease(job);
 		if (reason) PSToast(reason);
 		if (live()) done(approved || !ask);
 	};
@@ -7125,65 +7121,42 @@ function PSWearOne(A,n,ref,approved,done) {
 	const blocked=PSIO("原版互动权限或当前状态不允许使用该道具","Item interaction unavailable");
 	const guard=fn=>()=>{
 		if (!live()) return;
-		try { fn(); } catch(e) { PSErr("PSWearStart",e);finish(blocked,true); }
+		try { fn(); } catch(e) { PSErr("PSWearStart",e);finish(blocked); }
 	};
 	const later=(fn,ms=100)=>PSExtraTimer(A,guard(fn),ms);
-	function monitor() {
-		if (!PSCanSend() || CurrentCharacter!==job.C || job.C.FocusGroup?.Name!==ref.group) {
-			finish();
-			return;
-		}
+	function applyItem() {
+		const C=job.C;
+		if (PSWearActive!==job || !PSCanSend() || CurrentScreen!=="ChatRoom" || PSWearTarget(n,A)!==C ||
+			ChatRoomOwnerPresenceRule("BlockAccessSelf",C) || ChatRoomOwnerPresenceRule("BlockAccessOther",C)) return finish(blocked);
+		if (C!==Player && (!job.allowed || !ServerChatRoomGetAllowItem(Player,C))) return finish(blocked);
 		
-		if (DialogMenuMode==="items" || DialogMenuMode==="dialog" || !DialogMenuMode) {
-			if (job.opened) DialogLeave();
-			finish();
-			return;
-		}
-		later(monitor);
-	}
-	function click() {
-		const C=job.C;
-		if (CurrentCharacter!==C || !PSCanSend() || PSWearTarget(n,A)!==C || !C.AllowItem ||
-			!DialogIntro(Player) || !DialogAllowItemScreenException() || DialogDontAllowItemDistance()) return finish(blocked,true);
-		if (DialogMenuMode!=="dialog" && DialogMenuMode!=="items") return finish(busy);
-		DialogChangeFocusToGroup(C,ref.group);
-		if (CurrentCharacter!==C || C.FocusGroup?.Name!==ref.group || DialogMenuMode!=="items") return finish(blocked,true);
-		DialogInventoryBuild(C,C.FocusGroup,false,false,false);
-		const it=DialogInventory.find(x=>PSWearMatches(ref,x) && x.Asset.Wear && !x.Asset.IsCharacter && !x.Craft?.Disabled);
-		if (!it || it.Worn) return finish(it?null:unavailable,true);
-		const current=InventoryGet(C,ref.group);
-		const status=DialogMenuMapping.items.GetClickStatus(C,it,current);
-		if (status) return finish(status,true);
-		if (n.outfitSafety==="temp") {
-			job.temp=PSOutfitTemporary(A,C);
-			if (!job.temp || job.temp.bound.has(ref.group)) return finish(PST("outfitNoBind"),true);
-		}
-		DialogItemClick(it,C,current);
-		job.clicked=true;
-		later(monitor);
-	}
-	function awaitPermission() {
-		if (job.allowed===false || CurrentCharacter!==job.C || Date.now()>job.deadline) return finish(blocked,true);
-		if (job.allowed) click();
-		else later(awaitPermission);
-	}
-	function open() {
-		if (PSWearActive!==job) return;
-		const C=job.C;
-		if ((CurrentCharacter && CurrentCharacter!==C) || CurrentScreen!=="ChatRoom" || StruggleMinigameIsRunning()) return finish(busy);
-		if (!PSCanSend() || PSWearTarget(n,A)!==C || !PSWearGroup(C,ref.group) ||
-			(C!==Player && !ServerChatRoomGetAllowItem(Player,C))) return finish(blocked);
+		const denied=InventoryGroupIsAvailable(C,ref.group,false);
+		if (denied) return finish(denied);
+		if (StruggleMinigameIsRunning()) return finish(busy);
 		const row=PSWearRows(C,ref.group).find(r=>PSWearMatches(ref,r.item));
 		if (!row || row.worn || row.status) return finish(!row?unavailable:row.status);
-		if (!CurrentCharacter) {
-			job.deadline=Date.now()+6000;
-			ChatRoomFocusCharacter(C);
-			if (CurrentCharacter!==C) return finish(blocked);
-			job.opened=true;
-		} else if (!C.AllowItem || !["dialog","items"].includes(DialogMenuMode)) return finish(busy);
-		if (PSUI.open && !PSUI.win.minimized) { PSUIMinimizeToggle(); job.minimized=true; }
-		if (C===Player || !job.opened) click();
+		if (n.outfitSafety==="temp") {
+			job.temp=PSOutfitTemporary(A,C);
+			if (!job.temp || job.temp.bound.has(ref.group)) return finish(PST("outfitNoBind"));
+		}
+		
+		const worn=InventoryWear(C,ref.name,ref.group,null,null,Player.MemberNumber,row.item.Craft || null);
+		if (!worn) return finish(unavailable);
+		ChatRoomCharacterItemUpdate(C,ref.group);
+		finish();
+	}
+	function awaitPermission() {
+		if (job.allowed===false || Date.now()>job.deadline || PSWearTarget(n,A)!==job.C) return finish(blocked);
+		if (job.allowed) applyItem();
 		else later(awaitPermission);
+	}
+	function equip() {
+		const C=job.C;
+		if (C===Player) return applyItem();
+		if (!PSCanSend() || !ServerChatRoomGetAllowItem(Player,C)) return finish(blocked);
+		job.deadline=Date.now()+6000;
+		ServerSend("ChatRoomAllowItem",{MemberNumber:C.MemberNumber});
+		later(awaitPermission);
 	}
 	const waitUntil=Date.now()+60000;
 	function start() {
@@ -7197,7 +7170,7 @@ function PSWearOne(A,n,ref,approved,done) {
 			if (PSUI.confirmOkCb) return finish(busy);
 			job.confirm=guard(()=>{
 				approved=true;
-				if (n.outfitOnly) open();
+				if (n.outfitOnly) equip();
 				else {
 					if (job.C===Player && PSCanSend()) PSSendOutfit(n,A,true);
 					finish();
@@ -7208,7 +7181,7 @@ function PSWearOne(A,n,ref,approved,done) {
 			
 			const pending=()=>{if (PSUI.confirmOkCb===job.confirm) later(pending,250);};
 			pending();
-		} else open();
+		} else equip();
 	}
 	guard(start)();
 }
@@ -8174,7 +8147,7 @@ function PSAbortRun(A, silent, reason) {
 	if (!A) return false;
 	A.done = true;
 	A.aborted = true;
-	if (PSWearActive?.A===A) PSWearRelease(PSWearActive,true);
+	if (PSWearActive?.A===A) PSWearRelease(PSWearActive);
 	if (A.extraTimers) {
 		for (const timer of A.extraTimers) clearTimeout(timer);
 		A.extraTimers.clear();
