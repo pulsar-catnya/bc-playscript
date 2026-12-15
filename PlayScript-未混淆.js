@@ -14,7 +14,7 @@ const PSErr = (...a) => console.error("[PlayScript]", ...a);
  
 const PS_SAVE_DEBOUNCE_MS = 400;
  
-const PS_VERSION = "1.14.325.1.160";   
+const PS_VERSION = "1.14.325.1.163";   
  
 let PSLastOutfitBlocked = [];
  
@@ -959,6 +959,7 @@ const PSStore = {
 		next.revision = Math.max(Number(next.revision) || 0, Number(this.state.revision) || 0);
 		next.syncedPackages = this.state.syncedPackages || [];
 		this.state = next;
+		PSDurationRefresh();
 		PSUI.selScriptId = null;
 		PSUI.selNodeId = null;
 		const ok = this.save();
@@ -1067,6 +1068,7 @@ const PSStore = {
 				this.writeLocal(this.baseKey());
 				this.refreshCloudInfo();
 			} else if (ready || (userScripts && userScripts.length)) this.save();
+			PSDurationRefresh();
 		}
 	},
 
@@ -1109,6 +1111,7 @@ const PSStore = {
 
 	 
 	requestSave() {
+		if (PSDurationWaiting) PSDurationRefresh();
 		if (this.saveTimer) return;
 		this.saveTimer = setTimeout(() => {
 			this.saveTimer = null;
@@ -2017,6 +2020,7 @@ function PSDeleteScript(id) {
 	if (PSStore.state.scripts.length === before) return false;
 	if (PSUI.selScriptId === id) { PSUI.selScriptId = null; PSUI.selNodeId = null; }
 	PSStore.requestSave();
+	PSDurationRefresh();
 	PSToast(PST("toastScriptDeleted"));
 	return true;
 }
@@ -2031,6 +2035,7 @@ function PSDuplicateScript(id) {
 	PSApplyCopyIds(copy,plan);
 	const idx = PSStore.state.scripts.indexOf(sc);
 	PSStore.state.scripts.splice(idx + 1, 0, copy);
+	PSDurationRefresh();
 	PSStore.requestSave();
 	PSToast(PST("toastDup"));
 	return copy;
@@ -2121,6 +2126,7 @@ function PSUpdateScript(id, patch) {
 	})).slice(0, 12) : [];
 	if ("entries" in patch && sc.graphVersion === 1 && sc.entries.length) sc.graphEntry.startNodeId = null;
 	if ("itemBind" in patch || "itemNoItem" in patch) { try { PSScheduleItemCheck(0); } catch (e) {   } }
+	PSDurationRefresh();
 	PSStore.requestSave();
 	return true;
 }
@@ -2806,6 +2812,10 @@ function PSIOValidateScript(sc) {
 		if (owner!==sc) link(owner.startNodeId,where);
 		for (const t of PSIOList(owner,"triggers",20,where)) {
 			PSIOCheck(PS_TRIGGER_TYPES.includes(t.type) && (t.type!=="script" || PSHandshake(t.handshake)!==null),"触发条件无效","Invalid trigger",where);
+			if (t.type==="duration") PSIOCheck((t.durationMode==null || ["once","periodic","delayed"].includes(t.durationMode)) &&
+				(t.min==null || Number.isSafeInteger(t.min) && t.min>=0) && (t.durationMode!=="periodic" || t.min>0) &&
+				(t.durationMode!=="delayed" || Number.isSafeInteger(t.repeatSec) && t.repeatSec>0) &&
+				(t.by==null || Number.isSafeInteger(t.by) && t.by>0),"穿戴时长设置无效","Invalid duration settings",where);
 			if (t.type==="others_enter") PSIOCheck(["playerCooldown","returnCooldown"].every(k=>t[k]==null ||
 				Number.isInteger(t[k]) && t[k]>=0 && t[k]<=86400),"进房冷却时间无效","Invalid entry cooldown",where);
 		}
@@ -3120,6 +3130,7 @@ function PSCommitImport(plan) {
 			"本机存储不足或校验失败，未应用导入","Local storage or verification failed. Nothing imported.");
 	}
 	PSStore.state=next;
+	PSDurationRefresh();
 	PSStore.requestSave();
 	return summary;
 }
@@ -3135,6 +3146,7 @@ function PSClearAll() {
 	PSQueue = [];
 	if (PSRuns.size) PSAbortCore(true, "clear");
 	PSStore.state.scripts = [];
+	PSDurationRefresh();
 	PSStore.state.folders = (PSStore.state.folders || []).filter((f) => f && f.kind !== "hidden");
 	PSStore.state.packages = [];
 	for (const key of ["bindings", "itemMarks", "itemResume", "itemFolderVars"]) PSStore.state[key] = {};
@@ -3434,6 +3446,7 @@ function PSPkgInstall(body, owner, hash) {
 	}
 	try { PSWatchCharacter(Player); } catch (e) { PSErr(e); }
 	PSStore.requestSave();
+	PSDurationRefresh();
 	PSLog("剧本包已安装：", rec.name, "来自 #" + owner, "剧本 " + ids.length + " 个");
 	return rec;
 }
@@ -3472,6 +3485,7 @@ function PSPkgRemove(pkgId, opts) {
 	state.scripts = state.scripts.filter((s) => s && s.pkgId !== pkgId && !(folder && s.folderId === folder.id));
 	state.folders = (state.folders || []).filter((f) => !(folder && f.id === folder.id));
 	state.packages.splice(idx, 1);
+	PSDurationRefresh();
 	PSInEvents.delete(pkgId);
 	PSEventQueues.delete(pkgId);
 	PSStore.requestSave();
@@ -3774,7 +3788,7 @@ let PSItemScanBusy = false;
 function PSItemScan() {
 	if (PSItemScanBusy) return;
 	PSItemScanBusy = true;
-	try { PSItemScanCore(); } finally { PSItemScanBusy = false; }
+	try { PSItemScanCore(); } finally { PSItemScanBusy = false; PSDurationRefresh(); }
 }
 function PSItemScanCore() {
 	if (!PSStore.state) return;
@@ -3846,7 +3860,7 @@ const PSRelayAttempts = new Map();
 function PSResetRelays(all) {
 	if (all) {
 		PSBindDeliverAt.clear();
-		PSBoundSeen.clear();
+		PSDurationSuspend();
 		PSUI.askQueue=[];
 		PSUI.askCurrent=null;
 		if (PSUI.askWin) PSUI.askWin.style.display="none";
@@ -3874,7 +3888,7 @@ function PSNoItemPushTo(t, rec, scriptId, opts) {
 		if (PSFindScript(scriptId) !== script || PSItemBindKey(script.itemBind) !== binding ||
 			!script.itemNoItem || (script.pkgId && PSPkgFind(script.pkgId) !== rec)) return;
 		if (!passive && (PSPeerKnown.has(t) || PSPendingAck.has(t))) return;
-		if (!passive) PSFallbackTargets.add(t);
+		if (!passive) { PSFallbackTargets.add(t); PSDurationRefresh(); }
 		PSRelayAttempts.delete(key);
 		for (const event of a.events) PSFire(scriptId, Object.assign({}, event, { relayLocal:true, manual:false }));
 	};
@@ -3923,10 +3937,6 @@ function PSPeerInRoom(t) {
 	const list = (typeof ChatRoomCharacter !== "undefined" && Array.isArray(ChatRoomCharacter)) ? ChatRoomCharacter : [];
 	return list.some((c) => c && Number(c.MemberNumber) === n);
 }
-const PSBoundSeen = new Map();
-const PSFallbackSince = new Map();
-const PSFallbackFired = new Set();
-
  
 const PSLaterFallback = new Set();
 function PSMarkFallbackLater(t) {
@@ -3936,40 +3946,8 @@ function PSMarkFallbackLater(t) {
 	setTimeout(() => {
 		PSLaterFallback.delete(n);
 		if (PSPeerKnown.has(n) || PSPendingAck.has(n)) return;
-		PSFallbackTargets.add(n);
+		PSFallbackTargets.add(n); PSDurationRefresh();
 	}, 15000);
-}
-
-function PSBoundDurationTick() {
-	if (!PSStore.state || !PSCanSend()) return;
-	const me = (typeof Player !== "undefined" && Player) ? Number(Player.MemberNumber) : null;
-	const chars = (typeof ChatRoomCharacter !== "undefined" && Array.isArray(ChatRoomCharacter)) ? ChatRoomCharacter : [];
-	const now = PSNow();
-	for (const sc of PSStore.state.scripts.slice()) {
-		if (!sc || sc.enabled === false || sc.kind !== "item" || !sc.itemBind) continue;
-		for (const en of PSEntriesOf(sc)) {
-			const trigs = Array.isArray(en.triggers) ? en.triggers : [];
-			for (let ti = 0; ti < trigs.length; ti++) {
-				const t = trigs[ti];
-				if (!t || t.type !== "duration") continue;
-				const min = Math.max(0, Number(t.min) || 0);
-				if (!min) continue;
-				for (const C of chars) {
-					const target = Number(C && C.MemberNumber);
-					if (!Number.isInteger(target) || target <= 0 || target === me) continue;
-					if (!PSFallbackTargets.has(target) || ((PSPeerKnown.has(target) || PSPendingAck.has(target)) && PSPeerInRoom(target))) continue;
-					if (!PSCharCarriesBind(C, sc.itemBind)) continue;
-					const key = target + ":" + sc.id + ":" + (en.id || "") + ":" + ti;
-					const since = PSBoundSeen.get(target + ":" + sc.id) || now;
-					if (now - since < min * 1000) continue;
-					if (PSFallbackFired.has(key)) continue;
-					PSFallbackFired.add(key);
-					PSLog("目标没有 PlayScript，本地兜底演出：", sc.name, "#" + target);
-					PSFire(sc.id, { senderNum: me, targetNum: target, entryId: en.id || "", firstId: en.startNodeId || null, manual: true });
-				}
-			}
-		}
-	}
 }
 
 const PSBindDeliverAt = new Map();
@@ -3989,7 +3967,7 @@ function PSAutoDeliverBindings() {
 			if (!it) continue;
 			const key = Number(C.MemberNumber) + ":" + sc.id;
 			present.add(key);
-			if (!PSBoundSeen.has(key)) PSBoundSeen.set(key, PSNow());
+			
 			const fp=PSItemFingerprint(it), last=PSBindDeliverAt.get(key);
 			if (last && last.me===me && last.fp===fp && PSNow()-last.at<30000) continue;
 			PSBindDeliverAt.set(key,{me,fp,at:PSNow()});
@@ -4010,6 +3988,7 @@ function PSAutoDeliverBindings() {
 					if (res && (res.why === "no-response" || res.why === "timeout")) { PSMarkFallbackLater(Number(C.MemberNumber)); return; }
 					if (!res || (!res.ok && res.status !== "rejected" && res.why !== "rejected")) PSFallbackTargets.add(Number(C.MemberNumber));
 					else if (res && res.ok) PSFallbackTargets.delete(Number(C.MemberNumber));
+					PSDurationRefresh();
 				});
 			});
 			
@@ -4017,7 +3996,7 @@ function PSAutoDeliverBindings() {
 		}
 	}
 	for (const key of PSBindDeliverAt.keys()) if (!present.has(key)) {
-		PSBindDeliverAt.delete(key);PSBoundSeen.delete(key);
+		PSBindDeliverAt.delete(key);
 	}
 	return n;
 }
@@ -4700,6 +4679,10 @@ function PSInitTriggers(arr) {
 	if (!Array.isArray(arr)) return [];
 	return arr.filter((t) => t && typeof t === "object" && PS_TRIGGER_TYPES.includes(t.type)).slice(0, 20).map((t) => {
 		const o = { type: t.type };
+		if (t.type==="duration") {
+			if (["periodic","delayed"].includes(t.durationMode)) o.durationMode=t.durationMode;
+			if (Number.isSafeInteger(t.by) && t.by>0) o.by=t.by;
+		}
 		if (typeof t.asset === "string" && t.asset) o.asset = t.asset.slice(0, 64);
 		if (typeof t.craft === "string" && t.craft) o.craft = t.craft.slice(0, 64);
 		if (typeof t.field === "string" && t.field) o.field = t.field.slice(0, 64);
@@ -4729,8 +4712,8 @@ function PSInitTriggers(arr) {
 		}
 	}
 	if (typeof t.cooldown === "number") o.cooldown = Math.max(0, Math.min(86400, Math.floor(t.cooldown)));
-	if (typeof t.repeatSec === "number") o.repeatSec = Math.max(0, Math.min(86400, Math.floor(t.repeatSec)));
-		if (typeof t.min === "number") o.min = Math.max(0, Math.floor(t.min));
+	if (Number.isFinite(t.repeatSec)) o.repeatSec = Math.max(0, Math.min(t.type==="duration"?Number.MAX_SAFE_INTEGER:86400, Math.floor(t.repeatSec)));
+		if (Number.isFinite(t.min)) o.min = Math.max(0, Math.floor(t.min));
 		return o;
 	});
 }
@@ -4819,15 +4802,23 @@ function PSClassifyGagEvents(evs, before, after) {
 	return evs;
 }
 
- 
+function PSOrgasmEligible(sc) {
+	if (sc.pkgId) {
+		const rec=PSPkgFind(sc.pkgId);
+		return !!rec && !rec.noItem && rec.state!=="paused" && PSCharCarriesPkg(Player,rec);
+	}
+	return sc.kind!=="item" || (!sc.itemNoItem && PSCharCarriesBind(Player,sc.itemBind));
+}
+
  
 function PSDispatchTriggered(ev, onlyPkg) {
-	if (!PSStore.state || !ev) return 0;
+	if (!PSStore.state || !ev || ev.type==="duration") return 0; 
 	const enter=ev.type==="others_enter" ? (ev.visit ?? PSRecordMemberJoin(ev.char,ev.joinedAt)) : null;
 	let fired = 0;
 	for (const sc of PSStore.state.scripts.slice()) {
 		if (onlyPkg && sc.pkgId !== onlyPkg && (sc.pkgId || ev.type === "interact")) continue;
 		if ((ev.type==="wear" || ev.type==="remove") && !PSWearEventAllows(sc,ev)) continue;
+		if ((ev.type==="orgasm" || ev.type==="orgasm_ruined") && !PSOrgasmEligible(sc)) continue;
 		if (sc.enabled === false) continue;
 		
 		if (sc.kind === "item" && !sc.pkgId && (ev.type === "time" || ev.type === "item_prop")) continue;
@@ -4998,10 +4989,9 @@ function PSTriggerMatches(t, ev) {
 		const self=ev.char===Player.MemberNumber;
 		return t.target==="self"?self:t.target==="others"?!self:true;
 	}
-	if (type === "orgasm" || type === "orgasm_ruined" || type === "duration") {
-		if (ev.type && ev.type !== type) return false;
-		if (t.asset && ev.data && t.asset !== ev.data.asset) return false;
-		return true;
+	if (type==="duration") return ev.type===type && PSDurationMatches(t,d) && (d.seconds || 0)>=(t.min || 0);
+	if (type === "orgasm" || type === "orgasm_ruined") {
+		return ev.type===type && typeof Player!=="undefined" && Number.isInteger(Player?.MemberNumber) && ev.char===Player.MemberNumber;
 	}
 	return false;
 }
@@ -5037,6 +5027,7 @@ function PSWatchCharacter(C,operator=null,wearOnly=false) {
 	if (!C || !Array.isArray(C.Appearance) || !C.MemberNumber) return 0;
 	const num=C.MemberNumber,next=PSCharItemSnap(C),prev=PSItemSnaps.get(num);
 	PSItemSnaps.set(num,next);
+	PSDurationObserve(num,next);
 	if (!prev) return 0;
 	let fired=0;
 	
@@ -5108,53 +5099,139 @@ function PSItemEvent(itemOrSig, kind, data) {
 }
 
  
-
-const PSDurationSince = new Map();   
-const PSDurationFired = new Set();   
-
- 
-function PSDurationTick() {
-	if (!PSStore.state) return;
-	const C = (typeof Player !== "undefined" && Player) ? Player : null;
-	if (!C || !Array.isArray(C.Appearance)) return;
-	const now = PSNow();
-	const worn = {};
-	for (const it of C.Appearance) {
-		if (!it || !it.Asset || !it.Asset.Group) continue;
-		const key = it.Asset.Group.Name + "/" + it.Asset.Name;
-		worn[key] = { group: it.Asset.Group.Name, asset: it.Asset.Name };
-		if (!PSDurationSince.has(key)) PSDurationSince.set(key, now);
+const PS_DURATION_GRACE=30000;
+const PSDurationWorn=new Map(); 
+let PSDurationTimer=null, PSDurationDirty=null, PSDurationWaiting=false, PSDurationAccount=null;
+function PSDurationReset() {
+	clearTimeout(PSDurationTimer);clearTimeout(PSDurationDirty);
+	PSDurationTimer=PSDurationDirty=null;
+	PSDurationWaiting=false;PSDurationAccount=null;PSDurationWorn.clear();
+}
+function PSDurationSuspend(num) {
+	const until=PSNow()+PS_DURATION_GRACE;
+	for (const [id,worn] of PSDurationWorn) {
+		if (num!=null && num!==id) continue;
+		for (const w of worn.values()) w.until ??= until;
 	}
-	for (const key of Array.from(PSDurationSince.keys())) {
-		if (worn[key]) continue;
-		PSDurationSince.delete(key);
-		for (const f of Array.from(PSDurationFired)) if (f.indexOf("::" + key + "::") >= 0) PSDurationFired.delete(f);
-	}
-	for (const sc of PSStore.state.scripts.slice()) {
-		if (sc.enabled === false) continue;
-		for (const en of PSEntriesOf(sc)) {
-			for (const t of (en.triggers || [])) {
-				if (!t || t.type !== "duration") continue;
-				const min = Math.max(0, Number(t.min) || 0);
-				let key = null;
-				if (t.asset) {
-					for (const k of Object.keys(worn)) if (worn[k].asset === t.asset) { key = k; break; }
-				} else {
-					let best = Infinity;
-					for (const k of Object.keys(worn)) { const since = PSDurationSince.get(k) || now; if (since < best) { best = since; key = k; } }
-				}
-				if (!key) continue;
-				const since = PSDurationSince.get(key) || now;
-				const secs = Math.floor((now - since) / 1000);
-				if (secs < min) continue;
-				const id = sc.id + "::" + (en.id || "") + "::" + key + "::" + min;
-				if (PSDurationFired.has(id)) continue;
-				PSDurationFired.add(id);
-				PSDispatchTriggered({ type: "duration", char: C.MemberNumber, data: { asset: worn[key].asset, group: worn[key].group, seconds: secs, min: min } });
-			}
+	PSDurationRefresh();
+}
+function PSDurationMatches(ref,it) {
+	return !!ref && !!it.asset && (ref.asset || ref.assetName)===it.asset &&
+		(ref.craft || "")===(it.craft || "") && (!it.craft || (Number(ref.by)>0 && Number(ref.by)===it.by));
+}
+function PSDurationObserve(num,snap) {
+	if (!num || typeof Player==="undefined" || !Player?.MemberNumber || !PSCanSend()) return;
+	if (PSDurationAccount!==Player.MemberNumber) {PSDurationReset();PSDurationAccount=Player.MemberNumber;}
+	const now=PSNow(), slots=new Set(), seen=new Set();
+	let worn=PSDurationWorn.get(num),changed=false;
+	if (!worn) worn=new Map();
+	for (const it of Object.values(snap)) {
+		if (!it.isItem) continue;
+		slots.add(it.group);
+		const fp=JSON.stringify([it.asset,it.craft,it.by]);
+		seen.add(fp);
+		const w=worn.get(fp);
+		if (!w || (w.until!=null && now>=w.until)) {
+			worn.set(fp,{num,it,since:now,until:null,jobs:new Map()});changed=true;
+		} else {
+			if (w.until!=null || w.it.group!==it.group || w.it.pkg!==it.pkg) changed=true;
+			w.until=null;w.it=it;
 		}
 	}
-	try { PSBoundDurationTick(); } catch (e) {   }
+	for (const [fp,w] of worn) if (!seen.has(fp)) {
+		if (slots.has(w.it.group)) {worn.delete(fp);changed=true;}
+		else if (w.until==null) {w.until=now+PS_DURATION_GRACE;changed=true;}
+	}
+	if (worn.size) PSDurationWorn.set(num,worn);
+	else PSDurationWorn.delete(num);
+	if (changed) PSDurationRefresh();
+}
+function PSDurationRefresh() {
+	if (!PSDurationWorn.size && !PSDurationTimer) return;
+	if (PSDurationDirty!=null) return;
+	PSDurationDirty=setTimeout(()=>{PSDurationDirty=null;PSDurationPlan();},0);
+	PSDurationDirty?.unref?.();
+}
+function PSDurationEligible(sc,t,w) {
+	const me=Player.MemberNumber;
+	if (sc.pkgId) {
+		const rec=PSPkgFind(sc.pkgId);
+		return w.num===me && rec && !rec.noItem && rec.state!=="paused" &&
+			(!w.it.pkg || w.it.pkg===sc.pkgId || !PSPkgFind(w.it.pkg)) &&
+			rec.items?.some(b=>PSDurationMatches(b,w.it));
+	}
+	if (sc.kind!=="item") return w.num===me && PSDurationMatches(t,w.it);
+	if (sc.itemNoItem || !PSDurationMatches(sc.itemBind,w.it)) return false;
+	return w.num===me || (PSFallbackTargets.has(w.num) && !PSPeerKnown.has(w.num) && !PSPendingAck.has(w.num) && PSPeerInRoom(w.num));
+}
+function PSDurationPlan() {
+	if (!PSStore.state || typeof Player==="undefined" || !Player || PSDurationAccount!==Player.MemberNumber) return PSDurationReset();
+	const rules=[];
+	for (const sc of PSStore.state.scripts) {
+		for (const en of PSEntriesOf(sc)) (en.triggers || []).forEach((t,index)=>{
+			if (t.type!=="duration") return;
+			const first=t.min || 0;
+			const step=t.durationMode==="periodic"?first:t.durationMode==="delayed"?t.repeatSec:0;
+			if ((t.durationMode==="periodic" || t.durationMode==="delayed") && !(step>0)) return;
+			const id=JSON.stringify([sc.id,en.id,index,first,step,t.asset,t.craft,t.by]);
+			rules.push({sc,en,t,id,first,step});
+		});
+	}
+	for (const worn of PSDurationWorn.values()) for (const w of worn.values()) {
+		const jobs=new Map();
+		for (const rule of rules) {
+			const {sc,t,id,first}=rule;
+			const prev=w.jobs.get(id);
+			if (w.until!=null || !PSDurationEligible(sc,t,w)) {
+				if (prev) jobs.set(id,{...prev,paused:true});
+				continue;
+			}
+			jobs.set(id,{...rule,paused:sc.enabled===false,due:prev?.due ?? (w.since+first*1000)});
+		}
+		w.jobs=jobs;
+	}
+	PSDurationRunDue();
+}
+function PSDurationRunDue() {
+	clearTimeout(PSDurationTimer);PSDurationTimer=null;
+	if (!PSStore.state || typeof Player==="undefined" || !Player || PSDurationAccount!==Player.MemberNumber) return PSDurationReset();
+	if (PSDurationDirty!=null) return;
+	let nearest=Infinity;
+	const now=PSNow();
+	PSDurationWaiting=false;
+	for (const worn of PSDurationWorn.values()) for (const [fp,w] of worn) {
+		if (w.until!=null) {
+			if (now>=w.until) { worn.delete(fp); if (!worn.size) PSDurationWorn.delete(w.num); }
+			else nearest=Math.min(nearest,w.until);
+			continue;
+		}
+		for (const j of w.jobs.values()) {
+			if (j.paused || j.due===Infinity) continue;
+			const {sc,en,t,step}=j;
+			if (j.due>now) {nearest=Math.min(nearest,j.due);continue;}
+			const runKey=en.id?sc.id+"::"+en.id:sc.id;
+			
+			if (!PSCanSend() || PSFindScript(sc.id)!==sc || sc.enabled===false || !PSDurationEligible(sc,t,w) ||
+				(PSRuns.has(runKey) && (en.onRetrigger || sc.onRetrigger)!=="restart")) {
+				PSDurationWaiting=true;continue;
+			}
+			const data={asset:w.it.asset,group:w.it.group,craft:w.it.craft,by:w.it.by,seconds:Math.floor((now-w.since)/1000),min:j.first,wearer:w.num};
+			const r=PSFire(sc.id,{senderNum:Player.MemberNumber,targetNum:w.num,entryId:en.id || "",firstId:en.startNodeId || null,
+				bypassCooldown:true,onRetrigger:en.onRetrigger || sc.onRetrigger,event:{kind:"duration",data}});
+			if (!r?.ok) {PSDurationWaiting=true;continue;}
+			j.due=step?Math.max(j.due+(Math.floor((now-j.due)/(step*1000))+1)*step*1000,now+(t.cooldown || 0)*1000):Infinity;
+			nearest=Math.min(nearest,j.due);
+		}
+	}
+	if (Number.isFinite(nearest)) {
+		PSDurationTimer=setTimeout(PSDurationRunDue,Math.min(2147483647,Math.max(0,nearest-PSNow())));
+		PSDurationTimer?.unref?.();
+	}
+}
+
+function PSDurationTick() {
+	if (typeof Player!=="undefined" && Player) PSDurationObserve(Player.MemberNumber,PSCharItemSnap(Player));
+	PSDurationRefresh();
 }
 
  
@@ -5194,10 +5271,10 @@ function PSNodeDelayMin(n) {
 function PSRunContext() { return PSCurrentRun || PSActive; }
 function PSRunOfScript(scriptId) { for (const A of PSRuns.values()) { if (A && A.scriptId === scriptId) return A; } return null; }
 const PSLastFire = {}; 
-let PSRoomRelogArmed = 0;   
+let PSRoomRelogArmed = null;   
 let PSTimeScanTimer = null; 
 let PSPktTimer = null;      
-let PSDurationTimer = null; 
+
 let PSItemCheckTimer = null; 
 const PSPushing = {};        
 
@@ -5299,7 +5376,7 @@ function PSApplyTokens(text, triggerNum, targetNum, timeRules, rollLabel) {
 	t = t.split(PS_TIME_TOKEN).join(PSTimeRuleText(timeRules) ?? "");
 	const curRun = PSRunContext();
 	
-	const wearEvent=curRun?.event?.kind==="wear" || curRun?.event?.kind==="remove";
+	const wearEvent=["wear","remove","duration"].includes(curRun?.event?.kind);
 	const wearerNum = wearEvent ? curRun.event.data.wearer ?? targetNum : (typeof Player!=="undefined"?Player?.MemberNumber:null);
 	t = t.split(PS_WEARER_TOKEN).join(PSTriggerName(wearerNum));
 	t = t.split(PS_ACTOR_TOKEN).join(PSTriggerName(triggerNum));
@@ -7742,6 +7819,7 @@ function PSFinishRun(A) {
 	if (A.itemScript) PSItemResumeClear(A.scriptId);
 	if (!A.exitId) A.exitId = A.lastNodeId || null;
 	if (PSRuns.get(A.runKey) === A) PSRuns.delete(A.runKey);
+	if (PSDurationWaiting) PSDurationRefresh();
 	if (PSActive === A) {
 		PSActive = null;
 		const it = PSRuns.values().next();
@@ -8194,6 +8272,7 @@ function PSAbortRun(A, silent, reason) {
 	if (A.itemScript && reason && reason !== "noroom") PSItemResumeClear(A.scriptId);
 	if (A.timer) { clearTimeout(A.timer); A.timer = null; }
 	if (PSRuns.get(A.runKey) === A) PSRuns.delete(A.runKey);
+	if (PSDurationWaiting) PSDurationRefresh();
 	if (PSActive === A) {
 		PSActive = null;
 		const it = PSRuns.values().next();
@@ -8676,6 +8755,7 @@ function PSActivityDispatch(content, sender, forceSelf) {
 		safe(() => {
 			
 			PSResetRelays(true);
+			PSRoomRelogArmed = null;
 			PSEnterHistory.clear(); PSItemSnaps.clear();
 			if (PSRuns.size) PSAbortCore(PSLeaveNodeActive === true, "noroom");
 			if (PSQueue.length) PSQueue = [];
@@ -8784,10 +8864,21 @@ function PSActivityDispatch(content, sender, forceSelf) {
 		const res = next(args);
 		safe(() => {
 			if (res && typeof RelogData === "object" && RelogData && RelogData.ChatRoomName) {
-				PSRoomRelogArmed = PSNow();
+				PSRoomRelogArmed = {room:RelogData.ChatRoomName, at:PSNow()};
 			}
 		})();
 		return res;
+	});
+
+	
+	PSHookWhen(mod, "ServerRoomJoin", 10, (args, next) => {
+		const mark=PSRoomRelogArmed;
+		const result=next(args);
+		if (mark && args[0]===mark.room && result?.then) {
+			const clear=()=>{ if (PSRoomRelogArmed===mark) PSRoomRelogArmed=null; };
+			result.then(r=>{if (r?.err) clear();},clear);
+		}
+		return result;
 	});
 
 	
@@ -8797,15 +8888,15 @@ function PSActivityDispatch(content, sender, forceSelf) {
 	
 	
 	PSHookWhen(mod, "ChatRoomSync", 10, (args, next) => {
+		
+		const mark=PSRoomRelogArmed;
+		PSRoomRelogArmed=null;
+		const reconnecting=!!mark && (!args[0]?.Name || mark.room===args[0].Name) && PSNow()-mark.at<30000;
 		const res = next(args);
 		const run = safe(() => {
 			if (!PSStore.state) return;
 			try { PSAbortGoneTargetRuns(); } catch (e) {   }
-			
-			
-			const reconnecting = (PSRoomRelogArmed && (PSNow() - PSRoomRelogArmed) < 30000);
-			PSRoomRelogArmed = 0;
-			if (!reconnecting) { PSEnterHistory.clear(); PSItemSnaps.clear(); }
+			if (!reconnecting) { PSEnterHistory.clear(); PSItemSnaps.clear(); PSDurationSuspend(); }
 			const me = (typeof Player !== "undefined" && Player && Number.isInteger(Player.MemberNumber)) ? Player.MemberNumber : null;
 			
 			try { PSWatchAll(); PSItemScan(); PSProbeRoom(); PSItemResumeAll(); } catch (e) {   }
@@ -8822,10 +8913,10 @@ function PSActivityDispatch(content, sender, forceSelf) {
 				if (sc.roomTrigger) {
 					if (reconnecting && sc.roomTriggerOnReconnect === false) {
 						PSLog("进房触发（重连回房，按设置跳过）：", sc.name);
-						continue;
+					} else {
+						PSLog("进房触发：", sc.name);
+						PSFire(sc.id, { senderNum: me });
 					}
-					PSLog("进房触发：", sc.name);
-					PSFire(sc.id, { senderNum: me });
 				}
 				if (sc.playerTrigger && Array.isArray(sc.playerTargets) && sc.playerTargets.length) {
 					const inRoom = sc.playerTargets.find((num) => PSTargetInRoom(num));
@@ -8869,6 +8960,7 @@ function PSActivityDispatch(content, sender, forceSelf) {
 		safe(() => {
 			PSRecordMemberLeave(args[0]?.SourceMemberNumber);
 			PSItemSnaps.delete(args[0]?.SourceMemberNumber);
+			if (args[0]?.SourceMemberNumber) PSDurationSuspend(args[0].SourceMemberNumber);
 			PSAbortGoneTargetRuns();
 		})();
 		return res;
@@ -8883,7 +8975,7 @@ function PSActivityDispatch(content, sender, forceSelf) {
 			const me = (typeof Player !== "undefined" && Player && Number.isInteger(Player.MemberNumber)) ? Player.MemberNumber : null;
 			if (num === me) return;   
 			const joined=typeof ChatRoomCharacter!=="undefined" && Array.isArray(ChatRoomCharacter) && ChatRoomCharacter.find(c=>c.MemberNumber===num);
-			if (joined && Array.isArray(joined.Appearance)) PSItemSnaps.set(num,PSCharItemSnap(joined));
+			if (joined && Array.isArray(joined.Appearance)) PSWatchCharacter(joined);
 			PSScheduleItemCheck(PS_ITEM_CHECK_DEBOUNCE_MS);   
 			
 			setTimeout(() => { try { PSDispatchTriggered({ type: "player", char: num, data: { num: num } }); } catch (e) {   } }, 255);
@@ -8916,14 +9008,13 @@ function PSActivityDispatch(content, sender, forceSelf) {
 			const C = args[0];
 			if (!C || typeof C.IsPlayer !== "function" || !C.IsPlayer() || !PSStore.state) return;
 			if (!PSCanSend()) return;   
-			const meNum = (typeof Player !== "undefined" && Player && Number.isInteger(Player.MemberNumber)) ? Player.MemberNumber : null;
-			if (meNum === null || C.MemberNumber !== meNum) return;   
-			const me = (typeof Player !== "undefined" && Player && Number.isInteger(Player.MemberNumber)) ? Player.MemberNumber : null;
+			const me = Player.MemberNumber;
+			if (!Number.isInteger(me) || C.MemberNumber !== me) return;
 			const ruined = (typeof ActivityOrgasmRuined !== "undefined" && ActivityOrgasmRuined);
 			if (!ruined) PSCounterRecordOrgasm();
 			PSDispatchTriggered({ type: ruined ? "orgasm_ruined" : "orgasm", char: me, data: { ruined: !!ruined } });
 			for (const sc of PSStore.state.scripts) {
-				if (sc.enabled === false) continue;
+				if (sc.enabled === false || !PSOrgasmEligible(sc)) continue;
 				if (!ruined && sc.orgasmTrigger) {
 					PSLog("高潮触发：", sc.name);
 					PSFire(sc.id, { senderNum: me });
@@ -9038,11 +9129,6 @@ function PSMain() {
 			try {
 				if (PSPktTimer) clearInterval(PSPktTimer);
 				PSPktTimer = setInterval(() => { try { PSPktPump(); } catch (e) { PSErr(e); } }, 250);
-			} catch (e) {   }
-			
-			try {
-				if (PSDurationTimer) clearInterval(PSDurationTimer);
-				PSDurationTimer = setInterval(() => { try { PSDurationTick(); } catch (e) { PSErr(e); } }, 5000);
 			} catch (e) {   }
 			if (typeof window !== "undefined") window.PlayScriptInstalled = true;
 			
@@ -9467,7 +9553,8 @@ trigOpIncrease: "增加（新值 > 旧值）",
 trigOpDecrease: "减少（新值 < 旧值）",
 trigOpFromTo: "从指定值到指定值",
 triggerFieldAny: "（任意字段）",
-trigRoomHint: "进入房间（含重连回房）时触发。",
+trigRoomHint: "勾选后，掉线自动回到原房间时跳过此条件。主动离开再进房仍会触发。",
+		ignoreReconnect: "忽略重连",
 actTargetAny: "两边都行（自己 / 别人的面板都可见）",
 actGroupAny: "任意部位",
 		judgeBranchesSuffix: " 个分支",
@@ -9493,7 +9580,7 @@ interactTargetOthers: "我对别人（我操作对方）",
 interactActionsLabel: "限定动作（可空）",
 interactActionsPh: "ItemArms:Slap; ItemMouth:Kiss",
 interactActionsHint: "格式：部位:动作，多个用分号隔开；留空 = 任意互动。",
-orgasmHint: "对方高潮（或拒绝高潮）时触发；无需额外设置。",
+itemOrgasmHint: "只匹配当前穿戴绑定道具的玩家。高潮和拒绝高潮分别触发对应条件。",
 		trigEdit: "编辑",
 trigInteractPick: "选择互动动作…",
 interactNoActions: "这个部位没有可用动作（或游戏数据未加载）。",
@@ -9543,7 +9630,7 @@ varCalcMaxLabel: "随机最大值",
 varCalcRangeValue: "手动输入",
 varCalcRangeVar: "用变量",
 		trigOthersEnter: "别人进入房间",
-		durationAssetHint: "留空 = 身上任意道具；可手填 Craft / 插件道具名",
+		durationAssetHint: "按资产名、Craft 名和制作者 UID 计时。短暂消失 30 秒内恢复可接续，期间不触发。",
 pickItemManual: "手动输入物品名（Craft / 插件）",
 pickItemManualPh: "例如 CraftGag 名字",
 pickItemUse: "使用此名字",
@@ -9551,7 +9638,7 @@ pickItemWorn: "当前身穿 / 房间里出现的道具（含 Craft / 插件）",
 		scanFieldsBtn: "扫描全部字段",
 		trigOpToValue: "到指定值",
 trigValueAny: "（空=任意）",
-		outfitHint: "粘贴 BCX 服装代码（在 BCX 衣柜里导出的服装/物品代码，LZString 或 JSON 格式，长代码也支持）；演出时应用到目标角色；应用走游戏权限校验",
+		outfitHint: "从房间读取或粘贴 BCX 代码（LZString 或 JSON）。演出时按设置应用，并检查游戏权限。",
 		outfitTargetLabel: "应用目标",
 		outfitTargetSelf: "对自己",
 		outfitTargetTarget: "对目标角色（无目标时=自己）",
@@ -10129,7 +10216,8 @@ trigOpIncrease: "Increase (new > old)",
 trigOpDecrease: "Decrease (new < old)",
 trigOpFromTo: "From value to value",
 triggerFieldAny: "(any field)",
-trigRoomHint: "Fires when entering the room (including reconnect).",
+trigRoomHint: "Skip automatic reconnects to the same room. Leaving and joining manually still triggers this entry.",
+		ignoreReconnect: "Ignore reconnects",
 actTargetAny: "Both (own and others panels)",
 actGroupAny: "Any part",
 		judgeBranchesSuffix: " branches",
@@ -10155,7 +10243,7 @@ interactTargetOthers: "Me on others",
 interactActionsLabel: "Actions (optional)",
 interactActionsPh: "ItemArms:Slap; ItemMouth:Kiss",
 interactActionsHint: "Format: part:action, separated by semicolons; empty = any interaction.",
-orgasmHint: "Fires when the other player orgasms (or is denied). No extra settings.",
+itemOrgasmHint: "Only the wearer of the bound item can trigger this. Normal and ruined orgasms have separate triggers.",
 		trigEdit: "Edit",
 trigInteractPick: "Pick interactions…",
 interactNoActions: "No available actions for this part (or game data not loaded).",
@@ -10205,7 +10293,7 @@ varCalcMaxLabel: "Random max",
 varCalcRangeValue: "Manual",
 varCalcRangeVar: "Variable",
 		trigOthersEnter: "Someone enters the room",
-		durationAssetHint: "Empty = any worn item; craft/plugin names allowed",
+		durationAssetHint: "Matches asset, craft name and creator UID. Brief gaps under 30 seconds preserve progress without firing.",
 pickItemManual: "Type item name (craft/plugin)",
 pickItemManualPh: "e.g. craft gag name",
 pickItemUse: "Use this name",
@@ -10213,7 +10301,7 @@ pickItemWorn: "Worn / present items (incl. craft/plugin)",
 		scanFieldsBtn: "Scan all fields",
 		trigOpToValue: "To specific value",
 trigValueAny: "(empty = any)",
-		outfitHint: "Paste a BCX clothing code (exported from the BCX wardrobe, LZString or JSON format); applied to the target at play time with game permission checks",
+		outfitHint: "Read from the room or paste a BCX code (LZString or JSON). Playback uses the node settings and game permissions.",
 		outfitTargetLabel: "Apply to",
 		outfitTargetSelf: "Self",
 		outfitTargetTarget: "Target (falls back to self)",
@@ -11407,17 +11495,23 @@ function PSTriggerLabel(t) {
 		item_prop: PST("trigItemProp"), gag_sensitivity: PST("trigGagSensitivity"),
 		gag_inflate: PST("trigGagInflate"), gag_deflate: PST("trigGagDeflate"), gag_module: PST("trigGagModule"),
 		wear: PST("trigWear"), remove: PST("trigRemove"), duration: PST("trigDuration"), script: PST("trigScript"),
+		orgasm:PST("trigOrgasm"), orgasm_ruined:PST("trigOrgasmRuined"),
 		keyword: PST("trigKeyword"), room: PST("trigRoom"), player: PST("trigPlayer"), time: PST("trigTime"), action: PST("trigAction"), others_enter: PST("trigOthersEnter"),
 	};
 	let s = names[t.type] || String(t.type || "");
 	const parts = [];
+	if (t.type==="room" && t.reconnect===false) parts.push(PST("ignoreReconnect"));
 	if (t.asset) parts.push(t.craft ? (t.asset + "（" + t.craft + "）") : t.asset);
 	if (t.field) parts.push(t.field);
 	if (t.direction === "up") parts.push("↑");
 	else if (t.direction === "down") parts.push("↓");
 	if (t.from !== undefined) parts.push(String(t.from) + "→");
 	if (t.to !== undefined) parts.push("→" + String(t.to));
-	if (t.min !== undefined) parts.push("≥" + String(t.min) + "s");
+	if (t.type==="duration") {
+		if (t.by) parts.push("#"+t.by);
+		parts.push(t.durationMode==="periodic"?PSIO("每 ","Every ")+(t.min||0)+"s":"≥"+(t.min||0)+"s");
+		if (t.durationMode==="delayed") parts.push(PSIO("之后每 ","Then every ")+t.repeatSec+"s");
+	} else if (t.min !== undefined) parts.push("≥" + String(t.min) + "s");
 	if (t.type==="wear" || t.type==="remove") {
 		if (t.target==="self") parts.push(PSIO("只给自己","Self only"));
 		if (t.target==="others") parts.push(PSIO("只给他人","Others only"));
@@ -11731,17 +11825,40 @@ function PSUITriggerDialog(sc, entryId, editIndex) {
 
 	 
 	const secMin = mk("min");
-	const durAssetInp = PSUIInput("", () => {}, { placeholder: PST("triggerAsset") });
-	const durAssetRow = PSEl("div", { display: "flex", gap: "6px", alignItems: "center" });
-	durAssetRow.appendChild(durAssetInp);
-	const durAssetBtn = PSSmallBtn(PST("pickItem"), () => {
-		PSUIItemListOpen(PSGroupOfAsset(durAssetInp.value), name=>{ durAssetInp.value=name; },durAssetInp.value,"",true);
-	});
-	durAssetRow.appendChild(durAssetBtn);
-	secMin.appendChild(PSUIEditorRow(PST("triggerAsset"), durAssetRow));
-	secMin.appendChild(PSEl("div", { fontSize: "11px", color: PS_TEXT_DIM, lineHeight: "1.5", margin: "-2px 0 4px" }, PSEsc(PST("durationAssetHint"))));
-	const minInp = PSUIInput("", () => {}, { type: "number" });
-	secMin.appendChild(PSUIEditorRow(PST("triggerMin"), minInp));
+	const durBound=sc.kind==="item" || !!sc.pkgId;
+	const oldDur=existing?.type==="duration"?existing:null;
+	let durRef=oldDur?{name:oldDur.asset,craft:oldDur.craft,by:oldDur.by,group:oldDur.group}:null;
+	const durLabel=PSEl("div",{fontSize:"12px",color:"#83e4d5",overflowWrap:"anywhere",marginBottom:"8px"});
+	function renderDurationItem(){
+		const ref=durBound?sc.itemBind:durRef;
+		durLabel.textContent=ref && (ref.name || ref.asset)?[ref.name || ref.asset,ref.craft,ref.by?"#"+ref.by:""].filter(Boolean).join(" · "):
+			(durBound?PSIO("请先绑定 Craft 道具","Bind a crafted item first"):PSIO("请选择计时物品","Select an item to time"));
+	}
+	if (!durBound) {
+		const btn=PSSmallBtn(PST("pickItem"),()=>PSPickerOpen({mode:"item",duration:true,group:durRef?.group || PSGroupOfAsset(durRef?.name) || "ItemArms",
+			name:durRef?.name,craft:durRef?.craft,by:durRef?.by,save:r=>{durRef=r;renderDurationItem();}}));
+		btn.id="ps-duration-pick";
+		secMin.appendChild(PSUIEditorRow(PSIO("计时物品","Timed item"),btn));
+	}
+	renderDurationItem();
+	secMin.appendChild(durLabel);
+	const durMode=PSUISelect(oldDur?.durationMode || "once",[
+		["once",PSIO("仅触发一次","Once")],["periodic",PSIO("周期性触发","Periodic")],["delayed",PSIO("首次满足后周期性触发","First delay, then repeat")]
+	].map(([v,title])=>'<option value="'+v+'">'+PSEsc(title)+'</option>').join(""),()=>renderDuration());
+	durMode.id="ps-duration-mode";
+	secMin.appendChild(PSUIEditorRow(PSIO("触发方式","Mode"),durMode));
+	const minInp=PSUIInput(String(oldDur?.min ?? 60),null,{type:"number",min:"0",step:"1"});
+	const periodInp=PSUIInput(String(oldDur?.repeatSec || 60),null,{type:"number",min:"1",step:"1"});
+	minInp.id="ps-duration-first";periodInp.id="ps-duration-period";
+	const firstRow=PSUIEditorRow("",minInp),periodRow=PSUIEditorRow(PSIO("后续间隔（秒）","Repeat (s)"),periodInp);
+	secMin.append(firstRow,periodRow,PSEl("div",{fontSize:"11px",color:PS_TEXT_DIM,lineHeight:"1.5"},PSEsc(PST("durationAssetHint"))));
+	function renderDuration(){
+		const periodic=durMode.value==="periodic";
+		firstRow.firstElementChild.textContent=periodic?PSIO("每隔（秒）","Every (s)"):PSIO("首次等待（秒）","First delay (s)");
+		minInp.min=periodic?"1":"0";
+		periodRow.style.display=durMode.value==="delayed"?"flex":"none";
+	}
+	renderDuration();
 
 	 
 	const secScript = mk("script");
@@ -11853,7 +11970,7 @@ function PSUITriggerDialog(sc, entryId, editIndex) {
 	secInteract.appendChild(PSEl("div", { fontSize: "11px", color: PS_TEXT_DIM, lineHeight: "1.5" }, PSEsc(PST("interactActionsHint"))));
 	 
 	const secOrg = mk("org");
-	secOrg.appendChild(PSEl("div", { fontSize: "12px", color: PS_TEXT_DIM, lineHeight: "1.5" }, PSEsc(PST("orgasmHint"))));
+	secOrg.appendChild(PSEl("div", { fontSize: "12px", color: PS_TEXT_DIM, lineHeight: "1.5" }, PSEsc(PST(sc.kind==="item" || sc.pkgId?"itemOrgasmHint":"orgasmHint"))));
 	 
 	const secEquip=mk("equip");
 	const boundEquip=sc.kind==="item" || !!sc.pkgId;
@@ -11893,6 +12010,14 @@ function PSUITriggerDialog(sc, entryId, editIndex) {
 	const returnCd=enterInput("ps-enter-return","enterReturn");
 	secEnter.appendChild(PSEl("div",{fontSize:"12px",color:PS_TEXT_DIM,lineHeight:"1.6"},PSEsc(PST("enterHint"))));
 	const secRoom = mk("room");
+	const ignoreLabel=PSEl("label",{display:"flex",gap:"6px",alignItems:"center",cursor:"pointer"});
+	const ignoreReconnect=document.createElement("input");
+	ignoreReconnect.type="checkbox";
+	ignoreReconnect.id="ps-ignore-reconnect";
+	ignoreReconnect.checked=existing?.type==="room" && existing.reconnect===false;
+	ignoreLabel.appendChild(ignoreReconnect);
+	ignoreLabel.appendChild(PSEl("span",{},PSEsc(PST("ignoreReconnect"))));
+	secRoom.appendChild(ignoreLabel);
 	secRoom.appendChild(PSEl("div", { fontSize: "12px", color: PS_TEXT_DIM, lineHeight: "1.5", margin: "4px 0 8px" }, PSEsc(PST("trigRoomHint"))));
 
 	const refresh = () => {
@@ -11929,7 +12054,6 @@ function PSUITriggerDialog(sc, entryId, editIndex) {
 		if (existing.cooldown) trigCdInp.value = String(existing.cooldown);
 		if (existing.type === "interact") { intTargetSel.value = existing.target || "self"; intActions.length = 0; for (const a of (Array.isArray(existing.actions) ? existing.actions : [])) intActions.push(a); renderIntChips(); }
 		if (existing.type === "action") { actNameInp.value = existing.name || ""; actGroup = existing.group || "any"; actGroupChip.textContent = PSActGroupLabel(actGroup); actTargetSel.value = existing.target || "others"; }
-		if (existing.type === "duration") { minInp.value = String(existing.min || 0); durAssetInp.value = existing.asset || ""; }
 		if (existing.type === "item_prop") {
 			assetInp.value = existing.asset || "";
 			assetCraft = String(existing.craft || "");
@@ -11956,6 +12080,7 @@ function PSUITriggerDialog(sc, entryId, editIndex) {
 	const ok = PSEl("button", { padding: "8px 12px", background: "#4ea1ff", color: "#10141f", border: "0", borderRadius: "8px", cursor: "pointer", fontWeight: "700" }, PSEsc(PST("saveBtn")));
 	ok.addEventListener("click", () => {
 		const t = { type: typeSel.value };
+		if (t.type==="room" && ignoreReconnect.checked) t.reconnect=false;
 		if (typeSel.value === "item_prop") {
 			const asset = String(assetInp.value || "").trim();
 			const field = String(fieldSel.value || "").trim();
@@ -11976,10 +12101,21 @@ function PSUITriggerDialog(sc, entryId, editIndex) {
 			}
 			if (equipTarget.value!=="any") t.target=equipTarget.value;
 		}
-		if (typeSel.value === "duration") {
-			t.min = Math.max(0, Math.floor(Number(minInp.value) || 0));
-			const da = String(durAssetInp.value || "").trim();
-			if (da) t.asset = da.slice(0, 64);
+		if (typeSel.value==="duration") {
+			const ref=durBound?sc.itemBind:durRef;
+			const asset=String(durBound?ref?.asset || "":ref?.name || "").trim();
+			if (!asset || (durBound && sc.itemNoItem)) return PSToast(PSIO("请选择物品或先绑定道具","Select or bind an item first"));
+			if (ref.craft && !(ref.by>0)) return PSToast(PSIO("无法确定 Craft 制作者 UID，请重新选择","Unknown craft author. Select again."));
+			if (!durBound) {
+				t.asset=asset;
+				if (ref.group) t.group=ref.group;
+				if (ref.craft) {t.craft=ref.craft;t.by=ref.by;}
+			}
+			if (!minInp.checkValidity() || !minInp.value || !Number.isSafeInteger(Number(minInp.value)) || (durMode.value==="delayed" && (!periodInp.value || !periodInp.checkValidity() || !Number.isSafeInteger(Number(periodInp.value)))))
+				return PSToast(PSIO("秒数须为非负整数，重复间隔至少 1 秒","Use whole seconds. Repeat intervals must be at least one second."));
+			t.min=Number(minInp.value);
+			if (durMode.value!=="once") t.durationMode=durMode.value;
+			if (durMode.value==="delayed") t.repeatSec=Number(periodInp.value);
 		}
 		if (typeSel.value==="script") {
 			const key=PSHandshake(scriptKey.value);
@@ -12092,7 +12228,7 @@ function PSAssetFieldsOf(group, name) {
 	} catch (e) { return ["type.g", "prop.Intensity", "prop.AutoPunish", "prop.AutoPunishUndoTimeSetting", "prop.AutoPunishUndoTime", "prop.InflateLevel"]; }
 }
 
-function PSPickerItems(group) {
+function PSPickerItems(group,withAuthor=false) {
 	const rows = new Map(), variants = PSVariantGroupsOf(group);
 	const family = typeof Player!=="undefined" && Player?.AssetFamily || "Female3DCG";
 	const assets = typeof AssetGroup!=="undefined" && Array.isArray(AssetGroup) ? AssetGroup : [];
@@ -12102,19 +12238,20 @@ function PSPickerItems(group) {
 			if (a?.Name && !a.IsCharacter) catalog.set(g+"|"+a.Name,a);
 		}
 	}
-	function add(g,name,craft="",source="",asset) {
+	function add(g,name,craft="",source="",asset,author=0) {
 		if (!name || PSActBaseGroup(g)!==PSActBaseGroup(group)) return;
-		const id=JSON.stringify([g,name,craft]);
+		const by=withAuthor && craft?Number(author)||0:0;
+		const id=JSON.stringify([g,name,craft,by]);
 		if (!rows.has(id)) {
 			const a=asset || catalog.get(g+"|"+name);
-			rows.set(id,{id,group:g,name,craft,asset:a,title:a?.Description || name});
+			rows.set(id,{id,group:g,name,craft,by,asset:a,title:a?.Description || name});
 		}
 		if (source) rows.get(id)[source]=true;
 	}
 	function collect(c,source) {
 		for (const it of c?.Appearance || []) {
 			const a=it?.Asset;
-			if (a?.Group?.Name) add(a.Group.Name,a.Name,it.Craft?.Name || "",source,a);
+			if (a?.Group?.Name) add(a.Group.Name,a.Name,it.Craft?.Name || "",source,a,it.Craft?.MemberNumber);
 		}
 	}
 	const player=typeof Player!=="undefined" ? Player : null;
@@ -12125,11 +12262,11 @@ function PSPickerItems(group) {
 		if (!craft?.Name || !craft.Item) continue;
 		const candidates=typeof CraftingAssets!=="undefined" && CraftingAssets?.[craft.Item];
 		if (Array.isArray(candidates) && candidates.length) {
-			for (const a of candidates) if (a?.Group) add(a.Group.Name,craft.Item,craft.Name,"recipe",a);
+			for (const a of candidates) if (a?.Group) add(a.Group.Name,craft.Item,craft.Name,"recipe",a,player.MemberNumber);
 		} else for (const g of variants) {
 			let a=catalog.get(g+"|"+craft.Item);
 			try { if (!a && typeof AssetGet==="function") a=AssetGet(family,g,craft.Item); } catch {}
-			if (a) add(g,craft.Item,craft.Name,"recipe",a);
+			if (a) add(g,craft.Item,craft.Name,"recipe",a,player.MemberNumber);
 		}
 	}
 	for (const [key,a] of catalog) add(key.split("|")[0],a.Name,"","catalog",a);
@@ -13732,7 +13869,7 @@ function PSPickerOpen(opts) {
 	}
 	function items(){
 		if(!cache.has(group)) {
-			try { cache.set(group,wear?PSWearRows(preview,group):PSPickerItems(group)); }
+			try { cache.set(group,wear?PSWearRows(preview,group):PSPickerItems(group,opts.duration)); }
 			catch(e) { PSErr("Picker",e);cache.set(group,[]); }
 		}
 		return cache.get(group);
@@ -13809,11 +13946,12 @@ function PSPickerOpen(opts) {
 				if(tab!=="all" && !r[tab]) continue;
 				const names=dictionary.get(r.group+"|"+r.name) || dictionary.get(PSActBaseGroup(r.group)+"|"+r.name);
 				const title=(PSUI.lang==="zh"?names?.zh:names?.en) || r.title;
-				if(!match(r.title,title,names?.en,names?.zh,r.name,r.craft,r.group,label(r.group))) continue;
-				const detail=[r.craft?title:r.name,label(r.group),r.worn?tr("身穿","Worn"):wear&&r.craft?"Craft"+(r.by?" #"+r.by:""):r.recipe?tr("配方","Recipe"):r.room?tr("房间","Room"):""].filter(Boolean).join(" · ");
+				if(!match(r.title,title,names?.en,names?.zh,r.name,r.craft,r.by?"#"+r.by:"",r.group,label(r.group))) continue;
+				const detail=[r.craft?title:r.name,label(r.group),opts.duration&&r.by?"#"+r.by:"",r.worn?tr("身穿","Worn"):wear&&r.craft?"Craft"+(r.by?" #"+r.by:""):r.recipe?tr("配方","Recipe"):r.room?tr("房间","Room"):""].filter(Boolean).join(" · ");
 				const b=rowButton(r.craft || title,detail,wear?matches(r):picked===r,wear?()=>toggleWear(r):()=>{picked=r;render();});
 				b.setAttribute("data-asset",r.name);
-				if (wear) {
+				if (wear || opts.duration) {
+					if (r.by) b.setAttribute("data-by",String(r.by));
 					if (r.craft) b.setAttribute("data-craft",r.craft);
 					if (r.status) el(b,"span",{color:"#ffbd8c",fontSize:"11px"},String(r.status));
 				}
@@ -13842,8 +13980,8 @@ function PSPickerOpen(opts) {
 				note.textContent=tr("已选 ","Selected ")+selected.size+tr(" 件 · 再点取消，同格换款。橙字表示当前不可用。"," · Click again to remove. One per slot. Orange means unavailable.");
 				ok.disabled=false;
 			} else {
-				note.textContent=picked?[label(picked.group),picked.craft&&!opts.duration?picked.craft:"",picked.name].filter(Boolean).join(" · "):tr("请选择物品","Select an item");
-				el(summary,"span",{fontSize:"12px",color:"#acbcd5"},opts.duration?tr("穿戴时长按物品名计算，不区分制作名称。","Duration matches the item name, regardless of craft."):tr("优先列出当前格子的物品。同名物品换到同类格子仍可触发。","This slot appears first. Matching items also work across related slots."));
+				note.textContent=picked?[label(picked.group),picked.craft || "",opts.duration&&picked.by?"#"+picked.by:"",picked.name].filter(Boolean).join(" · "):tr("请选择物品","Select an item");
+				el(summary,"span",{fontSize:"12px",color:"#acbcd5"},opts.duration?PST("durationAssetHint"):tr("优先列出当前格子的物品。同名物品换到同类格子仍可触发。","This slot appears first. Matching items also work across related slots."));
 				ok.disabled=!picked;
 			}
 		} else if(multi){
@@ -13911,6 +14049,168 @@ function PSPickerOpen(opts) {
 	ok.focus({preventScroll:true});
 }
 
+function PSRoomOutfitCode(c) {
+	const rows=[];
+	for(const it of c.Appearance) {
+		if(!it.Asset?.Group || PSOutfitClassOf({Group:it.Asset.Group.Name},c.AssetFamily)==="none") continue;
+		const b=WardrobeAssetBundle(it);
+		if(b.Property) {
+			b.Property={...b.Property};
+			for(const k of ["PlayScript","Password","CombinationNumber","LockMemberNumber","MemberNumberListKeys","Hint","RemoveTimer","MemberNumberList"])
+				delete b.Property[k];
+		}
+		rows.push(b);
+	}
+	if(!rows.length) return null;
+	const code=LZString.compressToBase64(JSON.stringify(rows));
+	return code.length<=PS_MAX_CODE && PSDecodeOutfitCode(code)?.length===rows.length ? code : null;
+}
+
+function PSRoomOutfitOpen(scriptId,nodeId) {
+	PSUIActWinClose();
+	const previous=document.activeElement, tr=PSIO;
+	function add(parent,tag,cls,label) {
+		const e=document.createElement(tag);
+		e.className=cls;
+		if(label!=null) e.textContent=label;
+		parent.appendChild(e);
+		return e;
+	}
+	const overlay=add(document.body,"div",""), title=tr("从房间玩家读取","Read from room");
+	overlay.id="ps-outfit-scan";
+	overlay.style.zIndex=PSNextZ();
+	add(overlay,"style","",`
+#ps-outfit-scan{position:fixed;inset:0;background:#04070fc4;display:grid;place-items:center;color:#edf1fb;font:14px/1.45 system-ui,sans-serif}
+#ps-outfit-scan *{box-sizing:border-box}
+#ps-outfit-scan .dialog{width:min(980px,96vw);height:min(760px,95vh);display:flex;flex-direction:column;background:#191e2c;border:1px solid #44516b;border-radius:16px;overflow:hidden;box-shadow:0 20px 70px #0009}
+#ps-outfit-scan .bar{display:flex;align-items:center;gap:10px;padding:12px 18px;background:#202738}
+#ps-outfit-scan strong{font-size:17px;overflow-wrap:anywhere}
+#ps-outfit-scan .dim{font-size:13px;color:#b2bfd6}
+#ps-outfit-scan button{padding:7px 14px;background:#2c3549;color:inherit;border:1px solid #465370;border-radius:8px;font:inherit;cursor:pointer;white-space:nowrap}
+#ps-outfit-scan button:hover:not(:disabled){border-color:#83f5dd}
+#ps-outfit-scan .close{margin-left:auto;font-size:21px;padding:0 10px}
+#ps-outfit-scan .main{display:grid;grid-template-columns:minmax(0,1fr) 29%;grid-template-rows:100%;flex:1;min-height:0}
+#ps-outfit-scan .players{position:relative;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-auto-rows:max(230px,calc(50% - 6px));gap:12px;overflow:auto;padding:16px;align-content:start}
+#ps-outfit-scan .card{display:flex;flex-direction:column;align-items:center;padding:8px;background:radial-gradient(ellipse at 50% 44%,#414e66,#222a3c 80%);border-radius:12px}
+#ps-outfit-scan .card[aria-pressed=true]{border-color:#71ebcf;box-shadow:inset 0 0 0 1px #71ebcf;background:radial-gradient(ellipse,#396065,#17353c);color:#91ffe0}
+#ps-outfit-scan canvas{position:static;margin:0;height:0;flex:1;min-height:0;width:100%;object-fit:contain}
+#ps-outfit-scan b{max-width:100%;overflow:hidden;text-overflow:ellipsis}
+#ps-outfit-scan .side{display:flex;flex-direction:column;gap:6px;padding:18px;background:#121724;overflow:auto}
+#ps-outfit-scan .items{overflow:auto;overflow-wrap:anywhere;margin-top:6px}
+#ps-outfit-scan .row{padding:10px 0;border-top:1px solid #30394e}
+#ps-outfit-scan small{color:#83dfce}
+#ps-outfit-scan .foot span{margin-right:auto}
+#ps-outfit-scan .ok{background:#83f5dd;color:#102b2c;font-weight:bold}
+#ps-outfit-scan button:disabled{opacity:.4;cursor:default}
+@media(max-width:680px){
+#ps-outfit-scan .main{grid-template-columns:100%;grid-template-rows:62% 38%}
+#ps-outfit-scan .players{grid-template-columns:repeat(2,minmax(0,1fr));padding:8px;gap:8px}
+#ps-outfit-scan .bar,#ps-outfit-scan .side{padding:8px;gap:4px}
+#ps-outfit-scan .foot .dim{font-size:11px}
+}
+`);
+	const box=add(overlay,"div","dialog");
+	box.setAttribute("role","dialog");
+	box.setAttribute("aria-modal","true");
+	box.setAttribute("aria-label",title);
+	const head=add(box,"div","bar");
+	add(head,"strong","",title);
+	const count=add(head,"span","dim");
+	const close=add(head,"button","close","×");
+	close.setAttribute("aria-label",tr("关闭","Close"));
+	close.onclick=PSUIActWinClose;
+	const main=add(box,"div","main"),grid=add(main,"div","players"),side=add(main,"div","side");
+	const who=add(side,"strong",""), info=add(side,"div","dim"), list=add(side,"div","items");
+	const foot=add(box,"div","bar foot"),note=add(foot,"span","dim",tr("记录身体外观、服装和道具。演出时按节点设置应用。","Saves body, clothing and items. Node settings apply during playback."));
+	const cancel=add(foot,"button","",tr("取消","Cancel")),ok=add(foot,"button","ok",tr("填入代码","Use outfit"));
+	cancel.onclick=PSUIActWinClose;
+	const cards=new Map();
+	let selected=null,last="",dictionary=new Map();
+	PSPickerDictionary(true).then(dict=>{dictionary=dict;});
+	function room() {
+		return typeof ChatRoomData!=="undefined" && ChatRoomData && typeof ChatRoomCharacter!=="undefined" && Array.isArray(ChatRoomCharacter)
+			? ChatRoomCharacter.filter(c=>c?.MemberNumber && Array.isArray(c.Appearance)) : [];
+	}
+	function refresh() {
+		const people=room();
+		const current=people.find(c=>c.MemberNumber===selected);
+		if(!current) selected=null;
+		ok.disabled=!current;
+		const total=people.length ? people.length+tr(" 人"," players") : tr("当前不在房间内","No room");
+		if(count.textContent!==total) count.textContent=total;
+		for(const [uid,card] of cards) if(!people.some(c=>c.MemberNumber===uid)) {
+			card.btn.remove();
+			cards.delete(uid);
+		}
+		for(const c of people) {
+			const uid=c.MemberNumber;
+			if(!cards.has(uid)) {
+				const btn=add(grid,"button","card"),canvas=add(btn,"canvas","");
+				canvas.width=250; canvas.height=500;
+				btn.dataset.uid=String(uid);
+				btn.onclick=()=>{selected=uid;refresh();};
+				cards.set(uid,{btn,canvas,name:add(btn,"b","")});
+				add(btn,"span","dim","UID "+uid);
+			}
+			const {btn,canvas,name}=cards.get(uid);
+			const label=PSCharDisplayName(c)+(uid===Player.MemberNumber?tr("（自己）"," (you)"):"");
+			if(name.textContent!==label) name.textContent=name.title=label;
+			if(btn.getAttribute("aria-pressed")!==String(uid===selected)) btn.setAttribute("aria-pressed",String(uid===selected));
+			if(btn.offsetTop+btn.offsetHeight<grid.scrollTop || btn.offsetTop>grid.scrollTop+grid.clientHeight) continue;
+			
+			const ctx=canvas.getContext("2d");
+			ctx.clearRect(0,0,250,500);
+			if(c.Canvas?.width) ctx.drawImage(c.Canvas,0,CanvasUpperOverflow,500,1000,0,0,250,500);
+		}
+		const rows=[];
+		for(const it of current?.Appearance || []) {
+			const a=it.Asset,g=a?.Group;
+			if(!g || PSOutfitClassOf({Group:g.Name},current.AssetFamily)!=="items") continue;
+			const names=dictionary.get(g.Name+"|"+a.Name);
+			rows.push([PSActGroupLabel(g.Name) || g.Description || g.Name,[it.Craft?.Name,tr(names?.zh,names?.en) || a.Description || a.Name].filter(Boolean).join(" · ")]);
+		}
+		const name=current?PSCharDisplayName(current)+" #"+selected:tr("选择一位玩家","Select a player");
+		const key=JSON.stringify([name,rows]);
+		if(key===last) return;
+		last=key;
+		who.textContent=name;
+		info.textContent=current?tr("身上道具 · ","Items · ")+rows.length:tr("选择后在这里查看道具","Select to view equipped items");
+		list.replaceChildren();
+		if(current && !rows.length) add(list,"div","dim",tr("未穿戴道具","No items equipped"));
+		for(const [group,label] of rows) {
+			const row=add(list,"div","row");
+			add(row,"small","",group);
+			add(row,"div","",label);
+		}
+	}
+	ok.onclick=()=>{
+		const c=room().find(c=>c.MemberNumber===selected);
+		if(!c) return refresh();
+		const n=PSFindScript(scriptId)?.nodes.find(n=>n.id===nodeId);
+		if(n?.type!=="outfit" || n.outfitOnly) return PSUIActWinClose();
+		let code;
+		try { code=PSRoomOutfitCode(c); } catch(e) { PSErr("RoomOutfit",e); }
+		if(!code || !PSUpdateNode(scriptId,nodeId,{text:code})) {
+			note.textContent=tr("读取失败或代码过长，请检查玩家外观。","Unable to read outfit or code too long.");
+			return;
+		}
+		PSUIActWinClose();
+		PSUIRenderAll();
+	};
+	overlay.onclick=e=>{if(e.target===overlay) PSUIActWinClose();};
+	overlay.onkeydown=e=>{
+		if(e.key==="Escape"){e.stopPropagation();PSUIActWinClose();}
+		if(e.key!=="Tab") return;
+		const end=ok.disabled?cancel:ok;
+		if(e.shiftKey && e.target===close){e.preventDefault();end.focus();}
+		if(!e.shiftKey && e.target===end){e.preventDefault();close.focus();}
+	};
+	const timer=setInterval(refresh,500);
+	Object.assign(PSUI,{actWin:overlay,actOpen:true,picker:{previous,cleanup:()=>clearInterval(timer)}});
+	refresh();
+	cancel.focus();
+}
+
 function PSUIActWinClose() {
 	const old=PSUI.picker;
 	if (!old) return;
@@ -13920,8 +14220,8 @@ function PSUIActWinClose() {
 	if (old.previous?.isConnected) old.previous.focus({preventScroll:true});
 }
 
-function PSUIActPreviewDraw() { PSUI.picker?.paint(); }
-function PSUIActWinSelect(group) { PSUI.picker?.choose(group); }
+function PSUIActPreviewDraw() { PSUI.picker?.paint?.(); }
+function PSUIActWinSelect(group) { PSUI.picker?.choose?.(group); }
 function PSUIActWinOpen(cb,opts={}) {
 	const sc=PSFindScript(PSUI.selScriptId);
 	if (!sc && typeof cb!=="function") return;
@@ -14529,7 +14829,7 @@ function PSUITriggerSection(box, sc) {
 
 	
 	const orgHint = PSEl("div", { fontSize: "12px", color: PS_TEXT_DIM, marginBottom: "6px" });
-	orgHint.textContent = PST("orgasmHint");
+	orgHint.textContent = PST(sc.kind==="item" || sc.pkgId?"itemOrgasmHint":"orgasmHint");
 	otherSec.appendChild(orgHint);
 	const orgRow = PSEl("div", { display: "flex", alignItems: "center", gap: "8px", marginBottom: "8px" });
 	const orgLab = PSEl("label", { width: "110px", minWidth: "110px", fontSize: "13px", color: PS_TEXT_DIM });
@@ -14796,6 +15096,10 @@ function PSUINodeEditor(box, sc, node) {
 				border: "1px solid #9fd8a0", color: "#cfeccf", fontSize: "13px", marginBottom: "8px",
 			});
 			outfitHint.textContent = PST("outfitHint");
+			const capture=PSSmallBtn(PSIO("从房间玩家读取","Read from room"),()=>PSRoomOutfitOpen(sc.id,node.id),{bg:"#18534f"});
+			capture.id="ps-outfit-room";
+			capture.style.marginBottom="8px";
+			sec2.appendChild(capture);
 			sec2.appendChild(outfitHint);
 			const ta = document.createElement("textarea");
 			ta.rows = 5;
@@ -17718,7 +18022,7 @@ if (typeof module !== "undefined" && module.exports) {
 		PSAddNodeAfter, PSUIAutoLayout, PSNodeDelayMin, PSUISelectScript,
 		PSMigrateLegacyTriggers, PSLegacyTriggerInfo, PSActEntriesFor,
 		PSDispatchTriggered, PSDurationTick, PSEntriesOf, PSEntryAdd, PSEntrySetTriggers,
-		PSDurationReset: () => { PSDurationSince.clear(); PSDurationFired.clear(); },
+		PSDurationReset, PSDurationObserve, PSDurationRunDue, PSDurationRefresh, PSDurationSuspend,
 		PSPropOf, PSPropWrite, PSPropHeal, PSItemScan, PSPkgProbe, PSProbeRoom, PSProbeDelegated, PSBindItem, PSBindingGet, PSItemSpecsFor, PSCharCarriesPkg, PSCharCarriesBind, PSAutoDeliverBindings, PSFindBoundTarget, PSFindRoomItem, PSFindSelfItem, PSPkgAbortRuns,
 		PS_PKG_EMBED_MAX, PS_PROP_MAX_BYTES, PS_ITEM_GAP_MS, PSDelegatedMap: () => PSDelegated,
 		PSSetItemScriptsEnabled: (on) => { PSItemScriptsEnabled = on !== false; return PSItemScriptsEnabled; },
