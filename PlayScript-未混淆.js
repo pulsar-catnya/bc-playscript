@@ -5,7 +5,6 @@
 (() => {
 "use strict";
 
-
  
 
 const PSNow = () => Date.now();
@@ -15,7 +14,7 @@ const PSErr = (...a) => console.error("[PlayScript]", ...a);
  
 const PS_SAVE_DEBOUNCE_MS = 400;
  
-const PS_VERSION = "1.14.325.1.150";   
+const PS_VERSION = "1.14.325.1.155";   
  
 let PSLastOutfitBlocked = [];
  
@@ -139,7 +138,6 @@ function PSCleanLSCGBackups() {
 const PSClamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
 const PSDeepClone = (o) => JSON.parse(JSON.stringify(o));
 
-
  
 const PSEsc = (s) => String(s ?? "").replace(/[&<>\u0022\u0027]/g, (c) => ({
 	"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
@@ -162,9 +160,7 @@ const PSTypeMeta = {
 };
 const PSTypeNames = ["chat", "rp", "narr", "action", "leave", "outfit", "judge", "call", "var"];
 
-
  
-
 
 const PSArchiveDefaults = [
  {
@@ -333,10 +329,8 @@ function PSExpandArchive(data) {
 	return body;
 }
 
-
 const PSDeflateLicense = "MIT License\n\nCopyright (c) 2026 Arjun Barrett\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.";
 var PSDeflate=(()=>{var lr=Object.defineProperty;var Gr=Object.getOwnPropertyDescriptor;var Or=Object.getOwnPropertyNames;var qr=Object.prototype.hasOwnProperty;var Lr=(r,n)=>{for(var t in n)lr(r,t,{get:n[t],enumerable:!0})},Pr=(r,n,t,e)=>{if(n&&typeof n=="object"||typeof n=="function")for(let i of Or(n))!qr.call(r,i)&&i!==t&&lr(r,i,{get:()=>n[i],enumerable:!(e=Gr(n,i))||e.enumerable});return r};var $r=r=>Pr(lr({},"__esModule",{value:!0}),r);var dr={};Lr(dr,{deflateSync:()=>Zr,inflateSync:()=>Er});var I=Uint8Array,H=Uint16Array,xr=Int32Array,fr=new I([0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0,0,0,0]),hr=new I([0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12,12,13,13,0,0]),gr=new I([16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15]),Ur=function(r,n){for(var t=new H(31),e=0;e<31;++e)t[e]=n+=1<<r[e-1];for(var i=new xr(t[30]),e=1;e<30;++e)for(var a=t[e];a<t[e+1];++a)i[a]=a-t[e]<<5|e;return{b:t,r:i}},Fr=Ur(fr,2),Dr=Fr.b,yr=Fr.r;Dr[28]=258,yr[258]=28;var Tr=Ur(hr,0),Hr=Tr.b,Ar=Tr.r,wr=new H(32768);for(l=0;l<32768;++l)J=(l&43690)>>1|(l&21845)<<1,J=(J&52428)>>2|(J&13107)<<2,J=(J&61680)>>4|(J&3855)<<4,wr[l]=((J&65280)>>8|(J&255)<<8)>>1;var J,l,Y=(function(r,n,t){for(var e=r.length,i=0,a=new H(n);i<e;++i)r[i]&&++a[r[i]-1];var h=new H(n);for(i=1;i<n;++i)h[i]=h[i-1]+a[i-1]<<1;var c;if(t){c=new H(1<<n);var p=15-n;for(i=0;i<e;++i)if(r[i])for(var x=i<<4|r[i],o=n-r[i],s=h[r[i]-1]++<<o,u=s|(1<<o)-1;s<=u;++s)c[wr[s]>>p]=x}else for(c=new H(e),i=0;i<e;++i)r[i]&&(c[i]=wr[h[r[i]-1]++]>>15-r[i]);return c}),k=new I(288);for(l=0;l<144;++l)k[l]=8;var l;for(l=144;l<256;++l)k[l]=9;var l;for(l=256;l<280;++l)k[l]=7;var l;for(l=280;l<288;++l)k[l]=8;var l,ar=new I(32);for(l=0;l<32;++l)ar[l]=5;var l,Nr=Y(k,9,0),Rr=Y(k,9,1),Vr=Y(ar,5,0),Wr=Y(ar,5,1),vr=function(r){for(var n=r[0],t=1;t<r.length;++t)r[t]>n&&(n=r[t]);return n},V=function(r,n,t){var e=n/8|0;return(r[e]|r[e+1]<<8)>>(n&7)&t},cr=function(r,n){var t=n/8|0;return(r[t]|r[t+1]<<8|r[t+2]<<16)>>(n&7)},zr=function(r){return(r+7)/8|0},Cr=function(r,n,t){return(n==null||n<0)&&(n=0),(t==null||t>r.length)&&(t=r.length),new I(r.subarray(n,t))};var Yr=["unexpected EOF","invalid block type","invalid length/literal","invalid distance","stream finished","no stream handler",,"no callback","invalid UTF-8 data","extra field too long","date not in range 1980-2099","filename too long","stream finishing","invalid zip data"],Q=function(r,n,t){var e=new Error(n||Yr[r]);if(e.code=r,Error.captureStackTrace&&Error.captureStackTrace(e,Q),!t)throw e;return e},jr=function(r,n,t,e){var i=r.length,a=e?e.length:0;if(!i||n.f&&!n.l)return t||new I(0);var h=!t,c=h||n.i!=2,p=n.i;h&&(t=new I(i*3));var x=function(nr){var tr=t.length;if(nr>tr){var _=new I(Math.max(tr*2,nr));_.set(t),t=_}},o=n.f||0,s=n.p||0,u=n.b||0,g=n.l,D=n.d,y=n.m,E=n.n,R=i*8;do{if(!g){o=V(r,s,1);var q=V(r,s+1,3);if(s+=3,q)if(q==1)g=Rr,D=Wr,y=9,E=5;else if(q==2){var Z=V(r,s,31)+257,M=V(r,s+10,15)+4,v=Z+V(r,s+5,31)+1;s+=14;for(var f=new I(v),S=new I(19),z=0;z<M;++z)S[gr[z]]=V(r,s+z*3,7);s+=M*3;for(var C=vr(S),X=(1<<C)-1,L=Y(S,C,1),z=0;z<v;){var G=L[V(r,s,X)];s+=G&15;var A=G>>4;if(A<16)f[z++]=A;else{var U=0,w=0;for(A==16?(w=3+V(r,s,3),s+=2,U=f[z-1]):A==17?(w=3+V(r,s,7),s+=3):A==18&&(w=11+V(r,s,127),s+=7);w--;)f[z++]=U}}var O=f.subarray(0,Z),F=f.subarray(Z);y=vr(O),E=vr(F),g=Y(O,y,1),D=Y(F,E,1)}else Q(1);else{var A=zr(s)+4,B=r[A-4]|r[A-3]<<8,T=A+B;if(T>i){p&&Q(0);break}c&&x(u+B),t.set(r.subarray(A,T),u),n.b=u+=B,n.p=s=T*8,n.f=o;continue}if(s>R){p&&Q(0);break}}c&&x(u+131072);for(var rr=(1<<y)-1,N=(1<<E)-1,j=s;;j=s){var U=g[cr(r,s)&rr],P=U>>4;if(s+=U&15,s>R){p&&Q(0);break}if(U||Q(2),P<256)t[u++]=P;else if(P==256){j=s,g=null;break}else{var $=P-254;if(P>264){var z=P-257,m=fr[z];$=V(r,s,(1<<m)-1)+Dr[z],s+=m}var W=D[cr(r,s)&N],d=W>>4;W||Q(3),s+=W&15;var F=Hr[d];if(d>3){var m=hr[d];F+=cr(r,s)&(1<<m)-1,s+=m}if(s>R){p&&Q(0);break}c&&x(u+131072);var b=u+$;if(u<F){var or=a-F,sr=Math.min(F,b);for(or+u<0&&Q(3);u<sr;++u)t[u]=e[or+u]}for(;u<b;++u)t[u]=t[u-F]}}n.l=g,n.p=j,n.b=u,n.f=o,g&&(o=1,n.m=y,n.d=D,n.n=E)}while(!o);return u!=t.length&&h?Cr(t,0,u):t.subarray(0,u)},K=function(r,n,t){t<<=n&7;var e=n/8|0;r[e]|=t,r[e+1]|=t>>8},er=function(r,n,t){t<<=n&7;var e=n/8|0;r[e]|=t,r[e+1]|=t>>8,r[e+2]|=t>>16},pr=function(r,n){for(var t=[],e=0;e<r.length;++e)r[e]&&t.push({s:e,f:r[e]});var i=t.length,a=t.slice();if(!i)return{t:Br,l:0};if(i==1){var h=new I(t[0].s+1);return h[t[0].s]=1,{t:h,l:1}}t.sort(function(T,Z){return T.f-Z.f}),t.push({s:-1,f:25001});var c=t[0],p=t[1],x=0,o=1,s=2;for(t[0]={s:-1,f:c.f+p.f,l:c,r:p};o!=i-1;)c=t[t[x].f<t[s].f?x++:s++],p=t[x!=o&&t[x].f<t[s].f?x++:s++],t[o++]={s:-1,f:c.f+p.f,l:c,r:p};for(var u=a[0].s,e=1;e<i;++e)a[e].s>u&&(u=a[e].s);var g=new H(u+1),D=mr(t[o-1],g,0);if(D>n){var e=0,y=0,E=D-n,R=1<<E;for(a.sort(function(Z,M){return g[M.s]-g[Z.s]||Z.f-M.f});e<i;++e){var q=a[e].s;if(g[q]>n)y+=R-(1<<D-g[q]),g[q]=n;else break}for(y>>=E;y>0;){var A=a[e].s;g[A]<n?y-=1<<n-g[A]++-1:++e}for(;e>=0&&y;--e){var B=a[e].s;g[B]==n&&(--g[B],++y)}D=n}return{t:new I(g),l:D}},mr=function(r,n,t){return r.s==-1?Math.max(mr(r.l,n,t+1),mr(r.r,n,t+1)):n[r.s]=t},Mr=function(r){for(var n=r.length;n&&!r[--n];);for(var t=new H(++n),e=0,i=r[0],a=1,h=function(p){t[e++]=p},c=1;c<=n;++c)if(r[c]==i&&c!=n)++a;else{if(!i&&a>2){for(;a>138;a-=138)h(32754);a>2&&(h(a>10?a-11<<5|28690:a-3<<5|12305),a=0)}else if(a>3){for(h(i),--a;a>6;a-=6)h(8304);a>2&&(h(a-3<<5|8208),a=0)}for(;a--;)h(i);a=1,i=r[c]}return{c:t.subarray(0,e),n}},ir=function(r,n){for(var t=0,e=0;e<n.length;++e)t+=r[e]*n[e];return t},Ir=function(r,n,t){var e=t.length,i=zr(n+2);r[i]=e&255,r[i+1]=e>>8,r[i+2]=r[i]^255,r[i+3]=r[i+1]^255;for(var a=0;a<e;++a)r[i+a+4]=t[a];return(i+4+e)*8},Sr=function(r,n,t,e,i,a,h,c,p,x,o){K(n,o++,t),++i[256];for(var s=pr(i,15),u=s.t,g=s.l,D=pr(a,15),y=D.t,E=D.l,R=Mr(u),q=R.c,A=R.n,B=Mr(y),T=B.c,Z=B.n,M=new H(19),v=0;v<q.length;++v)++M[q[v]&31];for(var v=0;v<T.length;++v)++M[T[v]&31];for(var f=pr(M,7),S=f.t,z=f.l,C=19;C>4&&!S[gr[C-1]];--C);var X=x+5<<3,L=ir(i,k)+ir(a,ar)+h,G=ir(i,u)+ir(a,y)+h+14+3*C+ir(M,S)+2*M[16]+3*M[17]+7*M[18];if(p>=0&&X<=L&&X<=G)return Ir(n,o,r.subarray(p,p+x));var U,w,O,F;if(K(n,o,1+(G<L)),o+=2,G<L){U=Y(u,g,0),w=u,O=Y(y,E,0),F=y;var rr=Y(S,z,0);K(n,o,A-257),K(n,o+5,Z-1),K(n,o+10,C-4),o+=14;for(var v=0;v<C;++v)K(n,o+3*v,S[gr[v]]);o+=3*C;for(var N=[q,T],j=0;j<2;++j)for(var P=N[j],v=0;v<P.length;++v){var $=P[v]&31;K(n,o,rr[$]),o+=S[$],$>15&&(K(n,o,P[v]>>5&127),o+=P[v]>>12)}}else U=Nr,w=k,O=Vr,F=ar;for(var v=0;v<c;++v){var m=e[v];if(m>255){var $=m>>18&31;er(n,o,U[$+257]),o+=w[$+257],$>7&&(K(n,o,m>>23&31),o+=fr[$]);var W=m&31;er(n,o,O[W]),o+=F[W],W>3&&(er(n,o,m>>5&8191),o+=hr[W])}else er(n,o,U[m]),o+=w[m]}return er(n,o,U[256]),o+w[256]},Jr=new xr([65540,131080,131088,131104,262176,1048704,1048832,2114560,2117632]),Br=new I(0),Kr=function(r,n,t,e,i,a){var h=a.z||r.length,c=new I(e+h+5*(1+Math.ceil(h/7e3))+i),p=c.subarray(e,c.length-i),x=a.l,o=(a.r||0)&7;if(n){o&&(p[0]=a.r>>3);for(var s=Jr[n-1],u=s>>13,g=s&8191,D=(1<<t)-1,y=a.p||new H(32768),E=a.h||new H(D+1),R=Math.ceil(t/3),q=2*R,A=function(ur){return(r[ur]^r[ur+1]<<R^r[ur+2]<<q)&D},B=new xr(25e3),T=new H(288),Z=new H(32),M=0,v=0,f=a.i||0,S=0,z=a.w||0,C=0;f+2<h;++f){var X=A(f),L=f&32767,G=E[X];if(y[L]=G,E[X]=L,z<=f){var U=h-f;if((M>7e3||S>24576)&&(U>423||!x)){o=Sr(r,p,0,B,T,Z,v,S,C,f-C,o),S=M=v=0,C=f;for(var w=0;w<286;++w)T[w]=0;for(var w=0;w<30;++w)Z[w]=0}var O=2,F=0,rr=g,N=L-G&32767;if(U>2&&X==A(f-N))for(var j=Math.min(u,U)-1,P=Math.min(32767,f),$=Math.min(258,U);N<=P&&--rr&&L!=G;){if(r[f+O]==r[f+O-N]){for(var m=0;m<$&&r[f+m]==r[f+m-N];++m);if(m>O){if(O=m,F=N,m>j)break;for(var W=Math.min(N,m-2),d=0,w=0;w<W;++w){var b=f-N+w&32767,or=y[b],sr=b-or&32767;sr>d&&(d=sr,G=b)}}}L=G,G=y[L],N+=L-G&32767}if(F){B[S++]=268435456|yr[O]<<18|Ar[F];var nr=yr[O]&31,tr=Ar[F]&31;v+=fr[nr]+hr[tr],++T[257+nr],++Z[tr],z=f+O,++M}else B[S++]=r[f],++T[r[f]]}}for(f=Math.max(f,z);f<h;++f)B[S++]=r[f],++T[r[f]];o=Sr(r,p,x,B,T,Z,v,S,C,f-C,o),x||(a.r=o&7|p[o/8|0]<<3,o-=7,a.h=E,a.p=y,a.i=f,a.w=z)}else{for(var f=a.w||0;f<h+x;f+=65535){var _=f+65535;_>=h&&(p[o/8|0]=x,_=h),o=Ir(p,o+1,r.subarray(f,_))}a.i=h}return Cr(c,0,e+zr(o)+i)};var Qr=function(r,n,t,e,i){if(!i&&(i={l:1},n.dictionary)){var a=n.dictionary.subarray(-32768),h=new I(a.length+r.length);h.set(a),h.set(r,a.length),r=h,i.w=a.length}return Kr(r,n.level==null?6:n.level,n.mem==null?i.l?Math.ceil(Math.max(8,Math.min(13,Math.log(r.length)))*1.5):20:12+n.mem,t,e,i)};function Zr(r,n){return Qr(r,n||{},0,0)}function Er(r,n){return jr(r,{i:2},n&&n.out,n&&n.dictionary)}var Xr=typeof TextDecoder<"u"&&new TextDecoder,kr=0;try{Xr.decode(Br,{stream:!0}),kr=1}catch{}return $r(dr);})();
-
 
 const PSCodecKeys = ["id", ...Object.keys(PSArchiveDefaults[1]), "nx", "ny", "verticalX", "verticalY", "outfitItemsMode", "outfitSafety"];
 const PSCodecIndex = new Map(PSCodecKeys.map((k,i) => [k,i]));
@@ -418,7 +412,6 @@ function PSCodecExpand(tuple, budget) {
 	});
 	return sc;
 }
-
 
 function PSLocalBits(bytes) {
 	let out = "", bits = 0, value = 0;
@@ -705,6 +698,7 @@ const PSStore = {
 							extraIds: Array.isArray(n.extraIds) ? n.extraIds.filter((x) => typeof x === "string") : [],
 							callScriptId: (typeof n.callScriptId === "string" && n.callScriptId) ? n.callScriptId : null,
 							callScriptName: String(n.callScriptName || "").slice(0, 64),
+							...(PSHandshake(n.handshake)?{handshake:PSHandshake(n.handshake)}:{}),
 							callEnv: n.callEnv === "caller" ? "caller" : "self",
 							callMode: (n.callMode === "wait" || n.callMode === "tail") ? n.callMode : "parallel",
 							callArgs: typeof n.callArgs === "string" ? n.callArgs.slice(0, 2000) : "",
@@ -1446,7 +1440,6 @@ function PSBioPack(scripts) {
 	} catch (e) { return ""; }
 }
 
-
  
 function PSBioBlockBounds(desc) {
 	try {
@@ -1465,7 +1458,6 @@ function PSBioBlockBounds(desc) {
 		return { startIdx, packIdx, endIdx };
 	} catch (e) { return null; }
 }
-
 
  
 function PSBioUnpack(desc) {
@@ -1514,7 +1506,6 @@ function PSUTF8Bytes(str) {
 	return n;
 }
 
-
  
 function PSMeasureDataSize(data) {
 	const record = {};
@@ -1543,7 +1534,6 @@ function PSByteToKB(nByte) {
 	return Math.round(nByte / 100) / 10;
 }
 
-
  
 function PSCloudSelfBytes() {
 	try {
@@ -1553,7 +1543,6 @@ function PSCloudSelfBytes() {
 		return PSUTF8Bytes(payload);
 	} catch (e) { return 0; }
 }
-
 
  
 function PSCloudLimit() {
@@ -1695,7 +1684,6 @@ function PSCloudDetailEntries() {
 	return out;
 }
 
-
  
 function PSCloudInfo() {
 	let snap = PSStore.lastAccountSnapshot;
@@ -1734,7 +1722,6 @@ function PSCloudInfo() {
 		extensionBytes,
 	};
 }
-
 
  
 function PSCloudBioUsage() {
@@ -2192,6 +2179,8 @@ function PSAddNode(scriptId, node, atIdx) {
 		ny: (node && node.ny !== null && node.ny !== undefined && node.ny !== "" && Number.isFinite(Number(node.ny))) ? Number(node.ny) : null,
 		extraIds: Array.isArray((node || {}).extraIds) ? (node || {}).extraIds.filter((x) => typeof x === "string") : [],
 		callScriptId: (node && typeof node.callScriptId === "string" && node.callScriptId) ? node.callScriptId : null,
+		callScriptName:String(node?.callScriptName || PSFindScript(node?.callScriptId)?.name || "").slice(0,64),
+		...(PSHandshake(node?.handshake)?{handshake:PSHandshake(node.handshake)}:{}),
 		callMode: (node && (node.callMode === "wait" || node.callMode === "tail")) ? node.callMode : "parallel",
 		callArgs: (node && typeof node.callArgs === "string") ? node.callArgs.slice(0, 2000) : "",
 		callBranches: (node && Array.isArray(node.callBranches)) ? node.callBranches.filter((b) => b && typeof b.exitId === "string").map((b) => ({ exitId: b.exitId, nextId: (typeof b.nextId === "string" && b.nextId) ? b.nextId : null })).slice(0, 30) : [],
@@ -2276,7 +2265,6 @@ function PSDeleteNode(scriptId, nodeId) {
 	return true;
 }
 
-
  
 function PSMainChainOrder(sc) {
 	if (!sc || !Array.isArray(sc.nodes) || !sc.nodes.length) return [];
@@ -2298,7 +2286,6 @@ function PSMainChainOrder(sc) {
 	}
 	return out;
 }
-
 
  
 function PSMoveNode(scriptId, nodeId, dir) {
@@ -2412,7 +2399,13 @@ function PSUpdateNode(scriptId, nodeId, patch) {
 	if ("ny" in patch) n.ny = (patch.ny !== null && patch.ny !== undefined && patch.ny !== "" && Number.isFinite(Number(patch.ny))) ? Number(patch.ny) : null;
 	if ("extraIds" in patch) n.extraIds = Array.isArray(patch.extraIds) ? patch.extraIds.filter((x) => typeof x === "string") : [];
 	if ("callScriptId" in patch) n.callScriptId = (patch.callScriptId && typeof patch.callScriptId === "string") ? patch.callScriptId : null;
-	if ("callScriptName" in patch) n.callScriptName = String(patch.callScriptName || "").slice(0, 64);
+	if ("callScriptName" in patch || "callScriptId" in patch)
+		n.callScriptName=String(PSFindScript(n.callScriptId)?.name || patch.callScriptName || "").slice(0,64);
+	if ("handshake" in patch) {
+		const key=PSHandshake(patch.handshake);
+		if (key) n.handshake=key;
+		else if (key==="") delete n.handshake;
+	}
 	if ("callEnv" in patch) n.callEnv = patch.callEnv === "caller" ? "caller" : "self";
 	if ("callMode" in patch) n.callMode = (patch.callMode === "wait" || patch.callMode === "tail") ? patch.callMode : "parallel";
 	if ("callArgs" in patch) n.callArgs = String(patch.callArgs ?? "").slice(0, 2000);
@@ -2460,10 +2453,8 @@ function PSUpdateNode(scriptId, nodeId, patch) {
  
 const PSEscapeRegExp = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-
  
 const PS_WORD_CHAR = /[\w\u4e00-\u9fff\u3400-\u4dbf\u3040-\u30ff\uac00-\ud7af]/;
-
 
  
 function PSMatchInfo(text, sc) {
@@ -2493,7 +2484,6 @@ function PSMatchInfo(text, sc) {
 function PSMatchText(text, sc) {
 	return !!PSMatchInfo(text, sc);
 }
-
 
  
 function PSTriggerTargetOf(text, sc, match) {
@@ -2548,7 +2538,6 @@ function PSTriggerTargetOf(text, sc, match) {
 	return found;
 }
 
-
  
 function PSTriggerTargetAttempt(text, sc, match) {
 	const a = String(text);
@@ -2577,7 +2566,6 @@ function PSExportJSON(share = false) {
 	});
 }
 
-
 function PSIO(zh,en) { return PSUI.lang === "en" ? en : zh; }
 function PSIOCheck(ok, zh, en, where = "") {
 	if (!ok) throw Error((where ? where + " · " : "") + PSIO(zh,en));
@@ -2592,9 +2580,6 @@ function PSLinkTargets(sc, pool) {
 		}
 		if (n.type === "judge" && n.judgeType === "count" && n.countMode === "script" && n.countScriptId)
 			out.push({ kind:"count", node:n, id:n.countScriptId });
-	}
-	for (const owner of [sc,...(sc.entries || [])]) for (const t of owner.triggers || []) {
-		if (t.type === "script" && t.scriptId) out.push({ kind:"trigger", trigger:t, id:t.scriptId });
 	}
 	return out;
 }
@@ -2820,7 +2805,7 @@ function PSIOValidateScript(sc) {
 	for (const owner of [sc,...entries]) {
 		if (owner!==sc) link(owner.startNodeId,where);
 		for (const t of PSIOList(owner,"triggers",20,where)) {
-			PSIOCheck(PS_TRIGGER_TYPES.includes(t.type) && (!t.scriptId || PSIOKey(t.scriptId) && t.scriptId.length<=64),"触发条件无效","Invalid trigger",where);
+			PSIOCheck(PS_TRIGGER_TYPES.includes(t.type) && (t.type!=="script" || PSHandshake(t.handshake)!==null),"触发条件无效","Invalid trigger",where);
 		}
 	}
 	for (const n of nodes) {
@@ -2839,7 +2824,7 @@ function PSIOValidateScript(sc) {
 			PSIOCheck(n[field]==null || typeof n[field]==="boolean","开关字段无效","Invalid switch",at+" · "+field);
 		for (const [field,values] of Object.entries({...PSVarExtraOptions,varCalcRightKind:["value","var","random"],varCalcMinKind:["var","value"],varCalcMaxKind:["var","value"],varRightKind:["value","var"],varScope:PSVarScopes,callMode:["wait","tail","parallel"],callEnv:["caller","self"],varOp:["set","add","sub","random","calc","resetlottery","lastlottery"]}))
 			PSIOCheck(n[field]==null || values.includes(n[field]),"选项无效","Invalid option",at+" · "+field);
-		PSIOCheck((n.callScriptName==null || typeof n.callScriptName==="string" && n.callScriptName.length<=64) &&
+		PSIOCheck(PSHandshake(n.handshake)!==null && (n.callScriptName==null || typeof n.callScriptName==="string" && n.callScriptName.length<=64) &&
 			(n.callArgs==null || typeof n.callArgs==="string" && n.callArgs.length<=2000),"调用参数无效","Invalid call parameters",at);
 		PSIOCheck(n.timeRules==null || Array.isArray(n.timeRules) && PSNormalizeTimeRules(n.timeRules).length===n.timeRules.length,
 			"时间段无效","Invalid time range",at);
@@ -2871,7 +2856,6 @@ function PSIOValidateScript(sc) {
 		}
 	}
 }
-
 
 function PSShareCode(bundle) {
 	const payload=PSCodecEncode(bundle,"s1");
@@ -2943,7 +2927,6 @@ function PSReadImport(text) {
 	return {scripts:norm.scripts,folders:norm.folders,globals,warnings,account:PSStore.accountNum};
 }
 
-
 function PSCopyPlan(sc) {
 	return {id:PSUid("s"),nodes:new Map(sc.nodes.map(n=>[n.id,PSUid("n")]))};
 }
@@ -2966,8 +2949,7 @@ function PSApplyCopyIds(sc, plan) {
 	}
 }
 function PSApplyScriptRef(ref,id,plan) {
-	if (ref.kind==="trigger") ref.trigger.scriptId=id;
-	else if (ref.kind==="count") ref.node.countScriptId=id;
+	if (ref.kind==="count") ref.node.countScriptId=id;
 	else {
 		ref.node.callScriptId=id;
 		ref.node.callScriptName="";
@@ -3160,7 +3142,6 @@ function PSClearAll() {
 	PSToast(PST("toastCleared"));
 }
 
-
  
 
 const PS_PKT_TAG = "PlayScriptPayload";   
@@ -3184,10 +3165,26 @@ const PS_AUTO_RELATIONS = ["friend", "white", "owner", "master", "lover"];
 
  
 
+const PS_RECEIVE_OUTFIT=["manual","semi","auto","reject","clothes","items"];
+function PSSetReceiveOutfit(value) {
+	if (!PS_RECEIVE_OUTFIT.includes(value)) return false;
+	PSSettings().receiveOutfit=value;
+	PSStore.requestSave();
+	return true;
+}
+function PSTrustSource(id,on) {
+	if (!Number.isSafeInteger(id) || id<=0) return;
+	const st=PSSettings();
+	st.trustedSources=(st.trustedSources || []).filter(n=>n!==id);
+	if (on) st.trustedSources.push(id);
+	PSStore.requestSave();
+}
 function PSSettings() {
 	if (!PSStore.state) return { acceptMode: "semi", maxPackChars: PS_MAX_PACK_CHARS };
 	if (!PSStore.state.settings || typeof PSStore.state.settings !== "object") PSStore.state.settings = {};
 	const st = PSStore.state.settings;
+	if (!PS_RECEIVE_OUTFIT.includes(st.receiveOutfit)) st.receiveOutfit="manual";
+	if (!Array.isArray(st.trustedSources)) st.trustedSources=[];
 	if (PS_ACCEPT_MODES.indexOf(st.acceptMode) < 0) st.acceptMode = "semi";
 	const n = Number(st.maxPackChars);
 	st.maxPackChars = (isFinite(n) && n >= 1024) ? Math.min(n, PS_MAX_PACK_CHARS) : PS_MAX_PACK_CHARS;
@@ -3336,11 +3333,17 @@ function PSPkgFromScript(scriptId, items) {
 	if (!sc) return { ok: false, error: "noscript" };
 	if (sc.kind !== "item") return { ok: false, error: "notitem" };
 	const itemList = Array.isArray(items) ? items.filter((x) => x && typeof x.group === "string").map((x) => ({ group: x.group, assetName: String(x.assetName || ""), fp: String(x.fp || ""), craft: String(x.craft || ""), by: Number(x.by) || 0 })) : [];
+	const shared=JSON.parse(JSON.stringify(PSSharedOutfitScript(sc,false)));
+	
+	for (const n of shared.nodes) if (n.type==="call" && n.callScriptId) {
+		const target=PSFindScript(n.callScriptId);
+		if (target) n.callScriptName=target.name;
+	}
 	const body = {
 		v: 1,
 		name: String(sc.name || "").slice(0, 64),
 		items: itemList,
-		scripts: [JSON.parse(JSON.stringify(PSSharedOutfitScript(sc,false)))],
+		scripts: [shared],
 	};
 	const hash = PSPkgHash(PSPkgCanonical(body));
 	const pkgId = "p" + hash.slice(0, 12);
@@ -3525,7 +3528,6 @@ function PSOutfitRestoreDetached(C) {
 	}
 	if (!st.outfitTemps.length) delete st.outfitTemps;
 }
-
 
  
 function PSPkgSnapshot(pkgId, C, groups) {
@@ -3841,6 +3843,13 @@ function PSItemScanCore() {
 const PSRecentInteractions = new Map();
 const PSRelayAttempts = new Map();
 function PSResetRelays(all) {
+	if (all) {
+		PSBindDeliverAt.clear();
+		PSBoundSeen.clear();
+		PSUI.askQueue=[];
+		PSUI.askCurrent=null;
+		if (PSUI.askWin) PSUI.askWin.style.display="none";
+	}
 	for (const [key, a] of PSRelayAttempts) if (all || !PSPeerInRoom(a.target)) PSRelayAttempts.delete(key);
 	for (const cache of [PSRecentInteractions, PSPeerKnown, PSPendingAck, PSFallbackTargets]) {
 		for (const n of cache.keys()) if (all || !PSPeerInRoom(n)) cache.delete(n);
@@ -3884,18 +3893,25 @@ function PSNoItemPushTo(t, rec, scriptId, opts) {
 	}, 30000);
 }
 
-function PSCharCarriesBind(C, bind) {
+function PSBoundItem(C, bind) {
 	if (!C || !bind || !Array.isArray(C.Appearance)) return false;
 	for (const it of C.Appearance) {
 		if (!it || !it.Asset || !it.Asset.Group) continue;
-		if (bind.group && it.Asset.Group.Name !== bind.group) continue;
+		if (bind.group && it.Asset.Group.Name !== bind.group) {
+			
+			if (!bind.craft || !/^Item(Mouth[123]?|Torso[12]?)$/.test(bind.group) ||
+				!/^Item(Mouth[123]?|Torso[12]?)$/.test(it.Asset.Group.Name) ||
+				PSActBaseGroup(it.Asset.Group.Name)!==PSActBaseGroup(bind.group)) continue;
+		}
 		if (bind.asset && it.Asset.Name !== bind.asset) continue;
 		if (bind.craft && String((it.Craft && it.Craft.Name) || "") !== String(bind.craft)) continue;
 		if (bind.by && Number(bind.by) > 0 && Number((it.Craft && it.Craft.MemberNumber) || 0) !== Number(bind.by)) continue;
-		return true;
+		return it;
 	}
 	return false;
 }
+
+function PSCharCarriesBind(C,bind) {return !!PSBoundItem(C,bind);}
 
 const PSFallbackTargets = new Set();
 const PSPendingAck = new Set();   
@@ -3955,9 +3971,10 @@ function PSBoundDurationTick() {
 	}
 }
 
-const PSBindDeliverAt = {};
+const PSBindDeliverAt = new Map();
  
 function PSAutoDeliverBindings() {
+	const present=new Set();
 	if (!PSStore.state || !PSCanSend()) return 0;
 	const me = (typeof Player !== "undefined" && Player) ? Number(Player.MemberNumber) : null;
 	const chars = (typeof ChatRoomCharacter !== "undefined" && Array.isArray(ChatRoomCharacter)) ? ChatRoomCharacter : [];
@@ -3967,17 +3984,24 @@ function PSAutoDeliverBindings() {
 		const bind = sc.itemBind;
 		for (const C of chars) {
 			if (!C || !Number.isInteger(Number(C.MemberNumber)) || Number(C.MemberNumber) === me) continue;
-			if (!PSCharCarriesBind(C, bind)) continue;
+			const it=PSBoundItem(C,bind);
+			if (!it) continue;
 			const key = Number(C.MemberNumber) + ":" + sc.id;
+			present.add(key);
 			if (!PSBoundSeen.has(key)) PSBoundSeen.set(key, PSNow());
-			if (PSBindDeliverAt[key] && PSNow() - PSBindDeliverAt[key] < 30000) continue;
-			PSBindDeliverAt[key] = PSNow();
-			const spec = PSItemSpecsFor(C, [{ group: bind.group, assetName: bind.asset, craft: bind.craft, by: bind.by || 0 }])[0];
+			const fp=PSItemFingerprint(it), last=PSBindDeliverAt.get(key);
+			if (last && last.me===me && last.fp===fp && PSNow()-last.at<30000) continue;
+			PSBindDeliverAt.set(key,{me,fp,at:PSNow()});
+			const spec=PSItemSpecsFor(C,[{group:it.Asset.Group.Name,assetName:it.Asset.Name}])[0];
 			const built = PSPkgFromScript(sc.id, [spec]);
 			if (!built.ok) continue;
 			n++;
-			PSPkgProbe(Number(C.MemberNumber), built.pkgId, built.hash, (r) => {
+			const probe=PSPkgProbe(Number(C.MemberNumber), built.pkgId, built.hash, (r) => {
 				if (r && r.ok) return;
+				const current=PSFindScript(sc.id);
+				const wearer=typeof ChatRoomCharacter!=="undefined" && ChatRoomCharacter.find(c=>c.MemberNumber===C.MemberNumber);
+				if (!current || current.enabled===false || !wearer || PSItemFingerprint(PSBoundItem(wearer,current.itemBind))!==fp) return;
+				if ([...PSPending.values()].some(p=>p.target===C.MemberNumber && p.built?.pkgId===built.pkgId)) return;
 				PSLog("道具剧本自动推送：", sc.name, "→ #" + C.MemberNumber);
 				PSPkgPush(sc.id, Number(C.MemberNumber), null, { items: [spec] }, (res) => {
 					const tn = Number(C.MemberNumber);
@@ -3987,7 +4011,12 @@ function PSAutoDeliverBindings() {
 					else if (res && res.ok) PSFallbackTargets.delete(Number(C.MemberNumber));
 				});
 			});
+			
+			if (!probe) PSBindDeliverAt.delete(key);
 		}
+	}
+	for (const key of PSBindDeliverAt.keys()) if (!present.has(key)) {
+		PSBindDeliverAt.delete(key);PSBoundSeen.delete(key);
 	}
 	return n;
 }
@@ -4183,7 +4212,12 @@ function PSAcceptDecision(ownerNum) {
 	if (mode === "auto") return "ok";
 	if (mode === "reject") return "rejected";
 	if (mode === "passive") return "passive";
+	if (PSSettings().trustedSources.includes(ownerNum)) return "ok";
 	if (mode === "manual") return "ask";
+	return PSRelationDecision(ownerNum);
+}
+function PSRelationDecision(ownerNum) {
+	if (!Number.isSafeInteger(ownerNum) || ownerNum<=0) return "ask";
 	const C = PSCharObjectOf(ownerNum);
 	const rels = PSRelationSet(C) || [];
 	for (const r of rels) if (PS_AUTO_RELATIONS.indexOf(r) >= 0) return "ok";
@@ -4323,7 +4357,8 @@ function PSOnPack(pkt, sender) {
 	if (decision === "ok") { installNow(); return; }
 	PSPktEnqueue(sender, { k: "packPending", rid: rid });   
 	PSAskAccept(body, sender, (ans) => {
-		if (ans === "ok") installNow();
+		if (ans === "ok" && PSPkgFind(body.pkgId)?.hash===String(pkt.h || "")) reply("ok",{applied:false});
+		else if (ans === "ok") installNow();
 		else if (ans === "rejected") reply("rejected");
 		else reply("passive");
 	});
@@ -4636,6 +4671,12 @@ function PSCraftRecipes() {
 }
 
  
+function PSHandshake(value) {
+	if (value==null || value==="") return "";
+	if (typeof value==="number" && !Number.isSafeInteger(value)) return null;
+	if (!["string","number"].includes(typeof value) || !/^[0-9]{1,64}$/.test(String(value))) return null;
+	return String(value).replace(/^0+(?=[0-9])/,"");
+}
 function PSInitTriggers(arr) {
 	if (!Array.isArray(arr)) return [];
 	return arr.filter((t) => t && typeof t === "object" && PS_TRIGGER_TYPES.includes(t.type)).slice(0, 20).map((t) => {
@@ -4649,7 +4690,7 @@ function PSInitTriggers(arr) {
 		if (t.direction === "up" || t.direction === "down") o.direction = t.direction;
 		if (t.auto === true || t.auto === false) o.auto = t.auto;
 		if (t.op === "increase" || t.op === "decrease" || t.op === "fromTo") o.op = t.op;
-		if (typeof t.scriptId === "string" && t.scriptId) o.scriptId = t.scriptId.slice(0, 64);
+		if (t.type==="script" && PSHandshake(t.handshake)) o.handshake=PSHandshake(t.handshake);
 		if (typeof t.text === "string" && t.text) o.text = t.text.slice(0, PS_MAX_KEYWORD);
 		if (t.mode === "exact") o.mode = "exact";
 		if (t.case === true) o.case = true;
@@ -4908,7 +4949,7 @@ function PSTriggerMatches(t, ev) {
 		if (acts.length && !acts.some((a) => a && PSActBaseGroup(a.g) === PSActBaseGroup(d.group) && a.a === d.action)) return false;
 		return true;
 	}
-	if (type === "wear" || type === "remove" || type === "orgasm" || type === "orgasm_ruined" || type === "duration" || type === "script") {
+	if (type === "wear" || type === "remove" || type === "orgasm" || type === "orgasm_ruined" || type === "duration") {
 		if (ev.type && ev.type !== type) return false;
 		if (t.asset && ev.data && t.asset !== ev.data.asset) return false;
 		return true;
@@ -5055,10 +5096,15 @@ function PSAskAccept(body, owner, cb) {
 	if (typeof document === "undefined" || !document.body) { cb("passive"); return; }
 	PSUIAskAcceptBuild();
 	if (!PSUI.askWin) { cb("passive"); return; }
-	PSUI.askQueue.push({ body: body, owner: owner, cb: cb });
+	const pending=PSUI.askQueue.find(q=>q.owner===owner && q.body.pkgId===body.pkgId && q.body.__payload===body.__payload);
+	if (pending) {
+		const first=pending.cb;
+		pending.cb=ans=>{first(ans);cb(ans);};
+		return;
+	}
+	PSUI.askQueue.push({ body, owner, cb });
 	PSUIAskAcceptNext();
 }
-
 
  
 
@@ -5178,7 +5224,6 @@ function PSTriggerName(num) {
 	return n || "我";
 }
 
-
  
 function PSApplyTokens(text, triggerNum, targetNum, timeRules, rollLabel) {
 	let t = String(text ?? "");
@@ -5249,7 +5294,6 @@ function PSTimeRuleMinutes(tz) {
 	} catch (e) { return null; }
 }
 
-
  
 function PSTimeRuleMatch(rules, nowMin) {
 	if (!Array.isArray(rules)) return null;
@@ -5272,7 +5316,6 @@ function PSTimeRuleText(rules, nowMin) {
 	return (r && typeof r.text === "string" && r.text.trim()) ? r.text : null;
 }
 
-
  
 function PSNormalizeTimeRules(arr) {
 	if (!Array.isArray(arr)) return [];
@@ -5293,7 +5336,6 @@ function PSNormalizeTimeRules(arr) {
 	}
 	return out;
 }
-
 
 function PSNormalizeTimeJudge(n) {
 	if (!Array.isArray(n.timeRules)) {
@@ -5341,7 +5383,6 @@ function PSNormalizeTimeTriggerRules(arr) {
 	}
 	return out;
 }
-
 
  
 function PSTimeTriggerScan() {
@@ -5420,7 +5461,6 @@ function PSNormalizePlayerIds(arr) {
 	}
 	return out;
 }
-
 
  
 function PSNormalizePlayerBranches(arr) {
@@ -5505,7 +5545,6 @@ function PSNormalizeRelationBranches(arr) {
 	return out;
 }
 
-
  
 function PSAFCIsExtendedLover(C) {
 	try {
@@ -5526,7 +5565,6 @@ function PSAFCIsExtendedLover(C) {
 	} catch (e) {   }
 	return false;
 }
-
 
  
 function PSRelationSet(C) {
@@ -5561,7 +5599,6 @@ function PSRelationSet(C) {
 function PSRelationOf(C) {
 	return PSRelationSet(C)[0] || "none";
 }
-
 
  
 function PSJudgeRoll(node, targetNum, scriptId) {
@@ -5852,7 +5889,6 @@ function PSCounterRecordNode(scriptId, nodeId) {
 
  
 
-
 const PS_LOTTERY_COLORS = Object.freeze(["red", "yellow", "blue", "green", "white", "purple"]);
 const PS_LOTTERY_COLOR_MAP = { red: "#e74c3c", yellow: "#f1c40f", blue: "#3498db", green: "#2ecc71", white: "#ecf0f1", purple: "#9b59b6" };
 
@@ -6015,7 +6051,6 @@ function PSJudgeAddPlayerBranch(scriptId, nodeId) {
 	return branch;
 }
 
-
  
 function PSJudgeAddRelationBranch(scriptId, nodeId) {
 	const sc = PSFindScript(scriptId);
@@ -6052,7 +6087,6 @@ function PSJudgeAddRoomBranch(scriptId, nodeId) {
 	PSUpdateNode(scriptId, nodeId, { roomBranches: branches });
 	return branch;
 }
-
 
  
 function PSJudgeBranchSubtree(sc, judge) {
@@ -6174,7 +6208,6 @@ function PSJudgeSwitchType(scriptId, nodeId, newType) {
 	}
 }
 
-
  
 function PSNodeEdges(nodes) {
 	const byId = new Map(nodes.map((n) => [n.id, n]));
@@ -6219,7 +6252,6 @@ function PSNodeConnectionWouldCycle(nodes, fromId, toId, explicit) {
 	return false;
 }
 
-
  
 function PSBranchNodeSet(nodes) {
 	const byId = new Map(nodes.map((n) => [n.id, n]));
@@ -6251,7 +6283,6 @@ function PSBranchNodeSet(nodes) {
 	});
 	return set;
 }
-
 
  
 function PSNodeConnect(scriptId, nodeId, port, targetId) {
@@ -6368,7 +6399,6 @@ function PSNodePreviousOf(nodes, nodeId) {
 	return null;
 }
 
-
  
 function PSNodeIncomingInfos(nodes, nodeId) {
 	if (!Array.isArray(nodes)) return [];
@@ -6463,7 +6493,6 @@ function PSNodeDisconnectPrevious(scriptId, nodeId) {
 	return PSUpdateNode(sc.id, prev.id, { nextId: null, stop: true });
 }
 
-
  
 function PSAddNodeAfter(scriptId, nodeId, opts, autoPlace = false) {
 	const sc = PSFindScript(scriptId);
@@ -6523,7 +6552,6 @@ function PSChatReplyId() {
 	return undefined;
 }
 
-
  
 function PSSendEmoteDirect(content) {
 	if (!content || !PSCanSend()) return false;
@@ -6578,7 +6606,6 @@ function PSSendAction(text) {
  
 let PSLeaveNodeActive = false;
 
-
  
 function PSSendLeave(node) {
 	const force = !!(node && node.force);
@@ -6616,7 +6643,6 @@ function PSSendLeave(node) {
 
 const PSSendByType = { chat: PSSendChat, rp: PSSendRp, narr: PSSendNarr, action: PSSendAction, leave: PSSendLeave, outfit: PSSendOutfit };
 
-
  
 function PSSendJudge(node) {
 	const A = PSRunContext();
@@ -6638,7 +6664,6 @@ function PSSendJudge(node) {
 PSSendByType.judge = PSSendJudge;
 
  
-
 
  
 function PSOutfitClassOf(b, family) {
@@ -6692,7 +6717,6 @@ function PSOutfitClassAllowed(cls, flags) {
 	return false;   
 }
 
-
  
 function PSDecodeOutfitCode(code) {
 	let text = String(code || "").trim();
@@ -6720,7 +6744,6 @@ function PSDecodeOutfitCode(code) {
 		return out.length ? out : null;
 	} catch (e) { PSErr("PSDecodeOutfitCode", e); return null; }
 }
-
 
  
 function PSOutfitRemoveDependents(C, removed, fromSelf, params, allowGroup) {
@@ -6763,7 +6786,6 @@ function PSOutfitRemoveDependents(C, removed, fromSelf, params, allowGroup) {
 	C.Appearance = C.Appearance.filter((x) => !removedSet.has(x));
 	return Array.from(removedSet);
 }
-
 
  
 function PSApplyOutfit(C, bundle, opts) {
@@ -6948,9 +6970,9 @@ function PSApplyOutfit(C, bundle, opts) {
 			ChatRoomCharacterUpdate(C);
 		}
 	} catch (e) {   }
+	if (typeof Player!=="undefined" && C!==Player && PSCanSend()) PSScheduleItemCheck(PS_ITEM_CHECK_DEBOUNCE_MS);
 	return blocked > 0 ? "partial" : "full";
 }
-
 
  
 
@@ -6982,7 +7004,6 @@ function PSOutfitPrepareBundle(node, bundle, family, mode="normal") {
 	}
 	return out;
 }
-
 
 function PSWearRef(ref) {
 	if (!ref || typeof ref!=="object" || Array.isArray(ref)) return null;
@@ -7058,7 +7079,25 @@ function PSWearRelease(job,abort=false) {
 	}
 	if (job.minimized && PSUI.open && PSUI.win.minimized) PSUIMinimizeToggle();
 }
+
+function PSReceivedOutfit(A,n) {
+	const policy=PSSettings().receiveOutfit;
+	if (policy==="reject") return null;
+	const scope=n.outfitOnly?"items":n.outfitSafety;
+	const limited=policy==="clothes" || policy==="items";
+	if (limited && (scope==="items" || scope==="clothes") && policy!==scope) return null;
+	const ask=n.outfitSafety!=="temp" && (policy==="manual" || (policy==="semi" && PSRelationDecision(A.outfitSource ?? A.ownerNum)!=="ok"));
+	return {...n,receiveScope:limited?policy:n.outfitSafety,receiveAsk:ask};
+}
 function PSWearStart(A,n,done) {
+	if (A.outfitSource!=null) {
+		n=PSReceivedOutfit(A,n);
+		if (!n) return done();
+		if (!n.receiveAsk && !n.outfitOnly) {
+			try { PSSendOutfit(n,A,true); } catch(e) {PSErr(e);}
+			return done();
+		}
+	}
 	const refs=n.outfitOnly?PSWearRefs(n):[];
 	let index=0;
 	
@@ -7071,6 +7110,7 @@ function PSWearStart(A,n,done) {
 	next();
 }
 function PSWearOne(A,n,ref,approved,done) {
+	const ask=n.receiveAsk ?? (n.outfitSafety==="ask");
 	const job={A,C:null,group:ref?.group,opened:false,clicked:false,finished:false};
 	const live=()=>PSRuns.get(A.runKey)===A;
 	const finish=(reason,close=false)=>{
@@ -7078,7 +7118,7 @@ function PSWearOne(A,n,ref,approved,done) {
 		job.finished=true;
 		PSWearRelease(job,close);
 		if (reason) PSToast(reason);
-		if (live()) done(approved || n.outfitSafety!=="ask");
+		if (live()) done(approved || !ask);
 	};
 	const busy=PSIO("角色菜单正在使用，已跳过道具","Character menu busy, item skipped");
 	const unavailable=PSIO("该部位没有可用的指定道具或 Craft","Selected item or craft unavailable in this slot");
@@ -7151,9 +7191,9 @@ function PSWearOne(A,n,ref,approved,done) {
 		if (PSWearActive) return Date.now()<waitUntil ? later(start,200) : finish(busy);
 		job.C=PSWearTarget(n,A);
 		if (!job.C) return finish(PST("outfitTargetGone"));
-		if (job.C!==Player && (n.outfitSafety==="ask" || n.outfitSafety==="temp")) return finish(blocked);
+		if (job.C!==Player && (ask || n.outfitSafety==="ask" || n.outfitSafety==="temp")) return finish(blocked);
 		PSWearActive=job;
-		if (!approved && n.outfitSafety==="ask" && job.C===Player) {
+		if (!approved && ask && job.C===Player) {
 			if (PSUI.confirmOkCb) return finish(busy);
 			job.confirm=guard(()=>{
 				approved=true;
@@ -7194,16 +7234,23 @@ function PSSendOutfit(node, run=PSRunContext(), approved=false) {
 	if (safety==="ask" && (!approved || C!==Player)) return false;
 	const temp=safety==="temp"?PSOutfitTemporary(run,C):null;
 	if (safety==="temp" && !temp) { PSToast(PST("outfitNoBind"));return false; }
-	const flags=PSOutfitScope(node,safety);
+	const scope=node.receiveScope || safety;
+	const flags=PSOutfitScope(node,scope);
+	if (node.receiveScope && safety==="normal") {
+		const original=PSOutfitScope(node,"normal");
+		flags.outfitClothes=flags.outfitClothes && original.outfitClothes;
+		flags.outfitItems=flags.outfitItems && original.outfitItems;
+		flags.outfitBody=flags.outfitCos=false;
+	}
 	const allowGroup=g=>!temp?.bound.has(g) && PSOutfitClassAllowed(PSOutfitClassOf({Group:g},family),flags);
-	const applyBundle=PSOutfitPrepareBundle(node,bundle,family,safety).filter(b=>allowGroup(b.Group));
+	const applyBundle=PSOutfitPrepareBundle(node,bundle,family,scope).filter(b=>allowGroup(b.Group));
 	const selGroups=flags.outfitItems && Array.isArray(node.outfitGroups)?node.outfitGroups.filter(allowGroup):null;
 	const itemsMode=flags.outfitItems && node.outfitItemsMode==="override"?"override":"add";
 	if (!applyBundle.length && !(itemsMode==="override" && selGroups?.length)) { PSToast(PST("outfitNone"));return false; }
 	const noneSkipped=bundle.filter(b=>b && PSOutfitClassOf(b,family)==="none");
 	const doApply = () => {
 		let r;
-		try { r=PSApplyOutfit(C,applyBundle,{itemsMode,selGroups,allowGroup:safety==="normal"?null:allowGroup}); }
+		try { r=PSApplyOutfit(C,applyBundle,{itemsMode,selGroups,allowGroup:safety==="normal" && !node.receiveScope?null:allowGroup}); }
 		finally { temp?.commit(); }
 		if (r === "fail") {
 			if (PSLastOutfitBlocked.length) {
@@ -7239,7 +7286,7 @@ function PSSendNode(node) {
 	if (!fn) return "blocked";
 	const curRun = PSRunContext();
 	
-	if (curRun && curRun.itemScript && (node.type === "chat" || node.type === "leave")) {
+	if (curRun && (curRun.itemScript || curRun.outfitSource!=null) && (node.type === "chat" || node.type === "leave")) {
 		PSLog("道具剧本禁止 " + node.type + " 节点，已跳过");
 		return "blocked";
 	}
@@ -7252,12 +7299,10 @@ function PSSendNode(node) {
 	catch (e) { PSErr("PSSendNode", e); return "blocked"; }
 }
 
-
  
 function PSPlayableNode(n) {
 	return n.enabled !== false && (["leave","judge","call","var"].includes(n.type) || (n.type==="outfit" && n.outfitOnly===true) || !!PSNormalizeText(n.text));
 }
-
 
 function PSGraphPlan(sc, opts) {
 	const entries = PSEntriesOf(sc);
@@ -7464,6 +7509,7 @@ function PSRun(s, nodes, triggerNum, targetNum, opts) {
 			extraIds: Array.isArray(n.extraIds) ? n.extraIds.slice() : [],
 			callScriptId: (typeof n.callScriptId === "string" && n.callScriptId) ? n.callScriptId : null,
 			callScriptName: String(n.callScriptName || ""),
+			handshake:PSHandshake(n.handshake),
 			callEnv: n.callEnv === "caller" ? "caller" : "self",
 			callMode: (n.callMode === "wait" || n.callMode === "tail") ? n.callMode : "parallel",
 			callArgs: typeof n.callArgs === "string" ? n.callArgs : "",
@@ -7535,6 +7581,8 @@ function PSRun(s, nodes, triggerNum, targetNum, opts) {
 		: null;
 	A.pkgId = (typeof s.pkgId === "string" && s.pkgId) ? s.pkgId : null;
 	if (A.pkgId) { const rec = PSPkgFind(A.pkgId); A.ownerNum = rec ? rec.owner : null; }
+	
+	A.outfitSource=opts.outfitSource ?? (A.pkgId ? A.ownerNum || 0 : null);
 	PSRuns.set(A.runKey, A);
 	if (!PSActive) PSActive = A;
 	PSLog("演出开始：", s.name, "共", A.nodes.length, "句（并行 " + PSRuns.size + " 路）");
@@ -7542,7 +7590,6 @@ function PSRun(s, nodes, triggerNum, targetNum, opts) {
 	PSAdvanceRun(A);
 	return A;
 }
-
 
  
 function PSNodeNext(A, cur) {
@@ -7647,7 +7694,7 @@ function PSAdvanceRun(A) {
 			PSUIRenderStatus();
 			return;
 		}
-		if (next.type==="outfit" && (next.outfitOnly || next.outfitSafety==="ask")) {
+		if (next.type==="outfit" && (A.outfitSource!=null || next.outfitOnly || next.outfitSafety==="ask")) {
 			if (!PSCanSend()) { PSAbortRun(A,false,"noroom"); return; }
 			PSWearStart(A,next,()=>{PSRunExtras(A,next); PSAdvanceRun(A);});
 			return;
@@ -7784,6 +7831,7 @@ function PSItemResumeAll() {
 		const sc = PSFindScript(sid);
 		if (!sc || sc.kind !== "item" || sc.enabled === false) { delete map[sid]; changed = true; continue; }
 		const pkg = rec && rec.pkgId ? PSPkgFind(rec.pkgId) : null;
+		if (PSRunOfScript(sid)) continue; 
 		if (!pkg || pkg.state !== "active") continue;   
 		delete map[sid];
 		changed = true;
@@ -7875,7 +7923,6 @@ function PSRangeMax(value) {
 	return value!=null && Number.isFinite(Number(value)) ? Number(value) : 1;
 }
 
-
 function PSRandomBounds(node) {
 	const calc=node.varOp==="calc";
 	const prefix=calc?"varCalc":"varRandom";
@@ -7932,7 +7979,6 @@ function PSVarApply(A, node) {
 	return PSVarSet(name,result,A,sc,scope);
 }
 
-
 function PSExtraTimer(A,fn,ms) {
 	if (!A.extraTimers) A.extraTimers=new Set();
 	A.extraPending=(A.extraPending || 0)+1;
@@ -7957,7 +8003,7 @@ function PSRunExtras(A,node) {
 		if (!n || seen.has(id) || PSRuns.get(A.runKey)!==A) return;
 		seen.add(id);
 		const execute=()=>{
-			if (n.type==="outfit" && (n.outfitOnly || n.outfitSafety==="ask")) {
+			if (n.type==="outfit" && (A.outfitSource!=null || n.outfitOnly || n.outfitSafety==="ask")) {
 				if (!PSCanSend()) { PSAbortRun(A,false,"noroom"); return; }
 				PSWearStart(A,n,()=>{for (const child of n.extraIds || []) follow(child);follow(n.nextId);});
 				return;
@@ -7987,13 +8033,41 @@ function PSRunExtras(A,node) {
  
 
  
-function PSCallExitsOf(scriptId) {
+function PSCallEntry(sc,key) {
+	const entries=PSEntriesOf(sc);
+	const marked=entries.filter(en=>en.triggers?.some(t=>t.type==="script"));
+	const code=PSHandshake(key);
+	if (code===null) return null;
+	if (!marked.length) return code===""?entries[0]:null;
+	const hits=marked.filter(en=>en.triggers.some(t=>t.type==="script" && PSHandshake(t.handshake)===code));
+	return hits.length===1?hits[0]:null;
+}
+function PSCallTarget(node,caller) {
+	const id=node.callScriptId, name=String(node.callScriptName || "").trim();
+	const all=PSStore.state?.scripts || [];
+	const exact=id && PSFindScript(id);
+	const originals=id?all.filter(s=>s.pkgId && s.id==="pkg_"+s.pkgId+"__"+id):[];
+	const same=originals.filter(s=>PSPkgFind(s.pkgId)?.owner===caller?.ownerNum);
+	const pool=exact?[exact]:same.length?same:originals.length?originals:name?all.filter(s=>s.name===name):[];
+	const hits=[];
+	for (const sc of pool) {
+		if (sc.enabled===false || !sc.nodes?.length || sc.id===caller?.scriptId) continue;
+		const pkg=sc.pkgId && PSPkgFind(sc.pkgId);
+		if (pkg && (pkg.state==="paused" || (!pkg.noItem && pkg.items?.length && !PSCharCarriesPkg(Player,pkg)))) continue;
+		const entry=PSCallEntry(sc,node.handshake);
+		if (entry) hits.push({sc,entry});
+	}
+	return hits.length===1?hits[0]:null;
+}
+function PSCallExitsOf(scriptId,handshake) {
 	const sc = PSFindScript(scriptId);
 	if (!sc || !Array.isArray(sc.nodes) || !sc.nodes.length) return [];
 	const byId = {};
 	for (const n of sc.nodes) byId[n.id] = n;
 	const seen = {};
-	const queue = [sc.graphVersion === 1 ? PSEntriesOf(sc)[0]?.startNodeId : sc.nodes[0].id];
+	const entry=PSCallEntry(sc,handshake);
+	if (!entry) return [];
+	const queue = [entry.startNodeId || (sc.graphVersion===1?null:sc.nodes[0].id)];
 	const exits = [];
 	while (queue.length) {
 		const id = queue.shift();
@@ -8052,20 +8126,14 @@ function PSCallNode(A, node, branchNext = null) {
 		if (branchNext) PSExtraTimer(A,fn,150);
 		else A.timer=setTimeout(fn,150);
 	};
-	let targetId = node.callScriptId;
-	if (!targetId && node.callScriptName) {
-		const nm = String(node.callScriptName).trim();
-		const hit = (PSStore.state && Array.isArray(PSStore.state.scripts)) ? PSStore.state.scripts.find((x) => x && x.name === nm) : null;
-		if (hit) targetId = hit.id;
-	}
+	const target=PSCallTarget(node,A);
+	if (!target) {PSLog("调用目标或握手入口不存在、不可用或不唯一，跳过");advance();return;}
+	const {sc:s,entry}=target, targetId=s.id;
 	const mode = (node.callMode === "wait") ? "wait" : ((node.callMode === "tail") ? "tail" : "parallel");
 	const chain = Array.isArray(A.callChain) ? A.callChain : [];
-	if (!targetId) { PSLog("调用节点没有选择目标剧本，跳过"); advance(); return; }
 	if (chain.includes(targetId) || chain.length >= 3) { PSLog("调用循环或层数过深，已跳过：", targetId); advance(); return; }
-	const s = PSFindScript(targetId);
-	if (!s || !Array.isArray(s.nodes) || !s.nodes.length) { PSLog("调用的剧本不存在或为空：", targetId); advance(); return; }
 
-	const opts = { manual: true, senderNum: A.triggerNum, targetNum: A.targetNum, callChain: chain.concat([A.scriptId]), sharedVars: A.vars };
+	const opts = { manual: true, entryId:entry.id || "", firstId:entry.startNodeId || null, outfitSource:A.outfitSource, senderNum: A.triggerNum, targetNum: A.targetNum, callChain: chain.concat([A.scriptId]), sharedVars: A.vars };
 	if (node.callArgs) {
 		try { opts.args = JSON.parse(node.callArgs); } catch (e) { PSLog("调用参数不是合法 JSON，已忽略"); }
 	}
@@ -8089,10 +8157,12 @@ function PSCallNode(A, node, branchNext = null) {
 		if (PSRuns.get(A.runKey) !== A) return;
 		if (!branchNext) A.timer = null;
 		const still = (PSRuns.get(child.runKey) === child) && !child.done;
-		if (still && (PSNow() - startedAt) < 120000) { schedule(poll); return; }
-		if (still) PSLog("调用等待超时（120 秒），按默认分支继续：", s.name);
+		if (still && (PSNow() - startedAt) < 600000) { schedule(poll); return; }
+		if (still) PSLog("调用等待超时（10 分钟），按默认分支继续：", s.name);
 		const exitId = child.exitId || null;
-		const nextId = PSCallBranchFor(node, exitId);
+		const prefix=s.pkgId?"pkg_"+s.pkgId+"__":"";
+		const original=prefix && exitId?.startsWith(prefix)?exitId.slice(prefix.length):exitId;
+		const nextId=PSCallBranchFor(node,node.callBranches?.some(b=>b.exitId===exitId)?exitId:original);
 		if (branchNext) branchNext(nextId);
 		else PSContinueAt(A, nextId);
 	};
@@ -8159,7 +8229,6 @@ function PSStop() {
 	return PSAbortCore(false, "manual");
 }
 
-
  
 function PSScriptUsesTarget(sc) {
 	if (!sc || !Array.isArray(sc.nodes)) return false;
@@ -8169,7 +8238,6 @@ function PSScriptUsesTarget(sc) {
 		return false;
 	});
 }
-
 
  
 function PSTriggerFromText(text, senderNum) {
@@ -8198,7 +8266,6 @@ function PSTriggerFromText(text, senderNum) {
 		PSFire(sc.id, { senderNum, targetNum: target ? target.num : undefined });
 	}
 }
-
 
  
 
@@ -8269,7 +8336,6 @@ function PSInteractHas(sc, group, action) {
 	return sc.interactActions.some((x) => x && x.g === group && x.a === action);
 }
 
-
  
 function PSInteractActivityNames(baseGroup) {
 	const family = (typeof Player !== "undefined" && Player && typeof Player.AssetFamily === "string" && Player.AssetFamily) ? Player.AssetFamily : "Female3DCG";
@@ -8338,7 +8404,6 @@ function PSInteractActivityLabel(baseGroup, activityName) {
 	} catch (e) { return activityName; }
 }
 
-
  
 function PSActEntriesFor(C) {
 	const out = [];
@@ -8381,12 +8446,8 @@ function PSActEntriesFor(C) {
 	return out;
 }
 
+const PS_ACTIVITY_BTN_ICON = "data:image/webp;base64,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\x2f/Ab+Wf1D/S/3f/Of+P/Ef/\x2f/2/d/69/26/7nud/rX/4/z/cKjMozKMD6Tn9HzOY0jBtBTqJfTgiD6yDArJU/c9HJwqeWZL5l6HeRl72ERk9Cve9EkDAbnbRT/ZetHIp16PWe2JpN+ajwaX/3NfFpuKgrNlE4wmCFC1uHYDPM+dIzPC/IoS+wKDsErFSEegjhxzGomOsh7AEu/ZsRJ+fOBNNfbNL0mU2lKvWZ01AkM4b/BA7HZ2od7Xxqia0rO35S12xNn4+d10L2u/dZhGxOznuXvCu9f5Ib1AfZqiv3n+mx8NeUcfffy3XGS6eVbQ6ewvXiKkvVT6LmMaObokk9qBLfSle2RWmKW+HNycdJ2p04rVmKcIRep0CBNvt4aNawab2Bn+sh516HV6Aj27WZ/Y2neZr3HvI/aQalgSRjRCpvjIja9fbWOpv/ZmKj1TSTn/asZ/cnE2QyHK/f2kPtrFcbgF8AJGOotypUslIwFwDsj57wMGYCoQuVoEgJJOVbHp/fbpRJhFwkVBCdoYQCvrU5j+Ud7UZbDkyTaCvtLqnJE3/Oy/2J9i/\x2fkfBRapq5L/5Kx6CVzFfmC6pcbpW8uv9m1Ra1D+egHA7NKEpOGGwp4j5SQ7WQxsV5CWOueFOeCsc9OOrpULlTtE6kyRvwqcLNoMgBsIo40cSLp2pcs8qfITte+ieHGCGfnQIOIiRMBQhrfJ6zppGFV/3T25B6JGF/Nq6iyH8GmedRwIkfvFjpvHPNdVL8Y507eDEu5RZjzZAAe5VtSsSFe/DLaBUaSmU8XWv7MTxUAgzI9K854Sml982vnmn8Pf5JuVtwgvzi2SSXxmvQ8xKjv2cr4jEpsqmykNyxriBLgdlBKmho1PstN7z6bQap3nnds2+bKFAAp0j2MDFNfpTwd5Du5zspENs/90JgoV1qscOeJa+0fiAQvMc5JY8esHhSoH0imrN/EH9Q/09Ro9ts1duV+2u1uppzvuP9hOVI1ubFbOlO1SrZe1gAA/v+PvAL7Ric1wIuUYcVuC759BI31XimKgp9sfCfxvYxgM8EKs9mczz/iLnCxns9nk+QeS7a2b0I0fEwxgccClBqdQWP3CQMPdJp0Kz6m/7Ht0fp8g7+d9wda4jd+d8/4eL3SOBhaDD7hWmnExoCg9j7ZrdzSSNw1JmaKBhyW+UkvfguV4iKGrz4GsMlzWYg1WzNAhTeybBfH4k0PQC2SqGAYbl7b+eyfP5I3YQMtmaJdIm0QpiwGPT2YXEc9BLO+Y8or6osT/499GOC9LHJ9+bmTASFX2ZxK5JTAFB0CgeNYN/FvbIjuH58aYRx6LUmgZr5ks8xj2L1zOw9W1zEVxkpZd7LWXyTHsd1XhbdLUwewPST+46oYvmbchh85j33f5nYGM31b1KeS7ZSj/5VqPkIJwyFP8U3TD+ftfqiZAYfH9RD/\x2fnMZN/\x2f85n+Mbw+0DBgbu1MgeAAwleGPqHTjclqWPsM/5orl6GlI83gNO8O0YsGVovGzek+T0yyzCeTA0SB9EpnOzVML/OYQsbCSLWSiuX0hqIa/fFY8+FsBuauDo1jXXaQkqA/F0uKywdqP1tArBCM8Yd3oN/8XJD7uF+TNHHKsSmpU7xIGAciHqsepp9c4TOoVwBHlic66slDhZJEPXiJZ/bNtlmFoO0th/yGARhPsKudpcHr8zgHgu5/UMp2K7k+fMhT8CxK5lNF+qPt01v7ZX/qTJN0VF3vajx22XqL62jKeJsiWA7kiQfw5xUNgkP76j3sLqRTFoh4l5J1GKSpAOg/3tAIM/NSebWnTXSR2oLBsXjZj4nSXg3664fhqoX15aYhQ92E9yJdfeHDwe2Vf0tuliH7eXTB+NZOoiUtURSCtIrTPWWpsQimKuSDQCMhoei0xDeUTyteZz7W1MQHBu5aKU6lPxN2HmLiLrUgteDLXwyLAg5KR7XQQ4octJkRGgckZc5fwLRW54Mg0VACPj5TpvGjvBDRDCM0xNwc6PRH1HOdNHOIOkFJt1i5OefZMHlBtkQ0cm4C8vF0YLSxitWTXGicmwqunpa13CZvPT6PazhkHtIRuguZbVxBnBmJ3Q/kGTL/4jgADxeEsWJzT44G50G/iruHWj7onEco0UeKHlA4IkqqydXY5h3Sz3nkqqb5FTLNREC8VQ1yWcqUaWGa1NyW3n2xtHGneI/fTETDd4blchWOGtId7HLe1SQFBDLb4EF0ta3ZB10B/BaGFB1OFHJoEEiX32lhDXr9228ODPFkS4N7r4joxBVOl7WZcDk58dXE67B+taAfg0HS5BGAimZKduuEobY8R2tNe1KMoroWI911bogNqHEXHe9z+h4DZsJ8+xfRX4DFTdbrBtVKzKlu+LsGq36x8IL45lVzPUU3Jz7bpuvN4RjXoncfQf8C0AI50H8CY5guhBBGzBJWJFoPoTR7yvjfkXv8W/Jn21Kwz3WewM2CwkImcJUamTPXlRyElJInJTON2CQtiYdPuUBTD5PqHHCHDeRPRjTnsaHyjPd03z6WrOJUr2/QiCHvpyR3ms3SQQJnLfPC6t/LMeCRf8nTnugxOMmffYX5zlXx0QX8HXlBu6AcZx1clZkrbUPhF0wWzmtxfAjZ0zmi4UhKUumc4SxmXjhu7eCc/NEQZX3KrIvO017NNO50d9Wc/HxBUws2CbqkAbVc5WMiUucZpKKR1TUslKBohNoLtnaGhKkx44Zc4bvRo4DeVT5uopBQEfe7YZS3UGzPTj/lUYtth0OwtmBD2dzakhmVD3yjsyQ9l1KWs1QP4WHS2cilOdaG04D953yekCbDnV6+g02EBhdm1+IaqtaWmrtvYf2G1Ty3yQ/vQffIA23hvLMznvLAkFQ/rmpE9oD/GMtndEa/TkAveN+ig5+Ggdp27sUO0YGTXvvPpKEVWESfu+uC3wZiP57daXJioBJRwYV3kvL/+0LD3W6jBW0rVhp2zmO8N0ZlrYuAi+13q1qSuetM52nx8mqXFcaQBUrgefPSMgjsi7EIGjDAHxypEXVQblf/32l/\x2fG1n/\x2fDDWCVD6Gc+7W+ieJF/3VJ/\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";
 
- 
-const PS_ACTIVITY_BTN_BLANK = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP" + "/" + "/" + "/" + "yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
-
-
- 
 function PSInstallActivityButtonHook(mod) {
 	PSHookWhen(mod, "ElementButton.CreateForActivity", 10, (args, next) => {
 		const activity = args[1];
@@ -8395,26 +8456,19 @@ function PSInstallActivityButtonHook(mod) {
 			const labelText = String(activity.__psLabel || "PlayScript");
 			const options = (args[4] = args[4] || {});
 			options.label = "▶ " + labelText;
-			options.image = PS_ACTIVITY_BTN_BLANK;
-			options.labelPosition = "center";
+			options.image = PS_ACTIVITY_BTN_ICON;
+			options.labelPosition = "bottom";
 			options.tooltip = [labelText];
 			const htmlOptions = (args[5] = args[5] || {});
+			htmlOptions.img = { ...htmlOptions.img, style: { ...htmlOptions.img?.style, "object-fit": "contain" } };
 			htmlOptions.label = Object.assign({}, htmlOptions.label);
 			htmlOptions.label.style = Object.assign({}, (htmlOptions.label && htmlOptions.label.style), {
 				color: "#2ec4b6", fontWeight: "700",
 			});
 		}
-		const button = next(args);
-		if (custom && button && typeof button.querySelector === "function") {
-			try {
-				const img = button.querySelector(".button-image");
-				if (img && img.parentNode) img.parentNode.removeChild(img);
-			} catch (e) {   }
-		}
-		return button;
+		return next(args);
 	});
 }
-
 
  
 
@@ -8491,7 +8545,6 @@ function PSInputClear(input) {
 		
 	}
 }
-
 
  
 function PSHookWhen(mod, name, prio, hook) {
@@ -8574,7 +8627,6 @@ function PSActivityDispatch(content, sender, forceSelf) {
 	PSDispatchTriggered({ type: "action", char: Number.isInteger(s) ? s : me, data: { name: p.name, group: p.group, isSelf: isSelf } });
 }
 
-
 	PSHookWhen(mod, "ChatRoomMessage", 10, (args, next) => {
 		const res = next(args);
 		safe(() => {
@@ -8596,7 +8648,8 @@ function PSActivityDispatch(content, sender, forceSelf) {
 		safe(() => {
 			const ch = args[0], data = args[1];
 			if (ch === "ChatRoomChat" && data && data.Type === "Activity") PSActivityDispatch(data.Content, (typeof Player !== "undefined" && Player) ? Player.MemberNumber : null, true);
-			if (ch === "ChatRoomCharacterUpdate") { try { PSScheduleItemCheck(0); } catch (e) {   } }
+			
+			if (ch === "ChatRoomCharacterUpdate" || ch === "ChatRoomCharacterItemUpdate") PSScheduleItemCheck(PS_ITEM_CHECK_DEBOUNCE_MS);
 		})();
 		return res;
 	});
@@ -8967,10 +9020,6 @@ function PSMain() {
 	tryRegister(0);
 }
 
-
-
-
-
  
 
 const PSText = {
@@ -9239,7 +9288,7 @@ callScriptLabel: "调用的剧本",
 callPickNone: "（未选择）",
 callModeLabel: "调用方式",
 callModeParallel: "并行（立刻继续）",
-callModeWait: "等待结束（按出口分支）",
+callModeWait: "等待结束（按出口分支，最长 10 分钟）",
 callModeTail: "尾部串联（演完直接接下一个）",
 callArgsLabel: "传参 JSON（可选，用 {arg.键名} 取用）",
 callBranchEnd: "（到此结束）",
@@ -9259,7 +9308,7 @@ triggerDirDown: "下降",
 triggerFrom: "旧值（可选）",
 triggerTo: "新值（可选）",
 triggerMin: "至少（秒，时长触发）",
-triggerScript: "被调用的剧本（script 类型）",
+handshakeLabel: "握手参数",
 triggerHint: "物品字段可从她身上实际穿的物品里查：口球 gagLevel / sensitivity，拘束箱 window / legcuffs / armcuffs / device / structure / harness，跳蛋 prop.Intensity。",
 triggerSave: "添加",
 trigItemProp: "物品属性变化",
@@ -9546,9 +9595,9 @@ trigValueAny: "（空=任意）",
 recvBtn: "接收设置",
 recvTitle: "剧本包接收设置",
 recvMode: "接收模式",
-recvSemi: "半自动：好友 / 白名单 / 主人 / 恋人（含 BC-AFC 扩展）自动接受，其他人询问",
+recvSemi: "半自动：好友 / 白名单 / 主从双方 / 恋人（含 BC-AFC 扩展）自动接受，其他人询问",
 recvAuto: "全自动：直接接收，不询问",
-recvManual: "手动：每次都询问",
+recvManual: "手动：除免询问来源外，每次都询问",
 recvReject: "拒绝：不接收，并回信让对方终止演出",
 recvPassive: "被动：不接收，由对方的 PlayScript 演出",
 recvMaxPack: "单包上限（字符）",
@@ -9560,11 +9609,12 @@ recvNoPkg: "暂无已安装的剧本包",
 recvRemove: "移除",
 recvRemoveConfirm: "移除这个剧本包？对方放在你身上的道具演出会随之停止。",
 pkgUntitled: "未命名剧本包",
-pkgFrom: "来自 #{0}",
+pkgFrom: "来自 {0}",
+pkgBound: "绑定道具 · {0}",
 pkgScripts: "{0} 个剧本",
 toastPkgInstalled: "已接收剧本包「{0}」",
 askTitle: "收到剧本包",
-askBody: "「{0}」来自 #{1}，包含 {2} 个剧本。是否接收？接收后由你的 PlayScript 演出；选被动则由对方演出。",
+askBody: "「{0}」来自 {1}，包含 {2} 个剧本。是否接收？接收后由你的 PlayScript 演出；选被动则由对方演出。",
 askAccept: "接收",
 askPassive: "被动（对方演）",
 askReject: "拒绝（终止演出）",
@@ -9897,7 +9947,7 @@ callScriptLabel: "Target script",
 callPickNone: "(none)",
 callModeLabel: "Call mode",
 callModeParallel: "Parallel (continue now)",
-callModeWait: "Wait for end (branch by exit)",
+callModeWait: "Wait for end (branch by exit, up to 10 minutes)",
 callModeTail: "Tail chain (run then follow)",
 callArgsLabel: "Args JSON (optional, use {arg.key})",
 callBranchEnd: "(end here)",
@@ -9917,7 +9967,7 @@ triggerDirDown: "Down",
 triggerFrom: "From (optional)",
 triggerTo: "To (optional)",
 triggerMin: "At least (seconds, duration)",
-triggerScript: "Called script (script type)",
+handshakeLabel: "Handshake number",
 triggerHint: "Item fields: gagLevel / sensitivity for the futuristic gag; window / legcuffs / armcuffs / device / structure / harness for the crate; prop.Intensity for vibrators.",
 triggerSave: "Add",
 trigItemProp: "Item property change",
@@ -10205,7 +10255,7 @@ recvTitle: "Script package receiving",
 recvMode: "Receive mode",
 recvSemi: "Semi-auto: friends / whitelist / owner / lover (incl. BC-AFC) accepted automatically, others asked",
 recvAuto: "Auto: accept everything",
-recvManual: "Manual: ask every time",
+recvManual: "Manual: ask unless the sender is remembered",
 recvReject: "Reject: decline and tell the sender to stop the show",
 recvPassive: "Passive: decline; the sender performs it themselves",
 recvMaxPack: "Max package size (chars)",
@@ -10217,11 +10267,12 @@ recvNoPkg: "No packages installed",
 recvRemove: "Remove",
 recvRemoveConfirm: "Remove this package? The item show on you will stop with it.",
 pkgUntitled: "Untitled package",
-pkgFrom: "from #{0}",
+pkgFrom: "from {0}",
+pkgBound: "Bound items · {0}",
 pkgScripts: "{0} script(s)",
 toastPkgInstalled: "Package received: {0}",
 askTitle: "Incoming script package",
-askBody: "{0} from #{1} contains {2} script(s). Accept? Accept = your PlayScript performs it; Passive = the sender performs it.",
+askBody: "{0} from {1} contains {2} script(s). Accept? Accept = your PlayScript performs it; Passive = the sender performs it.",
 askAccept: "Accept",
 askPassive: "Passive (sender performs)",
 askReject: "Reject (stop the show)",
@@ -10300,7 +10351,6 @@ function PST(key, ...args) {
 	}
 	return t;
 }
-
 
  
 
@@ -11177,7 +11227,6 @@ function PSUIListBuild() {
 	for (const f of PSFolderChildren(null)) if (f.kind !== "hidden") box.appendChild(PSUIFolderRow(f, 0));
 }
 
-
  
 
 function PSUINodeIcon(type) {
@@ -11326,10 +11375,7 @@ function PSTriggerLabel(t) {
 	if (t.from !== undefined) parts.push(String(t.from) + "→");
 	if (t.to !== undefined) parts.push("→" + String(t.to));
 	if (t.min !== undefined) parts.push("≥" + String(t.min) + "s");
-	if (t.scriptId) {
-		const ts = PSFindScript(t.scriptId);
-		parts.push(ts ? ts.name : t.scriptId);
-	}
+	if (t.type==="script" && t.handshake) parts.push(PST("handshakeLabel")+" "+t.handshake);
 	if (t.type === "keyword" && t.text) parts.push(String(t.text));
 	if (t.type === "player" && Array.isArray(t.ids) && t.ids.length) parts.push(t.ids.join("/"));
 	if (t.type === "time" && Array.isArray(t.rules)) parts.push(t.rules.map((r) => String(r.from) + "-" + String(r.to)).join(", "));
@@ -11503,6 +11549,18 @@ function PSFieldKeysFor(group, name) {
 }
 
  
+function PSHandshakeInput(value,change) {
+	const field=PSUIInput(value ?? "",null,{placeholder:PSIO("仅数字，留空匹配空值","Digits only, blank matches blank")});
+	field.inputMode="numeric";
+	field.maxLength=64;
+	field.setAttribute("aria-label",PST("handshakeLabel"));
+	field.addEventListener("input",()=>{field.value=field.value.replace(/[^0-9]/g,"");});
+	field.addEventListener("change",()=>{
+		field.value=PSHandshake(field.value) ?? "";
+		if (change) change(field.value);
+	});
+	return field;
+}
 function PSUITriggerDialog(sc, entryId, editIndex) {
 	if (!sc) return;
 	const en = entryId ? (Array.isArray(sc.entries) ? sc.entries.find((e) => e.id === entryId) : null) : null;
@@ -11542,7 +11600,8 @@ function PSUITriggerDialog(sc, entryId, editIndex) {
 	].join(""), () => {});
 	box.appendChild(PSUIEditorRow(PST("triggerType"), typeSel));
 	const trigCdInp = PSUIInput("0", () => {}, { type: "number" });
-	box.appendChild(PSUIEditorRow(PST("triggerCooldownLabel"), trigCdInp));
+	const cooldownRow=PSUIEditorRow(PST("triggerCooldownLabel"),trigCdInp);
+	box.appendChild(cooldownRow);
 
 	const sec = {};
 	const mk = (key) => { const d = PSEl("div", {}); box.appendChild(d); sec[key] = d; return d; };
@@ -11635,11 +11694,10 @@ function PSUITriggerDialog(sc, entryId, editIndex) {
 
 	 
 	const secScript = mk("script");
-	const others = (PSStore.state.scripts || []).filter((s) => s.id !== sc.id);
-	const scriptSel = PSUISelect("", ['<option value="">' + PSEsc(PST("callPickNone")) + "</option>"].concat(
-		others.map((s) => '<option value="' + PSEsc(s.id) + '">' + PSEsc(s.name) + "</option>")
-	).join(""), () => {});
-	secScript.appendChild(PSUIEditorRow(PST("triggerScript"), scriptSel));
+	const scriptKey=PSHandshakeInput(existing?.handshake);
+	scriptKey.id="ps-trigger-handshake";
+	secScript.appendChild(PSUIEditorRow(PST("handshakeLabel"),scriptKey));
+	secScript.appendChild(PSEl("div",{fontSize:"12px",color:PS_TEXT_DIM,lineHeight:"1.6"},PSIO("调用方填写相同数字时，从这个入口开始。不同入口请使用不同数字。","Use the same number on the calling node. Give each entry a different number.")));
 
 	 
 	const secKw = mk("kw");
@@ -11752,6 +11810,7 @@ function PSUITriggerDialog(sc, entryId, editIndex) {
 	const refresh = () => {
 		for (const k of Object.keys(sec)) sec[k].style.display = "none";
 		const v = typeSel.value;
+		cooldownRow.style.display=v==="script"?"none":"flex";
 		if (v === "item_prop") sec.prop.style.display = "block";
 		else if (v === "duration") sec.min.style.display = "block";
 		else if (v === "script") sec.script.style.display = "block";
@@ -11778,7 +11837,6 @@ function PSUITriggerDialog(sc, entryId, editIndex) {
 		if (existing.type === "interact") { intTargetSel.value = existing.target || "self"; intActions.length = 0; for (const a of (Array.isArray(existing.actions) ? existing.actions : [])) intActions.push(a); renderIntChips(); }
 		if (existing.type === "action") { actNameInp.value = existing.name || ""; actGroup = existing.group || "any"; actGroupChip.textContent = PSActGroupLabel(actGroup); actTargetSel.value = existing.target || "others"; }
 		if (existing.type === "duration") { minInp.value = String(existing.min || 0); durAssetInp.value = existing.asset || ""; }
-		if (existing.type === "script") scriptSel.value = existing.scriptId || "";
 		if (existing.type === "item_prop") {
 			assetInp.value = existing.asset || "";
 			assetCraft = String(existing.craft || "");
@@ -11798,7 +11856,6 @@ function PSUITriggerDialog(sc, entryId, editIndex) {
 		}
 		refresh();
 	}
-
 
 	const btns = PSEl("div", { display: "flex", gap: "8px", justifyContent: "flex-end", marginTop: "10px" });
 	const cancel = PSEl("button", { padding: "8px 12px", background: "#3a4257", color: "#fff", border: "0", borderRadius: "8px", cursor: "pointer" }, PSEsc(PST("cancelBtn")));
@@ -11822,7 +11879,13 @@ function PSUITriggerDialog(sc, entryId, editIndex) {
 			const da = String(durAssetInp.value || "").trim();
 			if (da) t.asset = da.slice(0, 64);
 		}
-		if (typeSel.value === "script" && scriptSel.value) t.scriptId = scriptSel.value;
+		if (typeSel.value==="script") {
+			const key=PSHandshake(scriptKey.value);
+			if (PSEntriesOf(sc).some(e=>e.id!==(entryId || "") && e.triggers?.some(t=>t.type==="script" && PSHandshake(t.handshake)===key))) {
+				PSToast(PSIO("其他入口已使用此握手参数","Another entry already uses this number"));scriptKey.focus();return;
+			}
+			if (key) t.handshake=key;
+		}
 		if (typeSel.value === "keyword") { t.text = String(kwInp.value || "").slice(0, 32); t.mode = kwModeSel.value === "exact" ? "exact" : "contains"; t.who = kwWhoSel.value || "self"; if (kwCaseCb.checked) t.case = true; }
 		if (typeSel.value === "player") { t.ids = String(idsInp.value || "").split(/[^0-9]+/).map((x) => parseInt(x, 10)).filter((n) => Number.isInteger(n) && n > 0).slice(0, 50); }
 		if (typeSel.value === "time") {
@@ -11830,7 +11893,7 @@ function PSUITriggerDialog(sc, entryId, editIndex) {
 			if (timeRepeatCb.checked) { t.repeat = true; t.repeatSec = Math.max(0, Math.floor(Number(timeRepeatSecInp.value) || 0)); }
 		}
 		const trigCd = Math.max(0, Math.floor(Number(trigCdInp.value) || 0));
-		if (trigCd > 0) t.cooldown = trigCd;
+		if (t.type!=="script" && trigCd > 0) t.cooldown = trigCd;
 		if (typeSel.value === "interact") {
 			t.target = intTargetSel.value || "self";
 			t.actions = intActions.slice(0, 50);
@@ -11922,7 +11985,6 @@ function PSAssetFieldsOf(group, name) {
 		return out;
 	} catch (e) { return ["type.g", "prop.Intensity", "prop.AutoPunish", "prop.AutoPunishUndoTimeSetting", "prop.AutoPunishUndoTime", "prop.InflateLevel"]; }
 }
-
 
 function PSPickerItems(group) {
 	const rows = new Map(), variants = PSVariantGroupsOf(group);
@@ -12085,7 +12147,6 @@ function PSGraphPorts(n) {
 	return ports.concat({ kind: "extra", label: PST("graphParallel"), color: "#b398ff" });
 }
 
-
 function PSGraphVertical() { return PSStorage.get("PlayScriptGraphDirection") === "vertical"; }
 function PSGraphSetPos(sc,a,vertical) {
 	const target = a.n || (a.en.id ? a.en : sc.graphEntry);
@@ -12240,7 +12301,6 @@ function PSGraphEdit(sc, graph, selected, copy) {
 	PSStore.requestSave();
 	PSUIRenderAll();
 }
-
 
 const PSHistories = new WeakMap();
 function PSHistoryTouch(sc, key) {
@@ -12428,6 +12488,7 @@ function PSUISelectScript(id) {
 }
 
 function PSGraphBody(n, sc) {
+	if (n.type === "leave") return "";
 	let body = "";
 	if (n.type === "var") {
 		const op=n.varOp || "set", name=n.varName || "?";
@@ -12449,7 +12510,7 @@ function PSGraphBody(n, sc) {
 		}
 	} else if (n.type === "call") {
 		const t = n.callScriptId ? PSFindScript(n.callScriptId) : null;
-		body = (n.callMode || "parallel") + " → " + (t ? t.name : "?");
+		body = (n.callMode || "parallel") + " → " + (t?.name || n.callScriptName || "?")+(n.handshake?"\n"+PST("handshakeLabel")+" "+n.handshake:"");
 	} else if (n.type === "judge") {
 		body = PSJudgeSummary(n);
 	} else {
@@ -13237,7 +13298,6 @@ function PSUINodeDragStart(scriptId, nodeId, fromIdx) {
  
 const PS_ACT_ALIASES = { "ItemHandheld":"ItemHands", "ItemPenis":"ItemVulva", "ItemGlans":"ItemVulvaPiercings" };
 
-
  
 function PSActBaseGroup(name) {
 	const n = String(name || "");
@@ -13271,7 +13331,6 @@ function PSActZoneHitTest(x,y,cw,ch,groups=PSActZones()) {
 	}
 	return null;
 }
-
 
  
 function PSActZonesAll() {
@@ -13347,7 +13406,6 @@ function PSPreviewDrawChar(canvas, bundle) {
 	return drawn;
 }
 
-
  
 function PSPreviewDrawZones(canvas, colorOf, zonesList) {
 	const g = canvas.getContext ? canvas.getContext("2d") : null;
@@ -13366,7 +13424,6 @@ function PSPreviewDrawZones(canvas, colorOf, zonesList) {
 		}
 	}
 }
-
 
 const PSPickerDictionaries=new Map();
 function PSPickerDictionary(item) {
@@ -13394,7 +13451,6 @@ function PSPickerDictionary(item) {
 	}
 	return PSPickerDictionaries.get(key);
 }
-
 
 function PSPickerOpen(opts) {
 	if (typeof document==="undefined" || !document.body) return;
@@ -14133,7 +14189,6 @@ function PSUIEditorBuild() {
 	box.appendChild(PSEl("div", { color: PS_TEXT_DIM, padding: "14px 10px", textAlign: "center" }, PSEsc(PST("editorHint"))));
 }
 
-
  
 function PSUITriggerSection(box, sc) {
 	const sec1 = PSEl("div", { padding: "10px", borderRadius: "8px", background: PS_PANEL, marginBottom: "10px" });
@@ -14474,9 +14529,16 @@ function PSUINodeEditor(box, sc, node) {
 			else PSUpdateNode(sc.id, node.id, { callScriptId: v || null, callScriptName: "" });
 			PSUIRenderAll();
 		})));
-		if (!node.callScriptId) {
+		if (!node.callScriptId || !PSFindScript(node.callScriptId)) {
 			callSec.appendChild(PSUIEditorRow(PST("callNameLabel"), PSUIInput(node.callScriptName || "", (v) => { PSUpdateNode(sc.id, node.id, { callScriptName: v }); }, { type: "text", placeholder: PST("callNamePlaceholder") })));
 		}
+		const callKey=PSHandshakeInput(node.handshake,v=>{
+			PSUpdateNode(sc.id,node.id,{handshake:v});
+			PSUIRenderAll();
+		});
+		callKey.id="ps-call-handshake";
+		callSec.appendChild(PSUIEditorRow(PST("handshakeLabel"),callKey));
+		callSec.appendChild(PSEl("div",{fontSize:"12px",color:PS_TEXT_DIM,lineHeight:"1.5"},PSIO("先找剧本 ID，找不到再按名称查找。握手参数要与目标入口一致。","Look up by ID, then by name. Match the target entry’s handshake number.")));
 		callSec.appendChild(PSUIEditorRow(PST("callModeLabel"), PSUISelect(node.callMode || "parallel", [
 			'<option value="parallel">' + PSEsc(PST("callModeParallel")) + "</option>",
 			'<option value="wait">' + PSEsc(PST("callModeWait")) + "</option>",
@@ -14488,7 +14550,7 @@ function PSUINodeEditor(box, sc, node) {
 		].join(""), (v) => { PSUpdateNode(sc.id, node.id, { callEnv: v }); PSUIRenderAll(); })));
 		callSec.appendChild(PSUIEditorRow(PST("callArgsLabel"), PSUIInput(node.callArgs || "", (v) => { PSUpdateNode(sc.id, node.id, { callArgs: v }); })));
 		if (node.callMode === "wait" && node.callScriptId) {
-			const exits = PSCallExitsOf(node.callScriptId);
+			const exits = PSCallExitsOf(node.callScriptId,node.handshake);
 			const cur = Array.isArray(node.callBranches) ? node.callBranches : [];
 			const nodeOpts = ['<option value="">' + PSEsc(PST("callBranchEnd")) + "</option>"].concat(sc.nodes.filter((n) => n.id !== node.id).map((n, i) => '<option value="' + PSEsc(n.id) + '">' + PSEsc("#" + (i + 1) + " " + String(n.text || "").slice(0, 16)) + "</option>")).join("");
 			if (!exits.length) {
@@ -14811,7 +14873,6 @@ function PSUINodeEditor(box, sc, node) {
 	box.appendChild(sec2);
 }
 
-
  
  
 function PSUIVarNames(sc) {
@@ -14982,7 +15043,6 @@ function PSUIConnectPrevEditorRow(box, sc, node) {
 	row.appendChild(list);
 	box.appendChild(row);
 }
-
 
 function PSScopedLabel(scope,name) {
 	return ({run:PSIO("运行","Run"),script:PSIO("剧本","Script"),folder:PSIO("目录","Folder"),global:PSIO("全局","Global")})[scope]+" · "+name;
@@ -15405,7 +15465,6 @@ function PSUIJudgeDiceBranches(box, sc, node) {
 	box.appendChild(sec);
 }
 
-
  
 function PSUIJudgePlayerBranches(box, sc, node) {
 	const sec = PSEl("div", { padding: "8px", borderRadius: "6px", background: "#141a2c", border: "1px solid " + PS_BORDER, marginBottom: "8px" });
@@ -15465,7 +15524,6 @@ function PSUIJudgePlayerBranches(box, sc, node) {
 	box.appendChild(sec);
 }
 
-
  
 function PSUIJudgeRelationBranches(box, sc, node) {
 	const sec = PSEl("div", { padding: "8px", borderRadius: "6px", background: "#141a2c", border: "1px solid " + PS_BORDER, marginBottom: "8px" });
@@ -15506,7 +15564,6 @@ function PSUIJudgeRelationBranches(box, sc, node) {
 
 	box.appendChild(sec);
 }
-
 
  
 function PSUIJudgeRoomBranches(box, sc, node) {
@@ -16474,26 +16531,43 @@ function PSUIClearAll() {
 
  
 
+function PSSourceLabel(id) {
+	const name=PSCharDisplayName(PSCharObjectOf(id));
+	return name && name!=="#"+id ? name+" (#"+id+")" : "#"+id;
+}
+function PSPackageSource(body,owner) {
+	const list=Array.isArray(body.items)?body.items:[];
+	const names=list.map(it=>{
+		if (!it?.assetName) return "";
+		let name=String(it.assetName);
+		try { name=AssetGet(Player.AssetFamily,it.group,name)?.Description || name; } catch {}
+		return (it.craft?String(it.craft)+" - ":"")+name;
+	}).filter(Boolean);
+	return PSSourceLabel(owner)+(names.length?PSIO(" 的「"," · “")+names.join("、")+PSIO("」","”"):"");
+}
 function PSUIAskAcceptBuild() {
 	if (PSUI.askWin || typeof document === "undefined" || !document.body) return;
 	const win = document.createElement("div");
 	win.id = "ps-askwin";
 	PSStyle(win, {
 		position: "fixed", left: "50%", top: "50%", transform: "translate(-50%, -50%)",
-		width: "430px", zIndex: PSNextZ(), background: PS_BG, border: "2px solid #ffffff",
+		width: "min(480px,94vw)", maxHeight:"90vh", overflowY:"auto", zIndex: PSNextZ(), background: PS_BG, border: "2px solid #ffffff",
 		borderRadius: "10px", boxShadow: "0 8px 40px rgba(0,0,0,.7)", display: "none",
-		color: PS_TEXT, fontFamily: "sans-serif", fontSize: "14px", overflow: "hidden",
+		color: PS_TEXT, fontFamily: "sans-serif", fontSize: "14px", overflowX: "hidden",
 	});
 	const title = PSEl("div", { display: "flex", alignItems: "center", gap: "8px", padding: "8px 12px", background: "#141826", borderBottom: "1px solid " + PS_BORDER });
 	title.appendChild(PSEl("span", { color: PS_ACCENT, fontSize: "16px" }, "▶"));
 	title.appendChild(PSEl("span", { fontWeight: "700", fontSize: "14px", flex: "1" }, PSEsc(PST("askTitle"))));
 	win.appendChild(title);
-	PSUI.askBodyEl = PSEl("div", { padding: "12px 14px", lineHeight: "1.7", fontSize: "13px" });
+	PSUI.askBodyEl = PSEl("div", { overflowWrap:"anywhere",padding: "12px 14px", lineHeight: "1.7", fontSize: "13px" });
 	win.appendChild(PSUI.askBodyEl);
-	const bar = PSEl("div", { display: "flex", justifyContent: "flex-end", gap: "8px", padding: "0 12px 12px" });
+	const bar = PSEl("div", { display:"flex", flexWrap:"wrap", justifyContent:"flex-end", gap: "8px", padding: "0 12px 12px" });
 	bar.appendChild(PSBigBtn(PST("askReject"), () => PSUIAskAnswer("rejected"), { bg: "#7a2c3a" }));
 	bar.appendChild(PSBigBtn(PST("askPassive"), () => PSUIAskAnswer("passive")));
 	bar.appendChild(PSBigBtn(PST("askAccept"), () => PSUIAskAnswer("ok"), { bg: "#2c7a70" }));
+	const trust=PSBigBtn(PSIO("接收并以后都不再询问该来源","Accept and remember this sender"),()=>PSUIAskAnswer("trust"),{bg:"#345475"});
+	trust.style.width="100%";
+	bar.appendChild(trust);
 	win.appendChild(bar);
 	document.body.appendChild(win);
 	PSUI.askWin = win;
@@ -16511,7 +16585,7 @@ function PSUIAskAcceptNext() {
 	const body = PSUI.askCurrent.body || {};
 	const n = Array.isArray(body.scripts) ? body.scripts.length : 0;
 	if (PSUI.askBodyEl) {
-		PSUI.askBodyEl.textContent = PST("askBody", String(body.name || PST("pkgUntitled")), Number(PSUI.askCurrent.owner) || 0, n);
+		PSUI.askBodyEl.textContent = PST("askBody", String(body.name || PST("pkgUntitled")), PSPackageSource(body,PSUI.askCurrent.owner), n);
 	}
 	PSRaiseWin(PSUI.askWin);
 	PSUI.askWin.style.display = "block";
@@ -16520,10 +16594,21 @@ function PSUIAskAcceptNext() {
 function PSUIAskAnswer(ans) {
 	if (!Array.isArray(PSUI.askQueue)) PSUI.askQueue = [];
 	const item = PSUI.askQueue.shift();
+	if (ans==="trust" && item) {
+		PSTrustSource(item.owner,true);
+		ans="ok";
+		if (PSUI.recvWin?.style.display==="block") PSUIRecvWinRender();
+	}
 	PSUI.askCurrent = null;
 	if (PSUI.askWin) PSUI.askWin.style.display = "none";
 	if (item && typeof item.cb === "function") {
 		try { item.cb(ans); } catch (e) { PSErr(e); }
+		
+		if (PSSettings().trustedSources.includes(item.owner)) {
+			const same=PSUI.askQueue.filter(q=>q.owner===item.owner);
+			PSUI.askQueue=PSUI.askQueue.filter(q=>q.owner!==item.owner);
+			for (const q of same) try {q.cb("ok");} catch(e) {PSErr(e);}
+		}
 	}
 	PSUIAskAcceptNext();
 }
@@ -16536,7 +16621,7 @@ function PSUIRecvWinBuild() {
 	win.id = "ps-recvwin";
 	PSStyle(win, {
 		position: "fixed", left: "50%", top: "50%", transform: "translate(-50%, -50%)",
-		width: "480px", maxHeight: "80vh", zIndex: PSNextZ(), background: PS_BG,
+		width: "min(480px,94vw)", maxHeight: "80vh", zIndex: PSNextZ(), background: PS_BG,
 		border: "2px solid #ffffff", borderRadius: "10px", boxShadow: "0 8px 40px rgba(0,0,0,.7)",
 		display: "none", color: PS_TEXT, fontFamily: "sans-serif", fontSize: "14px", overflow: "hidden",
 	});
@@ -16638,6 +16723,31 @@ function PSUIRecvWinRender() {
 		row.appendChild(PSEl("span", { lineHeight: "1.5" }, PSEsc(PST(pair[1]))));
 		box.appendChild(row);
 	}
+	if (st.trustedSources.length) {
+		box.appendChild(PSEl("div",{margin:"10px 0",color:PS_ACCENT},PSIO("免询问来源（仅接收剧本包）","Remembered senders (packages only)")));
+		for (const id of st.trustedSources) {
+			const row=PSEl("div",{display:"flex",gap:"8px",alignItems:"center",marginBottom:"6px"});
+			row.appendChild(PSEl("span",{flex:"1",overflowWrap:"anywhere"},PSEsc(PSSourceLabel(id))));
+			row.appendChild(PSSmallBtn(PSIO("取消免询问","Forget"),()=>{PSTrustSource(id,false);PSUIRecvWinRender();}));
+			box.appendChild(row);
+		}
+	}
+	const policy=PSEl("div",{margin:"12px 0",padding:"10px",background:"#20263a",borderRadius:"8px"});
+	const labels=[
+		["手动 · 除临时应用外每次询问","Manual · Ask except for temporary changes"],
+		["半自动 · 与半自动接收使用相同的关系判断","Semi-auto · Same relationship rules as packages"],
+		["自动 · 允许执行","Automatic · Allow changes"],
+		["拒绝 · 跳过整个节点","Reject · Skip the node"],
+		["仅服装 · 跳过所有道具","Clothing only · Skip items"],
+		["仅道具 · 跳过所有服装","Items only · Skip clothing"]
+	];
+	const title=PSIO("服装道具变更许可","Appearance permissions");
+	policy.appendChild(PSEl("div",{color:PS_ACCENT,fontWeight:"700",marginBottom:"8px"},title));
+	const pick=PSUISelect(st.receiveOutfit,PS_RECEIVE_OUTFIT.map((v,i)=>'<option value="'+v+'">'+PSEsc(PSIO(...labels[i]))+'</option>').join(""),PSSetReceiveOutfit);
+	pick.id="ps-receive-outfit";pick.setAttribute("aria-label",title);pick.style.width="100%";
+	policy.appendChild(pick);
+	policy.appendChild(PSEl("div",{fontSize:"12px",color:PS_TEXT_DIM,lineHeight:"1.5",marginTop:"6px"},PSIO("临时应用无需询问，仍遵守拒绝和类别限制。移除绑定道具后自动还原。免询问来源仅适用于收包。","Temporary changes skip prompts, respect rejection and category limits, and revert on removal. Remembered senders apply to packages only.")));
+	box.appendChild(policy);
 	const capRow = PSEl("div", { display: "flex", alignItems: "center", gap: "8px", margin: "10px 0 12px" });
 	capRow.appendChild(PSEl("span", { fontSize: "13px", color: PS_TEXT_DIM }, PSEsc(PST("recvMaxPack"))));
 	const capInp = document.createElement("input");
@@ -16683,7 +16793,7 @@ function PSUIRecvWinRender() {
 		const row = PSEl("div", { display: "flex", alignItems: "center", gap: "8px", padding: "8px", marginBottom: "6px", borderRadius: "8px", background: "#20263a", border: "1px solid " + PS_BORDER });
 		const mid = PSEl("div", { flex: "1", minWidth: "0" });
 		mid.appendChild(PSEl("div", { fontSize: "13px", fontWeight: "700" }, PSEsc(p.name || PST("pkgUntitled"))));
-		mid.appendChild(PSEl("div", { fontSize: "11px", color: PS_TEXT_DIM }, PSEsc(PST("pkgFrom", p.owner || 0)) + " · " + PSEsc(PST("pkgScripts", (p.scripts || []).length))));
+		mid.appendChild(PSEl("div", { fontSize: "11px", color: PS_TEXT_DIM }, PSEsc(PST("pkgFrom", PSSourceLabel(p.owner || 0))) + " · " + PSEsc(PST("pkgScripts", (p.scripts || []).length))));
 		const stored = (PSStore.state.syncedPackages || []).includes(p.pkgId);
 		mid.appendChild(PSEl("div", { fontSize: "11px", color: stored ? "#8fd3ff" : "#ffc478" },
 			PSEsc(PST(stored ? (PSStore.packageQueued ? "recvQueued" : "recvCloud") : "recvLocalOnly"))));
@@ -17335,7 +17445,6 @@ function PSUITestRun() {
 	if (r && r.ok) PSUIRenderStatus();
 }
 
-
  
 
 function PSExposeAPI() {
@@ -17431,9 +17540,7 @@ function PSExposeAPI() {
 	g.PlayScriptToggle = PlayScriptToggle;
 }
 
-
  
-
 
 if (typeof window !== "undefined" && typeof window.document !== "undefined") {
 	PSMain();
@@ -17500,7 +17607,7 @@ if (typeof module !== "undefined" && module.exports) {
 		PSPktResetBudget: () => { PSPktTokens = PS_PKT_BURST; PSPktRefillAt = PSNow(); PSPktOutbox.length = 0; },
 		PSScheduleItemCheck, PSItemCheckPending: () => !!PSItemCheckTimer, PSItemEvent,
 		PSWatchAll, PSWatchCharacter, PSInitTriggers, PSTriggerMatches, PSItemSnaps,
-		PSCallExitsOf, PSCallBranchFor, PSRunCount: () => PSRuns.size, PSItemResumeAll, PSVarGet, PSVarSet, PSVarApply, PSReadableVarNames, PSNextZ, PSRaiseWin,
+		PSCallTarget, PSCallEntry, PSCallExitsOf, PSCallBranchFor, PSRunCount: () => PSRuns.size, PSItemResumeAll, PSVarGet, PSVarSet, PSVarApply, PSReadableVarNames, PSNextZ, PSRaiseWin,
 		PSUIConnect, PSUIDisconnect, PSAssetFieldsOf, PSAssetsOfGroup, PSVariantGroupsOf, PSAssetGroupName, PSScanScriptLinks, PSUIItemListOpen, PSItemFieldsOf, PSFieldLabel, PSFieldKeysFor, PSAssetFieldDefs, PSFieldValueOptions, PSPreserveItemMarker, PSRegisterPropertyData, PSItemFingerprint, PSGraphLayout, PSGraphPlan, PSMigrateGraph, PSGraphEdit, PSUIHistoryPush, PSUIHistoryStep, PSUIAutoLayout, PSUISelectNode, PSJudgeSummary, PSPlaceMissingNodes, PSJudgePorts, PSJudgeBranchArray, PSUISelectScript,
 		PSAddNodeAfter, PSUIAutoLayout, PSNodeDelayMin, PSUISelectScript,
 		PSMigrateLegacyTriggers, PSLegacyTriggerInfo, PSActEntriesFor,
@@ -17510,7 +17617,7 @@ if (typeof module !== "undefined" && module.exports) {
 		PS_PKG_EMBED_MAX, PS_PROP_MAX_BYTES, PS_ITEM_GAP_MS, PSDelegatedMap: () => PSDelegated,
 		PSSetItemScriptsEnabled: (on) => { PSItemScriptsEnabled = on !== false; return PSItemScriptsEnabled; },
 		PSPkgPush, PSEventPush, PSEventFlush, PSEventQueueOf, PSInEventsOf, PSInEventsDrain, PSApplyIncomingEvent,
-		PSAcceptDecision, PSSettings, PSSetAcceptMode, PSSetMaxPackChars, PSPktPump, PSPktOutbox, PSDelegated,
+		PSAcceptDecision, PSSettings, PSSetAcceptMode, PSSetReceiveOutfit, PSReceivedOutfit, PSTrustSource, PSPackageSource, PSSetMaxPackChars, PSPktPump, PSPktOutbox, PSDelegated,
 		PS_PKT_TAG, PS_MAX_PACK_CHARS, PS_ACCEPT_MODES, PS_AUTO_RELATIONS,
 	};
 }
