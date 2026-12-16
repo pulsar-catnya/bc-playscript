@@ -14,7 +14,7 @@ const PSErr = (...a) => console.error("[PlayScript]", ...a);
  
 const PS_SAVE_DEBOUNCE_MS = 400;
  
-const PS_VERSION = "1.14.325.1.164";   
+const PS_VERSION = "1.14.325.1.165";   
  
 let PSLastOutfitBlocked = [];
  
@@ -14212,7 +14212,8 @@ function PSRoomOutfitOpen(scriptId,nodeId) {
 			
 			const ctx=canvas.getContext("2d");
 			ctx.clearRect(0,0,250,500);
-			if(c.Canvas?.width) ctx.drawImage(c.Canvas,0,CanvasUpperOverflow,500,1000,0,0,250,500);
+			
+			if(c.Canvas?.width) ctx.drawImage(c.Canvas,(c.Canvas.width-500)/2,CanvasUpperOverflow,500,1000,0,0,250,500);
 		}
 		const rows=[];
 		for(const it of current?.Appearance || []) {
