@@ -14,7 +14,7 @@ const PSErr = (...a) => console.error("[PlayScript]", ...a);
  
 const PS_SAVE_DEBOUNCE_MS = 400;
  
-const PS_VERSION = "1.14.325.1.165";   
+const PS_VERSION = "1.14.325.1.167";   
  
 let PSLastOutfitBlocked = [];
  
@@ -28,8 +28,9 @@ const PS_MAX_JUDGE_BRANCHES = 6;
 const PS_MAX_TEXT = 2000;   
 const PS_MAX_CODE = 200000; 
 const PS_MAX_CLOUD = 400000; 
-const PS_CLOUD_TOTAL_LIMIT = 180000;   
-const PS_CLOUD_DEFAULT_CAP_KB = 50;    
+const PS_CLOUD_PACKET_LIMIT = 180000;   
+const PS_ACCOUNT_LIMIT = 4 * 1024 * 1024; 
+const PS_CLOUD_DEFAULT_CAP_KB = 120;    
 const PS_BIO_MARK = "[PlayScript:1]";  
 const PS_BIO_MAX = 10000;              
 const PS_BIO_START = "━━━━━━【BCPS·PlayScript 数据，请勿修改】━━━━━━";   
@@ -483,6 +484,7 @@ function PSCodecDecode(raw,tag) {
 const PSStore = {
 	cloudReady: false,
 	cacheKey: "PlayScriptCache",
+	receivedKey: "PlayScriptReceived",
 
 	
 	packCache(state) {
@@ -745,7 +747,8 @@ const PSStore = {
 			});
 		const ui = s.ui && typeof s.ui === "object" ? s.ui : {};
 		s.ui = { win: (ui.win && typeof ui.win === "object") ? ui.win : null, dotPos: (ui.dotPos && typeof ui.dotPos === "object") ? ui.dotPos : null };
-		const capN = Number(s.cloudCapKB);
+		const capN = s.cloudLayout !== 2 && Number(s.cloudCapKB) === 50 ? PS_CLOUD_DEFAULT_CAP_KB : Number(s.cloudCapKB);
+		s.cloudLayout = 2;
 		s.cloudCapKB = (isFinite(capN) && capN >= 0) ? capN : PS_CLOUD_DEFAULT_CAP_KB;
 		
 		if (!Array.isArray(s.packages)) s.packages = [];
@@ -1018,10 +1021,12 @@ const PSStore = {
 			}
 			this.load();
 			const local = this.state;
-			const raw = this.lastLoginData && this.lastLoginData[this.cloudKey];
+			const raw = this.mainRaw();
 			const draft = !ready && this.readCloud(PSStorage.get(this.baseKey() + ":draft"));
-			const cached = typeof Player !== "undefined" && Player && Player.MemberNumber === num && Player.ExtensionSettings && Player.ExtensionSettings[this.cacheKey];
-			const incoming = PSPkgHash(raw);
+			const ext = typeof Player !== "undefined" && Player && Player.MemberNumber === num && Player.ExtensionSettings;
+			const cached = ext?.[this.cloudKey] ?? ext?.[this.cacheKey];
+			const incoming = this.cloudFingerprint();
+			this.lastMainContent = null;
 			const same = local.cloudBase === incoming;
 			const bioHash = this.bioHash();
 			const hasBio = local.scripts.some(s => s.cloudBio);
@@ -1036,7 +1041,7 @@ const PSStore = {
 			}
 			if (draft) this.state = draft;
 			else if (!retry && (ready || !(local.pendingCloud || local.pendingBio || local.awaitingCloud))) {
-				const remote = ready ? cloudState : cached && this.readCache(cached);
+				const remote = ready ? cloudState : cloudState || (cached && this.joinReceived(this.readCache(cached),Player.ExtensionSettings));
 				if (remote) {
 					const uncertain = local.pendingCloud || local.pendingBio || changedBio || (hasBio && !local.bioBase && !PSBioUnpack(Player.Description || "")) ||
 						(local.awaitingCloud && !same && (Number(remote.revision) || 0) <= (Number(local.revision) || 0));
@@ -1046,12 +1051,20 @@ const PSStore = {
 					}
 					if (ready && !uncertain && !same && local.revision && !this.localDamaged) this.snapshot("remote", local);
 					this.state = this.normalize(remote);
+					
+					if (ready && same && Number(local.revision)>Number(this.state.revision || 0)) {
+						this.state.revision=local.revision;
+						this.state.modifiedAt=local.modifiedAt;
+					}
 					this.state.syncedPackages = this.state.packages.map(p => p.pkgId);
 					this.state.cloudBase = incoming;
 					this.localDamaged = false;
 					this.recovered = false;
 					this.state.bioBase = bioHash;
 					this.mergeLocalOnly(local);
+					if (ready && !this.needsMigration && raw) {
+						this.lastMainContent=JSON.stringify({...this.cloudView([]),revision:0,modifiedAt:0});
+					}
 				}
 			}
 			if (userScripts && userScripts.length) {
@@ -1064,7 +1077,7 @@ const PSStore = {
 			}
 			
 			if (!draft && !retry && !this.state.pendingCloud && !this.state.pendingBio) this.mergeBio(num);
-			if (ready && cloudState && !retry && typeof raw === "string" && /^(u|c|d3):/.test(raw) && (cached || this.conflict) && !(userScripts && userScripts.length)
+			if (ready && cloudState && !retry && typeof raw === "string" && /^(u|c|d3):/.test(raw) && (!this.needsMigration || this.conflict) && !(userScripts && userScripts.length)
 				&& this.state.syncedPackages.length === this.state.packages.length) {
 				this.writeLocal(this.baseKey());
 				this.refreshCloudInfo();
@@ -1121,16 +1134,74 @@ const PSStore = {
 	},
 
 	
+	mainRaw(login=this.lastLoginData) {
+		const ext=login?.ExtensionSettings;
+		return ext && Object.hasOwn(ext,this.cloudKey) ? ext[this.cloudKey] : login?.[this.cloudKey];
+	},
+
+	readAccount(login) {
+		const ext=login.ExtensionSettings || {};
+		const current=Object.hasOwn(ext,this.cloudKey);
+		const raw=this.mainRaw(login);
+		const main=this.readCloud(raw && typeof raw==="object" ? JSON.stringify(raw) : raw);
+		const joined=this.joinReceived(main,ext);
+		const blank=raw===undefined && ext[this.receivedKey]==null && !ext[this.cacheKey];
+		this.needsMigration=!!joined && (!current || typeof raw!=="string" || !!main.packages.length || this.decode(raw)?.cloudLayout!==2);
+		
+		const fallback=!main && !blank && this.readCache(ext[this.cacheKey]);
+		return {ready:blank || !!joined, state:joined || main || (fallback && (this.joinReceived(fallback,ext) || fallback)) || null};
+	},
+
+	
+	stageCloudBackup() {
+		if (!this.state || typeof Player==="undefined" || Player.MemberNumber!==this.accountNum) return false;
+		const backup=this.readCache(Player.ExtensionSettings?.[this.cacheKey]);
+		if (!backup || backup.partition || backup.packages.length) return false;
+		const st=this.state, keep=st.scripts.filter(s=>s.pkgId || s.cloudBio || PSScriptHidden(s));
+		const folders=st.folders.filter(f=>f.kind==="hidden");
+		if (backup.scripts.length+keep.length>PS_MAX_SCRIPTS || backup.folders.length+folders.length>PS_MAX_FOLDERS ||
+			backup.scripts.some(s=>s.pkgId || keep.some(k=>k.id===s.id)) || backup.folders.some(f=>folders.some(k=>k.id===f.id))) return false;
+		return this.snapshot("cloudBackup",{...backup,scripts:backup.scripts.concat(keep),folders:backup.folders.concat(folders),
+			packages:st.packages,itemResume:st.itemResume,itemMarks:st.itemMarks,itemFolderVars:st.itemFolderVars});
+	},
+
+	cloudFingerprint() {
+		const main=this.mainRaw(), part=this.lastLoginData?.ExtensionSettings?.[this.receivedKey];
+		return part ? PSPkgHash(main)+"."+PSPkgHash(part) : PSPkgHash(main);
+	},
+
+	
+	joinReceived(main,ext) {
+		const raw=ext?.[this.receivedKey];
+		if (!main || raw == null) return main;
+		const part=this.readCloud(raw);
+		if (!part || part.partition!=="received" || part.scripts.some(s=>!s.pkgId || !part.packages.some(p=>p.pkgId===s.pkgId && p.scripts.includes(s.id))) ||
+			part.folders.some(f=>f.kind!=="hidden") ||
+			part.packages.some(p=>!p.scripts.length || !part.folders.some(f=>f.id===p.folderId) ||
+				p.scripts.some(id=>!part.scripts.some(s=>s.id===id && s.pkgId===p.pkgId && s.folderId===p.folderId)))) return null;
+		const scripts=main.scripts.filter(s=>!s.pkgId), folders=main.folders.filter(f=>f.kind!=="hidden");
+		if (scripts.length+part.scripts.length>PS_MAX_SCRIPTS || folders.length+part.folders.length>PS_MAX_FOLDERS || scripts.some(s=>part.scripts.some(t=>t.id===s.id)) ||
+			folders.some(f=>part.folders.some(g=>g.id===f.id))) return null;
+		return {...main,scripts:scripts.concat(part.scripts),folders:folders.concat(part.folders),
+			packages:part.packages,itemMarks:part.itemMarks,itemResume:part.itemResume,itemFolderVars:part.itemFolderVars};
+	},
+
 	cloudBudget() {
-		const snap = this.lastAccountSnapshot;
-		let used = snap ? Math.max(0, snap.total - (snap.self || 0)) : 0;
-		const ext = typeof Player !== "undefined" && Player && Player.ExtensionSettings;
-		if (ext && typeof ext === "object") {
-			const rest = { ...ext };
-			delete rest[this.cacheKey];
-			used = Math.max(0, used - (snap && snap.keys && snap.keys.ExtensionSettings || 0)) + PSUTF8Bytes(JSON.stringify(rest));
-		}
-		return Math.max(0, Math.min(this.cloudCapKB() * 1024 || Infinity, PSCloudLimit() - used - 256));
+		return Math.max(0,Math.min(this.cloudCapKB()*1024 || Infinity,PSCloudLimit()-256));
+	},
+
+	
+	accountBytes(ext=typeof Player!=="undefined" && Player?.ExtensionSettings,main=ext?.[this.cloudKey]) {
+		const snap=this.lastAccountSnapshot;
+		
+		const other=Math.max(0,(snap?.total || 0)-(snap?.keys?.ExtensionSettings || 0));
+		const current=main===undefined ? ext : {...ext,[this.cloudKey]:main};
+		return other+(current?PSUTF8Bytes(JSON.stringify(current)):0);
+	},
+
+	packetFits(key,value) {
+		const wire="42"+JSON.stringify(["AccountUpdate",{[key]:value}]);
+		return PSUTF8Bytes(wire)<=PSCloudLimit() && (value==null || PSUTF8Bytes(value)<=this.cloudBudget());
 	},
 
 	
@@ -1140,7 +1211,7 @@ const PSStore = {
 		const dirs = new Set(packages.map(p => p.folderId));
 		const scripts = new Set(packages.flatMap(p => p.scripts));
 		const view = {
-			v: 1, revision: st.revision, modifiedAt: st.modifiedAt, ui: st.ui, cloudCapKB: st.cloudCapKB, settings: st.settings, vars: st.vars,
+			v: 1, cloudLayout:2, revision: st.revision, modifiedAt: st.modifiedAt, ui: st.ui, cloudCapKB: st.cloudCapKB, settings: st.settings, vars: st.vars,
 			scripts: st.scripts.filter(s => s.pkgId ? ids.has(s.pkgId) && scripts.has(s.id) : !s.cloudBio && !PSScriptHidden(s)),
 			folders: st.folders.filter(f => f.kind !== "hidden" || dirs.has(f.id)),
 		};
@@ -1155,8 +1226,7 @@ const PSStore = {
 
 	planCloud() {
 		const limit = this.cloudBudget();
-		const attempt = packages => {
-			const view = this.cloudView(packages);
+		const attempt = (view,key) => {
 			let payload = this.encodeCloud(view);
 			let size = PSUTF8Bytes(payload);
 			
@@ -1169,23 +1239,38 @@ const PSStore = {
 				const compact = "c:" + LZString.compressToBase64(PSArchiveJSON(view));
 				if (compact.length < size) { payload = compact; size = compact.length; }
 			}
-			return { view, payload, fits: size <= limit };
+			return {view,payload,fits:this.packetFits(key,payload)};
 		};
-		const st = this.state;
-		const packs = this.lastAccountSnapshot && Number.isFinite(this.lastAccountSnapshot.total)
-			? (st.packages || []).filter(p => p.folderId && st.folders.some(f => f.id === p.folderId && f.kind === "hidden")
-				&& p.scripts.length && p.scripts.every(id => st.scripts.some(s => s.id === id && s.pkgId === p.pkgId && s.folderId === p.folderId))) : [];
-		const all = attempt(packs);
-		if (all.fits || !packs.length) return all;
-		let best = attempt([]);
-		if (!best.fits) return best;
-		const prior = new Set(st.syncedPackages || []);
-		packs.sort((a,b) => Number(prior.has(b.pkgId)) - Number(prior.has(a.pkgId)) || b.installedAt - a.installedAt);
-		for (const p of packs) {
-			const next = attempt([...(best.view.packages || []), p]);
-			if (next.fits) best = next;
+		const st=this.state, ext=typeof Player!=="undefined" && Player?.ExtensionSettings;
+		const view=this.cloudView([]);
+		const content=JSON.stringify({...view,revision:0,modifiedAt:0});
+		const old=ext?.[this.cloudKey];
+		const main=old && this.lastMainContent===content ? {view,payload:old,fits:this.packetFits("ExtensionSettings."+this.cloudKey,old)} : attempt(view,"ExtensionSettings."+this.cloudKey);
+		main.content=content;
+		const used=main.fits && this.accountBytes(ext,main.payload)<=PS_ACCOUNT_LIMIT ? main.payload : old;
+		const packs=(st.packages || []).filter(p=>p.folderId && st.folders.some(f=>f.id===p.folderId && f.kind==="hidden")
+			&& p.scripts.length && p.scripts.every(id=>st.scripts.some(s=>s.id===id && s.pkgId===p.pkgId && s.folderId===p.folderId)));
+		if (!ext || (!packs.length && ext[this.receivedKey]==null)) return main;
+		const baseBytes=this.accountBytes({...ext,[this.receivedKey]:""},used)-2;
+		const received=selected=>{
+			const {scripts,folders,itemMarks,itemResume,itemFolderVars}=this.cloudView(selected);
+			const part=attempt({v:1,partition:"received",scripts:scripts.filter(s=>s.pkgId),folders:folders.filter(f=>f.kind==="hidden"),
+				packages:selected,itemMarks,itemResume,itemFolderVars},"ExtensionSettings."+this.receivedKey);
+			part.fits=part.fits && baseBytes+PSUTF8Bytes(JSON.stringify(part.payload))<=PS_ACCOUNT_LIMIT;
+			return part;
+		};
+		let best=received(packs);
+		if (!best.fits && packs.length) {
+			best=received([]);
+			const prior=new Set(st.syncedPackages || []);
+			packs.sort((a,b)=>Number(prior.has(b.pkgId))-Number(prior.has(a.pkgId)) || b.installedAt-a.installedAt);
+			for(const p of packs) {
+				const next=received([...best.view.packages,p]);
+				if(next.fits) best=next;
+			}
 		}
-		return best;
+		main.received=best;
+		return main;
 	},
 
 	encodeLocal(data) {
@@ -1227,14 +1312,12 @@ const PSStore = {
 		st.modifiedAt = PSNow();
 		if (!this.cloudReady) return this.writeLocal(key + ":draft");
 		const plan = this.planCloud();
-		const accepted = this.saveCloud(plan.payload, plan.view);
+		const accepted = this.saveCloud(plan);
 		if (accepted) {
-			this.packageQueued = true;
 			st.awaitingCloud = true;
-			st.syncedPackages = (plan.view.packages || []).map(p => p.pkgId);
 		}
-		st.pendingCloud = !accepted;
-		st.cloudBase = PSPkgHash(this.lastLoginData && this.lastLoginData[this.cloudKey]);
+		st.pendingCloud = !accepted || !!plan.receivedFailed;
+		st.cloudBase = this.cloudFingerprint();
 		const savedBio = this.saveBio(accepted);
 		st.pendingBio = !savedBio && st.scripts.some(s => s.cloudBio && !s.pkgId);
 		st.bioBase = this.bioHash();
@@ -1244,58 +1327,60 @@ const PSStore = {
 	},
 
 	
-
- 
-	saveCloud(payload, cloudState) {
-		if (!this.canSync()) return false;
-		try {
-			if (typeof ServerAccountUpdate === "undefined" || !ServerAccountUpdate ||
-				typeof ServerAccountUpdate.QueueData !== "function") return false;
-			if (typeof payload !== "string") return false;
-			const capKB = this.cloudCapKB();
-			if (capKB > 0 && PSUTF8Bytes(payload) > capKB * 1024) { this.warnCloudSize(payload, capKB); return false; }
-			if (typeof Player === "undefined" || !Player || typeof Player.CharacterID !== "string" || Player.CharacterID === "") return false;
-			const budget = this.cloudBudget();
-			if (PSUTF8Bytes(payload) > budget) { this.warnCloudSize(payload, Math.floor(budget / 1024)); return false; }
-			const obj = {};
-			obj[this.cloudKey] = payload;
-			
-			const ext = Player.ExtensionSettings;
-			if (ext && typeof ext === "object") {
-				const size = PSUTF8Bytes(payload);
-				const remaining = budget - size;
-				let copy = size <= remaining ? payload : null;
-				if (!copy && remaining > 0 && cloudState && typeof LZString !== "undefined" && LZString && typeof LZString.compressToBase64 === "function") {
-					try {
-						const packed = this.packCache(cloudState);
-						if (packed.length <= remaining) copy = packed;
-					} catch (e) {   }
-				}
-				if (copy !== null || ext[this.cacheKey] != null) {
-					obj["ExtensionSettings." + this.cacheKey] = copy;
-					
-				}
-			}
-			ServerAccountUpdate.QueueData(obj);
-			if (ext && ("ExtensionSettings." + this.cacheKey) in obj) ext[this.cacheKey] = obj["ExtensionSettings." + this.cacheKey];
-			
+	saveCloud(plan) {
+		if (!this.canSync() || !Player.CharacterID) return false;
+		const ext=Player.ExtensionSettings ||= {}, part=plan.received, payload=plan.payload;
+		const previous=ext[this.cloudKey];
+		const login=this.lastLoginData || (this.lastLoginData={});
+		const sync=(key,value)=>{
+			const path="ExtensionSettings."+key;
+			if (ext[key]===value) return true;
+			const total=this.accountBytes({...ext,[key]:value});
+			if (!this.packetFits(path,value) || total>PS_ACCOUNT_LIMIT) return false;
 			try {
-				if (!this.lastLoginData || typeof this.lastLoginData !== "object") this.lastLoginData = {};
-				this.lastLoginData[this.cloudKey] = payload;
-				if (ext) this.lastLoginData.ExtensionSettings = ext;
-				const b = PSUTF8Bytes(payload);
-				if (this.lastAccountSnapshot && this.lastAccountSnapshot.keys && typeof this.lastAccountSnapshot.keys === "object") {
-					this.lastAccountSnapshot.keys[this.cloudKey] = b;
-					if (ext) this.lastAccountSnapshot.keys.ExtensionSettings = PSUTF8Bytes(JSON.stringify(ext));
-					this.lastAccountSnapshot.self = b;
-					let total = 0;
-					for (const k of Object.keys(this.lastAccountSnapshot.keys)) total += Number(this.lastAccountSnapshot.keys[k]) || 0;
-					this.lastAccountSnapshot.total = total;
+				if (typeof ServerSend==="function" && typeof ServerSocket!=="undefined" && ServerSocket?.connected) ServerSend("AccountUpdate",{[path]:value});
+				else if (typeof ServerSocket==="undefined" && typeof ServerAccountUpdate!=="undefined" && typeof ServerAccountUpdate?.QueueData==="function") ServerAccountUpdate.QueueData({[path]:value},true);
+				else return false;
+				ext[key]=value; login.ExtensionSettings=ext;
+				const snap=this.lastAccountSnapshot;
+				if (snap) {
+					snap.keys ||= {};
+					if (ext) snap.keys.ExtensionSettings=PSUTF8Bytes(JSON.stringify(ext));
+					if (ext[this.cloudKey]!=null) snap.self=PSUTF8Bytes(JSON.stringify(ext[this.cloudKey]));
+					snap.total=total;
 				}
-			} catch (e) {   }
-			this.refreshCloudInfo();
+				return true;
+			} catch(e) { PSErr("CloudSync",e); return false; }
+		};
+		const sendReceived=()=>{
+			if (!part) return true;
+			if (!part.fits || !sync(this.receivedKey,part.payload)) {
+				plan.receivedFailed=true;
+				if (!part.fits) this.warnCloudSize(part.payload,Math.floor(this.cloudBudget()/1024));
+				return false;
+			}
+			this.packageQueued=true;
+			this.state.syncedPackages=part.view.packages.map(p=>p.pkgId);
 			return true;
-		} catch (e) {   return false; }
+		};
+		
+		const migrating=this.needsMigration && !!this.mainRaw(login);
+		if (migrating && !sendReceived()) return false;
+		const accepted=plan.fits && sync(this.cloudKey,payload);
+		if (!migrating && (accepted || previous)) sendReceived();
+		if (!accepted) {
+			if (!plan.fits || this.accountBytes(ext,payload)>PS_ACCOUNT_LIMIT) this.warnCloudSize(payload,Math.floor(this.cloudBudget()/1024),plan.fits);
+			return false;
+		}
+		this.needsMigration=false;
+		this.lastMainContent=plan.content;
+		
+		if (previous!==payload) {
+			if (previous && this.readCloud(previous)) sync(this.cacheKey,previous);
+			else if (migrating) sync(this.cacheKey,payload);
+		}
+		this.refreshCloudInfo();
+		return true;
 	},
 
 	 
@@ -1417,11 +1502,11 @@ const PSStore = {
 	},
 
 	 
-	warnCloudSize(payload, capKB) {
+	warnCloudSize(payload, capKB, accountFull=false) {
 		const now = PSNow();
 		if (this.lastCloudWarnAt && now - this.lastCloudWarnAt < 30000) return;
 		this.lastCloudWarnAt = now;
-		try { PSUIWarnWinOpen(PST("warnCloudTitle"), PST("cloudTooBig", PSByteToKB(PSUTF8Bytes(payload)), capKB)); } catch (e) {   }
+		try { PSUIWarnWinOpen(PST("warnCloudTitle"), accountFull ? PSIO("账号数据预计将超过 4 MiB 保护线，本次主存档仅保留在本机。","Estimated account size exceeds 4 MiB. Main save kept locally.") : PST("cloudTooBig", (PSUTF8Bytes(payload)/1024).toFixed(1), capKB)); } catch (e) {   }
 	},
 
 	 
@@ -1542,7 +1627,7 @@ function PSByteToKB(nByte) {
 function PSCloudSelfBytes() {
 	try {
 		if (!PSStore.state) return 0;
-		const normalScripts = PSStore.state.scripts.filter((s) => !s.cloudBio);
+		const normalScripts = PSStore.state.scripts.filter((s) => !s.cloudBio && !s.pkgId);
 		const payload = PSStore.encodeCloud({ v: 1, scripts: normalScripts, ui: PSStore.state.ui, cloudCapKB: PSStore.state.cloudCapKB });
 		return PSUTF8Bytes(payload);
 	} catch (e) { return 0; }
@@ -1554,7 +1639,8 @@ function PSCloudLimit() {
 		if (typeof ServerSocket !== "undefined" && ServerSocket && ServerSocket.io) {
 			const eng = ServerSocket.io.engine;
 			if (eng) {
-				const raw = eng._maxPayload
+				
+				const raw = eng._maxPayload ?? eng.maxPayload ?? (Number.isInteger(eng.L) && eng.L>=1024 ? eng.L : undefined)
 					?? (eng.opts && eng.opts.maxPayload)
 					?? (eng.transport && eng.transport.opts && eng.transport.opts.maxPayload);
 				const n = Number(raw);
@@ -1562,11 +1648,14 @@ function PSCloudLimit() {
 			}
 		}
 	} catch (e) {   }
-	return PS_CLOUD_TOTAL_LIMIT;
+	return PS_CLOUD_PACKET_LIMIT;
 }
 
  
 const PS_MOD_ACCOUNT_INFO = [
+	{top:"ExtensionSettings",key:"PlayScriptData",zh:"PlayScript 自有主存档",en:"PlayScript main archive"},
+	{top:"ExtensionSettings",key:"PlayScriptReceived",zh:"PlayScript 接收的道具剧本",en:"PlayScript received packages"},
+	{top:"ExtensionSettings",key:"PlayScriptCache",zh:"PlayScript 上一版主存档",en:"PlayScript main copy"},
 	{ top: "ExtensionSettings", key: "FBCWardrobe", zh: "WCE / BC-AEE 服装代码存储（扩展衣柜）", en: "WCE / BC-AEE wardrobe storage (outfit codes)" },
 	{ top: "ExtensionSettings", key: "WCEOverrides", zh: "WCE 分层覆盖设置", en: "WCE layering overrides" },
 	{ top: "ExtensionSettings", key: "FBC", zh: "WCE FBC 设置", en: "WCE FBC settings" },
@@ -1707,7 +1796,9 @@ function PSCloudInfo() {
 		} catch (e) { snap = null; }
 	}
 	if (!snap) snap = { total: null, self: null, keys: null };
-	const limit = PSCloudLimit();
+	const limit = PS_ACCOUNT_LIMIT;
+	const ext=typeof Player!=="undefined" && Player?.ExtensionSettings;
+	const bytes=k=>ext?.[k] ? PSUTF8Bytes(ext[k]) : 0;
 	let extensionChars = 0, extensionBytes = 0;
 	try {
 		const es = (typeof Player !== "undefined" && Player && typeof Player.ExtensionSettings === "object" && Player.ExtensionSettings) ? Player.ExtensionSettings : {};
@@ -1715,11 +1806,14 @@ function PSCloudInfo() {
 		extensionChars = json.length;
 		extensionBytes = PSUTF8Bytes(json);
 	} catch (e) {   }
+	const used=snap.total==null?null:Math.max(0,snap.total-(snap.keys?.ExtensionSettings || 0)+(ext?extensionBytes:(snap.keys?.ExtensionSettings || 0)));
 	return {
 		limit,
-		used: snap.total,
-		available: (snap.total == null) ? null : Math.max(0, limit - snap.total),
-		self: (snap.self != null) ? snap.self : PSCloudSelfBytes(),
+		packetLimit:PSCloudLimit(), keyBudget:PSStore.cloudBudget(),
+		received:bytes(PSStore.receivedKey), cache:bytes(PSStore.cacheKey),
+		used,
+		available: used==null ? null : Math.max(0,limit-used),
+		self: ext?.[PSStore.cloudKey]!=null ? bytes(PSStore.cloudKey) : (snap.self != null ? snap.self : PSCloudSelfBytes()),
 		capKB: PSStore.cloudCapKB(),
 		keys: snap.keys,
 		extensionChars,
@@ -1749,9 +1843,9 @@ function PSCloudBioUsage() {
 function PSCloudScriptIds() {
 	const out = new Set();
 	try {
-		const raw = PSStore.lastLoginData && PSStore.lastLoginData[PSStore.cloudKey];
+		const raw = PSStore.mainRaw();
 		if (typeof raw === "string" && raw) {
-			const state = PSStore.normalize(PSStore.decode(raw));
+			const state = PSStore.joinReceived(PSStore.readCloud(raw),PSStore.lastLoginData.ExtensionSettings);
 			if (state && Array.isArray(state.scripts)) for (const s of state.scripts) if (s && s.id) out.add(s.id);
 		}
 	} catch (e) {   }
@@ -3125,7 +3219,7 @@ function PSCommitImport(plan) {
 	
 	if (key) {
 		PSIOCheck(PSStore.snapshot("import"),"导入前快照写入失败，已取消","Could not save the pre-import snapshot");
-		const local={...next,pendingCloud:true,cloudBase:PSPkgHash(PSStore.lastLoginData?.[PSStore.cloudKey])};
+		const local={...next,pendingCloud:true,cloudBase:PSStore.cloudFingerprint()};
 		delete local.bindings;
 		const raw=PSStore.encodeLocal(local);
 		PSIOCheck(PSStore.readCloud(raw) && PSStorage.set(PSStore.cloudReady?key:key+":draft",raw),
@@ -8854,9 +8948,7 @@ function PSReceivedInteraction(data) {
 				Number.isInteger(Player.MemberNumber) && Player.MemberNumber > 0) {
 				if (!C || typeof C !== "object" || C.MemberNumber !== Player.MemberNumber ||
 					!C.ID || !C.Name || !C.AccountName) return;
-				const raw = C[PSStore.cloudKey];
-				const cloudState = typeof raw === "string" ? PSStore.readCloud(raw) : null;
-				const ready = raw === undefined || !!cloudState;
+				const {state:cloudState,ready}=PSStore.readAccount(C);
 				const wasBound = PSStore.accountNum === Player.MemberNumber && PSStore.cloudReady;
 				if (!ready) PSStore.cloudReady = false;
 				PSStore.ensureAccount(Player.MemberNumber, cloudState, ready);
@@ -9731,9 +9823,9 @@ trigValueAny: "（空=任意）",
 		warnQuotaTitle: "保存失败",
 		warnCloudTitle: "云端空间不足",
 		saveQuota: "数据保存失败：浏览器存储空间已满（localStorage 配额），剧本只存在内存、刷新/重登会丢失！请清理其它插件的大数据（如 LSCG 备份），控制台 PlayScript.StorageInfo() 可查占用、PlayScript.CleanLSCGBackups() 可清 LSCG 备份",
-		cloudTooBig: "剧本数据较大（约 {0}KB 压缩后，上限 {1}KB）未上传云端：只保存在本机，换电脑需用「导出/导入」迁移",
+		cloudTooBig: "剧本数据较大（约 {0} KiB 压缩后，上限 {1} KiB）未上传云端：只保存在本机，换电脑需用「导出/导入」迁移",
 		bioTooBig: "BIO 备份放不下（玩家描述上限 10000 字符）：勾选的剧本太多，请减少勾选「在线备份存储」的剧本",
-		cloudCapLabel: "在线备份上限（KB，0=不限）",
+		cloudCapLabel: "每分区上限（KiB，0=自动）",
 		cloudCheckBtn: "在线存储空间",
 recvBtn: "接收设置",
 recvTitle: "剧本包接收设置",
@@ -9762,9 +9854,9 @@ askAccept: "接收",
 askPassive: "被动（对方演）",
 askReject: "拒绝（终止演出）",
 		cloudWinTitle: "在线存储空间",
-		cloudAccountUsed: "账号数据总量",
-		cloudAccountAvailable: "账号可用空间",
-		cloudSelfUsed: "本插件占用",
+		cloudAccountUsed: "账号估算 / 保护线",
+		cloudAccountAvailable: "保护线内剩余",
+		cloudSelfUsed: "自有主存档",
 		cloudSelfCap: "上限 {0}K",
 		cloudExtension: "ExtensionSettings",
 		cloudBioUsed: "BIO存储显示",
@@ -9794,7 +9886,7 @@ askReject: "拒绝（终止演出）",
 		cloudAccountPartial: "账号快照缺失：重连或下次登录前加载本插件后补全",
 		cloudInfo: "在线存储：账号数据共 {0}K / 上限 {5}K，可用 {1}K；本插件占用 {2}K（上限 {3}K）；ExtensionSettings {4}K",
 		cloudInfoNone: "在线存储：暂未收到登录账号数据（登录后重试）；本插件上限 {0}K",
-		cloudInfoPartial: "在线存储：账号数据总量会在进行一次重连后补全，或请在下次登录前加载本插件即可登录后补全；本插件占用 {0}K（上限 {1}K）；ExtensionSettings {2}K；服务器上限 {3}K",
+		cloudInfoPartial: "在线存储：账号数据总量会在进行一次重连后补全，或请在下次登录前加载本插件即可登录后补全；本插件占用 {0}K（上限 {1}K）；ExtensionSettings {2}K；账号保护线 {3}K",
 		cloudBioLabel: "在线备份存储（编码存 BIO，不进默认在线存储）",
 		cloudBioHint: "勾选后该剧本会以编码形式存进玩家描述（BIO，上限 10000 字符），不再占用默认在线存储空间；和存进在线存储空间里的剧本一样不会因为换设备登录而丢失。取消勾选时，剧本确认存进在线存储空间后才会从 BIO 里删掉",
 		bioUncheckHold: "云端未确认（未登录或超上限）：刚取消勾选的剧本暂留在 BIO，确认存进在线存储空间后会自动移出",
@@ -10396,7 +10488,7 @@ trigValueAny: "(empty = any)",
 		saveQuota: "Save failed: browser storage quota exceeded — scripts exist only in memory and will be lost on reload! Clean up large data from other plugins (e.g. LSCG backups); console: PlayScript.StorageInfo() shows usage, PlayScript.CleanLSCGBackups() removes LSCG backups",
 		cloudTooBig: "Script data is large (~{0}KB compressed, cap {1}KB) and was not uploaded to the account: stored locally only — use Export/Import to move it",
 		bioTooBig: "BIO backup doesn't fit (profile description limit 10000 chars): too many scripts with \"online backup\" checked — uncheck some",
-		cloudCapLabel: "Online backup cap (KB, 0=unlimited)",
+		cloudCapLabel: "Per key (KiB, 0=auto)",
 		cloudCheckBtn: "Online storage",
 recvBtn: "Receiving",
 recvTitle: "Script package receiving",
@@ -10425,9 +10517,9 @@ askAccept: "Accept",
 askPassive: "Passive (sender performs)",
 askReject: "Reject (stop the show)",
 		cloudWinTitle: "Online storage",
-		cloudAccountUsed: "Account data total",
-		cloudAccountAvailable: "Account available",
-		cloudSelfUsed: "This plugin",
+		cloudAccountUsed: "Account / safety cap",
+		cloudAccountAvailable: "Below safety cap",
+		cloudSelfUsed: "Own scripts",
 		cloudSelfCap: "cap {0}K",
 		cloudExtension: "ExtensionSettings",
 		cloudBioUsed: "BIO storage display",
@@ -10457,7 +10549,7 @@ askReject: "Reject (stop the show)",
 		cloudAccountPartial: "Account snapshot missing: reconnect or load this plugin before your next login",
 		cloudInfo: "Online storage: account data {0}K / {5}K limit, {1}K available; this plugin uses {2}K (cap {3}K); ExtensionSettings {4}K",
 		cloudInfoNone: "Online storage: no account data received yet (try after login); this plugin's cap is {0}K",
-		cloudInfoPartial: "Online storage: account total will be filled in after a reconnect, or load this plugin before your next login so it can be captured after login; this plugin uses {0}K (cap {1}K); ExtensionSettings {2}K; server limit {3}K",
+		cloudInfoPartial: "Online storage: account total will be filled in after a reconnect, or load this plugin before your next login so it can be captured after login; this plugin uses {0}K (cap {1}K); ExtensionSettings {2}K; account safety cap {3}K",
 		cloudBioLabel: "Online backup (encoded into BIO, not in default online storage)",
 		cloudBioHint: "When checked, this script is stored encoded in your profile description (BIO, 10000 char limit) instead of the default online storage; like scripts in the online storage, it won't be lost when logging in on another device. When unchecked, it is removed from the BIO only after it is confirmed saved to the online storage",
 		bioUncheckHold: "Cloud not confirmed (not logged in or over the cap): the just-unchecked scripts stay in the BIO and will be removed automatically once confirmed in the online storage",
@@ -17552,7 +17644,15 @@ function PSCloudDetailRestore(e, value) {
 	try {
 		if (!PSStore.lastLoginData || typeof PSStore.lastLoginData !== "object") PSStore.lastLoginData = {};
 		const top = e.top, sub = e.sub;
-		if (top === PSStore.cloudKey && !sub) {
+		
+		if (top===PSStore.cloudKey && !sub) return PSCloudDetailRestore({top:"ExtensionSettings",sub:PSStore.cloudKey},value);
+		if (top==="ExtensionSettings" && [PSStore.cloudKey,PSStore.cacheKey,PSStore.receivedKey].includes(sub)) {
+			if (!PSStore.packetFits(sub?top+"."+sub:top,value) || PSStore.accountBytes(sub?{...Player.ExtensionSettings,[sub]:value}:Player.ExtensionSettings,sub?undefined:value)>PS_ACCOUNT_LIMIT) return false;
+			if (sub===PSStore.receivedKey && !PSStore.joinReceived(PSStore.normalize(PSStore.emptyState()),{[sub]:value})) return false;
+			if (sub===PSStore.cacheKey && !PSStore.readCache(value)) return false;
+			PSStore.lastMainContent=null;
+		}
+		if (top==="ExtensionSettings" && sub===PSStore.cloudKey) {
 			if (!PSStore.readCloud(value) || !PSStore.snapshot("import")) return false;
 		}
 		if (sub) {
@@ -17577,7 +17677,7 @@ function PSCloudDetailRestore(e, value) {
 			if (typeof ServerAccountUpdate !== "undefined" && ServerAccountUpdate && typeof ServerAccountUpdate.QueueData === "function") {
 				if (top === "ExtensionSettings" && sub) {
 					if (typeof ServerPlayerExtensionSettingsSync === "function") ServerPlayerExtensionSettingsSync(sub);
-					else ServerAccountUpdate.QueueData({ ExtensionSettings: Player.ExtensionSettings });
+					else ServerAccountUpdate.QueueData({ ["ExtensionSettings."+sub]: value },true);
 				} else if (top === "Description") {
 					
 					ServerAccountUpdate.QueueData({ Description: value });
@@ -17602,7 +17702,7 @@ function PSCloudDetailImport(key) {
 		const backup = PSCloudDetailParseBackup(text);
 		if (!backup) { PSToast(PST("cloudImportInvalid")); return; }
 		const raw = PSCloudDetailEncode(backup.value, backup.encoding);
-		PSCloudDetailRestore(e, raw);
+		if (!PSCloudDetailRestore(e, raw)) PSToast(PST("cloudImportInvalid"));
 	});
 }
 
@@ -17612,7 +17712,7 @@ function PSUICloudDetailWinRender() {
 	box.innerHTML = "";
 	if (PSUI.cloudDetailTitleEl) PSUI.cloudDetailTitleEl.textContent = PST("cloudDetailTitle");
 	const loggedIn = typeof Player !== "undefined" && Player && typeof Player.CharacterID === "string" && Player.CharacterID !== "";
-	const kb = (n) => (isFinite(Number(n)) ? (PSByteToKB(Number(n)) + "K") : "—");
+	const kb = (n) => (isFinite(Number(n)) ? ((Number(n)/1024).toFixed(1) + " KiB") : "—");
 	const row = (label, value, dim) => {
 		const r = PSEl("div", { display: "flex", gap: "10px", padding: "7px 0", borderBottom: "1px solid " + PS_BORDER, fontSize: "13px" });
 		const l = PSEl("div", { width: "200px", minWidth: "200px", color: PS_TEXT_DIM, wordBreak: "break-all" });
@@ -17648,7 +17748,7 @@ function PSUILocalVersions(box) {
 	const en = PSUI.lang === "en";
 	const t = (zh, eng) => en ? eng : zh;
 	const label = {
-		auto:t("自动保存","Auto"), manual:t("手动保存","Manual"), conflict:t("冲突副本","Conflict"),
+		cloudBackup:t("云端主档备份","Cloud backup"), auto:t("自动保存","Auto"), manual:t("手动保存","Manual"), conflict:t("冲突副本","Conflict"),
 		remote:t("账号更新前","Before sync"), delete:t("删除前","Before delete"), clear:t("清空前","Before clear"),
 		import:t("导入前","Before import"), restore:t("恢复前","Before restore"), file:t("从文件载入","From file")
 	};
@@ -17671,6 +17771,13 @@ function PSUILocalVersions(box) {
 		if (account !== st.accountNum || !st.snapshot("manual")) return fail();
 		PSUICloudWinRender();
 	}));
+	if (typeof Player!=="undefined" && Player?.ExtensionSettings?.[st.cacheKey]) {
+		tools.appendChild(PSSmallBtn(t("载入云端备份","Load cloud backup"),()=>{
+			if (account!==st.accountNum || !st.stageCloudBackup()) return fail();
+			PSUICloudWinRender();
+			PSToast(t("备份已加入本机历史，当前存档未更改。","Added backup to local history. Current save unchanged."));
+		}));
+	}
 	tools.appendChild(PSSmallBtn(t("载入快照文件","Load snapshot"),()=>PSUIPickTextFile(text=>{
 		try {
 			const doc = JSON.parse(text);
@@ -17727,7 +17834,7 @@ function PSUICloudWinRender() {
 	const info = PSCloudInfo();
 	const bio = PSCloudBioUsage();
 	const loggedIn = typeof Player !== "undefined" && Player && typeof Player.CharacterID === "string" && Player.CharacterID !== "";
-	const kb = (n) => (isFinite(Number(n)) ? (PSByteToKB(Number(n)) + "K") : "—");
+	const kb = (n) => (isFinite(Number(n)) ? ((Number(n)/1024).toFixed(1) + " KiB") : "—");
 	const row = (label, value, dim) => {
 		const r = PSEl("div", { display: "flex", gap: "10px", padding: "7px 0", borderBottom: "1px solid " + PS_BORDER, fontSize: "13px" });
 		const l = PSEl("div", { width: "150px", minWidth: "150px", color: PS_TEXT_DIM });
@@ -17742,7 +17849,11 @@ function PSUICloudWinRender() {
 		info.used == null ? (loggedIn ? PST("cloudAccountPartial") : PST("cloudAccountMissing"))
 		: (kb(info.used) + " / " + kb(info.limit)));
 	if (info.available != null) row(PST("cloudAccountAvailable"), kb(info.available));
-	row(PST("cloudSelfUsed"), kb(info.self) + (info.capKB ? "（" + PST("cloudSelfCap", info.capKB) + "）" : ""));
+	row(PSIO("单条消息上限","Message limit"),info.packetLimit+" B");
+	row(PSIO("分区有效上限","Per key budget"),kb(info.keyBudget));
+	row(PST("cloudSelfUsed"),kb(info.self));
+	row(PSIO("接收的道具剧本","Received scripts"),kb(info.received));
+	row(PSIO("主存档备份","Main backup"),kb(info.cache));
 	row(PST("cloudExtension"), kb(info.extensionBytes) + "（" + info.extensionChars + " 字符）");
 	row(PST("cloudBioUsed"), bio.used == null ? "—" : PST("cloudBioUsage", bio.used, bio.total, bio.pluginUsed == null ? "—" : bio.pluginUsed));
 
