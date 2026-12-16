@@ -14,7 +14,7 @@ const PSErr = (...a) => console.error("[PlayScript]", ...a);
  
 const PS_SAVE_DEBOUNCE_MS = 400;
  
-const PS_VERSION = "1.14.325.1.168";   
+const PS_VERSION = "1.14.325.1.170";   
  
 let PSLastOutfitBlocked = [];
  
@@ -2687,10 +2687,8 @@ function PSMatchText(text, sc) {
 
  
 function PSTriggerTargetOf(text, sc, match) {
-	const a = String(text);
-	const left = a.slice(0, match.start);
-	const right = a.slice(match.end);
-	const joined = left + " " + right;
+	const full=PSTriggerTargetAttempt(text,sc,match);
+	if (!full) return null;
 	
 	const members = [];
 	const push = (arr) => {
@@ -2703,12 +2701,6 @@ function PSTriggerTargetOf(text, sc, match) {
 	try { push(typeof PrivateCharacter !== "undefined" ? PrivateCharacter : null); } catch (e) {   }
 	if (typeof Player !== "undefined" && Player && typeof Player.MemberNumber === "number" && typeof Player.Name === "string" && Player.Name) members.push(Player);
 	if (!members.length) return null;
-	const SEP = "[\\s,，。.!！?？、;；:：\"'（）()【】\\[\\]<>《》…~～|·•—－]";
-	const sepTrim = new RegExp("^" + SEP + "+|" + SEP + "+$", "g");
-	const full = joined.replace(sepTrim, "").trim();
-	const chunkRe = new RegExp("[^" + SEP + "]+", "g");
-	const chunks = [];
-	for (const cm of joined.matchAll(chunkRe)) chunks.push(cm[0]);
 	const eq = (x, y) => String(x).toLowerCase() === String(y).toLowerCase();
 	
 	const matchOne = (candidate) => {
@@ -2728,19 +2720,12 @@ function PSTriggerTargetOf(text, sc, match) {
 		return null;
 	};
 	
-	let found = matchOne(full);
-	if (!found) {
-		for (const ch of chunks) {
-			found = matchOne(ch);
-			if (found) break;
-		}
-	}
-	return found;
+	return matchOne(full);
 }
 
  
 function PSTriggerTargetAttempt(text, sc, match) {
-	const a = String(text);
+	const a = String(text).trim();
 	const left = a.slice(0, match.start);
 	const right = a.slice(match.end);
 	const SEP = "[\\s,，。.!！?？、;；:：\"'（）()【】\\[\\]<>《》…~～|·•—－]";
@@ -5529,6 +5514,7 @@ function PSCharDisplayName(C) {
 			if (n && String(n).trim()) return String(n);
 		}
 	} catch (e) {   }
+	if (C.Nickname && String(C.Nickname).trim()) return String(C.Nickname);
 	if (C.Name && String(C.Name).trim()) return String(C.Name);
 	return (C.MemberNumber !== undefined && C.MemberNumber !== null) ? ("#" + C.MemberNumber) : null;
 }
@@ -5567,29 +5553,39 @@ function PSTargetInRoom(num) {
 	return false;
 }
 
- 
-function PSTriggerName(num) {
-	let C = (num === null || num === undefined)
-		? ((typeof Player !== "undefined" && Player) ? Player : null)
-		: PSCharObjectOf(num);
-	if (!C && typeof Player !== "undefined" && Player) C = Player;
-	const n = PSCharDisplayName(C);
-	return n || "我";
+function PSTriggerName(num,names) {
+	const self=typeof Player!=="undefined" ? Player : null;
+	if (!Number.isSafeInteger(num) || num<=0 || num===self?.MemberNumber) return PSCharDisplayName(self) || "我";
+	const room=typeof ChatRoomCharacter!=="undefined" && Array.isArray(ChatRoomCharacter) ? ChatRoomCharacter : null;
+	const live=room?.find(c=>c?.MemberNumber===num);
+	const saved=names?.[num];
+	return PSCharDisplayName(live) || (typeof saved==="string" && saved) || PSCharDisplayName(PSCharObjectOf(num)) || "#"+num;
 }
 
- 
+function PSPeople(s,triggerNum,targetNum,opts) {
+	const me=Player.MemberNumber, prev=opts.people;
+	const valid=id=>Number.isSafeInteger(id) && id>0;
+	const actor=valid(triggerNum)?triggerNum:me;
+	const physical=valid(targetNum)?targetNum:actor;
+	const wear=["wear","remove","duration"].includes(opts.event?.kind);
+	const wearer=valid(prev?.wearer)?prev.wearer:wear?(opts.event.data?.wearer || physical):me;
+	const target=valid(prev?.target)?prev.target:
+		opts.event?.kind==="remove" && wearer===me && actor!==me ? actor : physical;
+	const owner=s.pkgId ? PSPkgFind(s.pkgId)?.owner : me;
+	const names={};
+	for (const id of new Set([actor,target,wearer,owner])) {
+		if(valid(id) && id!==me) names[id]=PSTriggerName(id,prev?.names);
+	}
+	return {target,wearer,names};
+}
+
 function PSApplyTokens(text, triggerNum, targetNum, timeRules, rollLabel) {
 	let t = String(text ?? "");
-	t = t.split(PS_NICK_TOKEN).join(PSTriggerName(triggerNum));
-	t = t.split(PS_TARGET_TOKEN).join(PSTriggerName((targetNum === undefined || targetNum === null) ? triggerNum : targetNum));
-	t = t.split(PS_TIME_TOKEN).join(PSTimeRuleText(timeRules) ?? "");
 	const curRun = PSRunContext();
+	const people=curRun && curRun.triggerNum===triggerNum && curRun.targetNum===targetNum ? curRun.people : null;
+	const target=people?.target ?? targetNum ?? triggerNum;
 	
-	const wearEvent=["wear","remove","duration"].includes(curRun?.event?.kind);
-	const wearerNum = wearEvent ? curRun.event.data.wearer ?? targetNum : (typeof Player!=="undefined"?Player?.MemberNumber:null);
-	t = t.split(PS_WEARER_TOKEN).join(PSTriggerName(wearerNum));
-	t = t.split(PS_ACTOR_TOKEN).join(PSTriggerName(triggerNum));
-	t = t.split(PS_OWNER_TOKEN).join(PSTriggerName((curRun && curRun.ownerNum) ? curRun.ownerNum : triggerNum));
+	t = t.split(PS_TIME_TOKEN).join(PSTimeRuleText(timeRules) ?? "");
 	const rl = (rollLabel === undefined || rollLabel === null)
 		? (curRun && curRun.lastJudge ? curRun.lastJudge.label : "")
 		: rollLabel;
@@ -5608,7 +5604,11 @@ function PSApplyTokens(text, triggerNum, targetNum, timeRules, rollLabel) {
 		const evData = curRun.event.data || {};
 		t = t.replace(/\{data\.([A-Za-z0-9_]+)\}/g, (m0, key) => (evData[key] === undefined || evData[key] === null) ? "" : String(evData[key]));
 	}
-	return t;
+	return t.replace(/<nick>|<target>|<actor>|<wearer>|<owner>/g,token=>{
+		const id=token===PS_TARGET_TOKEN ? target : token===PS_ACTOR_TOKEN ? triggerNum :
+			token===PS_WEARER_TOKEN ? people?.wearer : token===PS_OWNER_TOKEN ? curRun?.ownerNum : null;
+		return PSTriggerName(id,people?.names);
+	});
 }
 
  
@@ -5957,7 +5957,7 @@ function PSJudgeRoll(node, targetNum, scriptId) {
 	try {
 		if (node && node.judgeType === "player") {
 			const me = (typeof Player !== "undefined" && Player && Number.isInteger(Player.MemberNumber)) ? Player.MemberNumber : null;
-			const t = (targetNum === undefined) ? (PSRunContext() ? PSRunContext().targetNum : null) : targetNum;
+			const t = (targetNum === undefined) ? (PSRunContext()?.people?.target ?? PSRunContext()?.targetNum ?? null) : targetNum;
 			const other = (Number.isInteger(t) && t > 0 && t !== me) ? t : null;
 			if (other) {
 				const branches = PSNormalizePlayerBranches(node.playerBranches);
@@ -5969,7 +5969,7 @@ function PSJudgeRoll(node, targetNum, scriptId) {
 		}
 		if (node && node.judgeType === "relation") {
 			const me = (typeof Player !== "undefined" && Player && Number.isInteger(Player.MemberNumber)) ? Player.MemberNumber : null;
-			const t = (targetNum === undefined) ? (PSRunContext() ? PSRunContext().targetNum : null) : targetNum;
+			const t = (targetNum === undefined) ? (PSRunContext()?.people?.target ?? PSRunContext()?.targetNum ?? null) : targetNum;
 			const other = (Number.isInteger(t) && t > 0 && t !== me) ? t : null;
 			if (!other) return { yes: false, label: "无目标", targetId: null };
 			const C = PSCharObjectOf(other) || null;
@@ -7001,7 +7001,7 @@ function PSSendJudge(node) {
 	if (node && node.judgeType === "count" && node.countMode === "node" && A) {
 		node.countValue = PSCounterRecordNode(A.scriptId, node.id);
 	}
-	const res = PSJudgeRoll(node, A ? A.targetNum : null, A ? A.scriptId : null);
+	const res = PSJudgeRoll(node, A ? A.people?.target ?? A.targetNum : null, A ? A.scriptId : null);
 	if (A) A.lastJudge = res;
 	if (node && node.showResult !== false) {
 		let text = PSApplyTokens(node.text, A ? A.triggerNum : null, A ? A.targetNum : null, node.timeRules, res.label);
@@ -7724,7 +7724,7 @@ function PSFire(scriptId, opts) {
 		if (mode === "ignore") { PSToast(PST("toastBusy")); return { ok: false, why: "busy" }; }
 		if (mode === "queue") {
 			if (PSQueue.filter(q=>q.id===s.id && q.entryId===entryId).length >= PS_QUEUE_CAP) { PSToast(PST("toastQueueFull")); return { ok: false, why: "queuefull" }; }
-			PSQueue.push({id:s.id,entryId,triggerNum,targetNum,event:opts.event});
+			PSQueue.push({id:s.id,entryId,triggerNum,targetNum,event:opts.event,people:PSPeople(s,triggerNum,targetNum,opts)});
 			if (track) PSLastFire[cdKey]=PSNow();
 			if (!opts.manual) PSCounterRecordScript(s.id);
 			PSToast(PST("toastQueued", s.name, PSQueue.length));
@@ -7875,6 +7875,7 @@ function PSRun(s, nodes, triggerNum, targetNum, opts) {
 	A.pkgId = (typeof s.pkgId === "string" && s.pkgId) ? s.pkgId : null;
 	if (A.pkgId) { const rec = PSPkgFind(A.pkgId); A.ownerNum = rec ? rec.owner : null; }
 	
+	A.people=PSPeople(s,triggerNum,targetNum,opts);
 	A.outfitSource=opts.outfitSource ?? (A.pkgId ? A.ownerNum || 0 : null);
 	PSRuns.set(A.runKey, A);
 	if (!PSActive) PSActive = A;
@@ -8047,7 +8048,7 @@ function PSDrainEntry(A) {
 		const sc=PSFindScript(next.id);
 		const entry=sc && PSEntriesOf(sc).find(e=>(e.id || "")===next.entryId);
 		const r=entry && PSFire(next.id,{queued:true,entryId:next.entryId,firstId:entry.startNodeId,
-			senderNum:next.triggerNum,targetNum:next.targetNum,event:next.event});
+			senderNum:next.triggerNum,targetNum:next.targetNum,event:next.event,people:next.people});
 		if (!r?.ok) PSDrainEntry(A);
 		PSUIRenderStatus();
 	},300);
@@ -8106,7 +8107,8 @@ function PSItemResumeStore() {
 function PSItemResumeTrack(A, nodeId) {
 	if (!A || !A.itemScript || !A.pkgId || !A.scriptId || !nodeId) return;
 	const map = PSItemResumeStore();
-	map[A.scriptId] = { pkgId: A.pkgId, entryId: A.entryId || "", nextId: nodeId, vars: Object.assign({}, A.vars || {}), at: PSNow() };
+	map[A.scriptId] = { pkgId: A.pkgId, entryId: A.entryId || "", nextId: nodeId, vars: Object.assign({}, A.vars || {}), at: PSNow(),
+		senderNum:A.triggerNum,targetNum:A.targetNum,people:A.people };
 	PSStore.requestSave();
 }
 
@@ -8131,7 +8133,9 @@ function PSItemResumeAll() {
 		delete map[sid];
 		changed = true;
 		PSLog("道具剧本续演：", sc.name, "→", rec.nextId);
-		PSFire(sid, { entryId: rec.entryId || "", firstId: rec.nextId || null, vars: rec.vars || {}, manual: true });
+		PSFire(sid, { entryId: rec.entryId || "", firstId: rec.nextId || null, vars: rec.vars || {}, manual: true,
+			senderNum:Number.isSafeInteger(rec.senderNum)?rec.senderNum:undefined,
+			targetNum:Number.isSafeInteger(rec.targetNum)?rec.targetNum:undefined,people:rec.people });
 	}
 	if (changed) PSStore.requestSave();
 }
@@ -8428,7 +8432,7 @@ function PSCallNode(A, node, branchNext = null) {
 	const chain = Array.isArray(A.callChain) ? A.callChain : [];
 	if (chain.includes(targetId) || chain.length >= 3) { PSLog("调用循环或层数过深，已跳过：", targetId); advance(); return; }
 
-	const opts = { manual: true, entryId:entry.id || "", firstId:entry.startNodeId || null, outfitSource:A.outfitSource, senderNum: A.triggerNum, targetNum: A.targetNum, callChain: chain.concat([A.scriptId]), sharedVars: A.vars };
+	const opts = { manual: true, entryId:entry.id || "", firstId:entry.startNodeId || null, outfitSource:A.outfitSource, senderNum: A.triggerNum, targetNum: A.targetNum, people:A.people, callChain: chain.concat([A.scriptId]), sharedVars: A.vars };
 	if (node.callArgs) {
 		try { opts.args = JSON.parse(node.callArgs); } catch (e) { PSLog("调用参数不是合法 JSON，已忽略"); }
 	}
@@ -8531,6 +8535,7 @@ function PSScriptUsesTarget(sc) {
 	if (!sc || !Array.isArray(sc.nodes)) return false;
 	return sc.nodes.some((n) => {
 		if (n && n.type === "outfit") return n.outfitTarget !== "self";
+		if (n?.timeRules?.some(r=>r?.text?.includes(PS_TARGET_TOKEN))) return true;
 		if (n && typeof n.text === "string") return n.text.includes(PS_TARGET_TOKEN);
 		return false;
 	});
@@ -9268,7 +9273,7 @@ function PSReceivedInteraction(data) {
 				if (sc.enabled === false || !sc.interactTrigger || !PSLocalItemEligible(sc)) continue;
 				if (!PSInteractHas(sc, group, actName)) continue;
 				PSLog("互动触发：", sc.name, "#" + (other != null ? other : "?"), actName, "@" + group);
-				PSFire(sc.id, { senderNum: me, targetNum: other });
+				PSFire(sc.id, { senderNum: other, targetNum: other });
 			}
 		}
 	}
@@ -9881,10 +9886,7 @@ trigValueAny: "（空=任意）",
 		nodeDelay: "延时（秒，0=立刻）",
 		nodeText: "台词文本",
 		nodeEnabled: "启用该句",
-		insertNick: "插入我的昵称的占位符",
-		insertTarget: "插入对方的昵称的占位符",
 		insertTime: "插入时间判定",
-		nickHint: "演出时 <nick> 换成我的昵称、<target> 换成对方的昵称（没有对方时=我自己）",
 		timeRuleSection: "时间判定台词（<time>）",
 		timeRuleHint: "从上到下匹配，<time>将会替换成第一个满足条件的备选演出句；没有命中 → 替换为空。时间用 24 小时制；时区可填 local、UTC+8、UTC-5:30，或 Asia/Shanghai、America/New_York 等；支持跨午夜（如 22:00~02:00）",
 		timeRuleFrom: "开始时间",
@@ -10544,10 +10546,7 @@ trigValueAny: "(empty = any)",
 		nodeDelay: "Delay (sec, 0=immediate)",
 		nodeText: "Line text",
 		nodeEnabled: "Enable this line",
-		insertNick: "Insert my nickname tag",
-		insertTarget: "Insert their nickname tag",
 		insertTime: "Insert time tag",
-		nickHint: "<nick> = my nickname, <target> = the other player's nickname (fallback = me)",
 		timeRuleSection: "Time-based line (<time>)",
 		timeRuleHint: "Matched top to bottom: <time> is replaced with the first matching alternative line; no match → empty. 24-hour times. Timezone can be local, UTC+8, UTC-5:30, or Asia/Shanghai, America/New_York, etc. Cross-midnight ranges (e.g. 22:00~02:00) are supported",
 		timeRuleFrom: "From",
@@ -15472,7 +15471,8 @@ function PSUINodeEditor(box, sc, node) {
 		sec2.appendChild(ta);
 		PSUI.textareaEl = ta;
 
-		
+		ta.maxLength=PSNodeTextCap(node.type);
+		PSPersonTokenButtons(sec2, ta, applyInput);
 		const tagRow = PSEl("div", { display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap", marginBottom: "8px" });
 		const insertToken = (token) => {
 			const pos = (typeof ta.selectionStart === "number") ? ta.selectionStart : ta.value.length;
@@ -15481,12 +15481,6 @@ function PSUINodeEditor(box, sc, node) {
 			applyInput();
 			try { ta.focus(); } catch (e) {   }
 		};
-		const tagBtn = PSSmallBtn(PST("insertNick"), () => insertToken(PS_NICK_TOKEN));
-		tagBtn.title = PS_NICK_TOKEN;
-		tagRow.appendChild(tagBtn);
-		const tagBtn2 = PSSmallBtn(PST("insertTarget"), () => insertToken(PS_TARGET_TOKEN));
-		tagBtn2.title = PS_TARGET_TOKEN;
-		tagRow.appendChild(tagBtn2);
 		const tagBtn3 = PSSmallBtn(PST("insertTime"), () => { insertToken(PS_TIME_TOKEN); PSUIRenderAll(); });
 		tagBtn3.title = PS_TIME_TOKEN;
 		tagRow.appendChild(tagBtn3);
@@ -15496,7 +15490,6 @@ function PSUINodeEditor(box, sc, node) {
 			PSUIRenderAll();
 		});
 		tagRow.appendChild(varBtn);
-		tagRow.appendChild(PSEl("span", { color: PS_TEXT_DIM, fontSize: "12px" }, PSEsc(PST("nickHint"))));
 		sec2.appendChild(tagRow);
 
 		
@@ -15549,6 +15542,39 @@ function PSUIVarNames(sc) {
 }
 
  
+function PSPersonTokenButtons(box, input, save, explain=true) {
+	const roles = [
+		[PS_NICK_TOKEN, PSIO("自己","Me"), PSIO("运行剧本的我","The player running the script")],
+		[PS_TARGET_TOKEN, PSIO("目标","Target"), PSIO("指定玩家或对方，单人时为自己","Named player or counterpart, otherwise me")],
+		[PS_ACTOR_TOKEN, PSIO("操作者","Actor"), PSIO("发言人或实际操作者","Speaker or person performing the action")],
+		[PS_WEARER_TOKEN, PSIO("穿戴者","Wearer"), PSIO("物品穿戴者，无穿戴事件时为自己","Item wearer, otherwise me")],
+		[PS_OWNER_TOKEN, PSIO("作者","Author"), PSIO("收到的剧本包作者，本地剧本为自己","Received package author, otherwise me")],
+	];
+	const row=PSEl("div",{display:"flex",flexWrap:"wrap",gap:"5px",marginBottom:"6px"});
+	for (const [token,label,description] of roles) {
+		const button=PSSmallBtn(label+" "+token,()=>{
+			const start=input.selectionStart ?? input.value.length;
+			const end=input.selectionEnd ?? start;
+			if (input.maxLength>=0 && input.value.length-(end-start)+token.length>input.maxLength) {
+				PSToast(PSIO("剩余字数不足，请先缩短台词","Shorten the line before inserting this tag"));
+				return;
+			}
+			input.setRangeText(token,start,end,"end");
+			save();
+			input.focus();
+		},{title:token+" · "+description});
+		button.dataset.personToken=token;
+		row.appendChild(button);
+	}
+	box.appendChild(row);
+	if (explain) {
+		const hint=PSEl("div",{fontSize:"12px",color:PS_TEXT_DIM,lineHeight:"1.5",marginBottom:"8px"});
+		hint.textContent=roles.map(([token,,description])=>token+" "+description).join("  ·  ");
+		box.appendChild(hint);
+	}
+}
+
+ 
 function PSUIVarPlaceholderSection(box, sc, node) {
 	const text = String(node.text || "");
 	const names = [];
@@ -15582,7 +15608,7 @@ function PSUITimeRuleSection(box, sc, node) {
 	hint.textContent = PST("timeRuleHint");
 	sec.appendChild(hint);
 
-	const rules = Array.isArray(node.timeRules) ? node.timeRules.slice() : [];
+	const rules = Array.isArray(node.timeRules) ? node.timeRules.map(r=>({...r})) : [];
 	const commit = (nextRules) => { PSUpdateNode(sc.id, node.id, { timeRules: nextRules }); PSUIRenderAll(); };
 	const setField = (rid, key, val) => {
 		const next = rules.map((r) => (r.id === rid ? Object.assign({}, r, { [key]: val }) : r));
@@ -15610,13 +15636,20 @@ function PSUITimeRuleSection(box, sc, node) {
 		sec.appendChild(row1);
 		
 		const row2 = PSEl("div", { display: "flex", gap: "6px", alignItems: "center", marginBottom: "8px" });
-		const textInp = PSUIInput(r.text || "", (v) => setField(r.id, "text", v), { placeholder: PST("timeRuleTextPh") });
+		const textInp = PSUIInput(r.text || "", null, { placeholder: PST("timeRuleTextPh") });
+		textInp.maxLength=200;
+		const saveText=()=>{
+			r.text=textInp.value;
+			PSUpdateNode(sc.id,node.id,{timeRules:rules});
+		};
+		textInp.addEventListener("input",saveText);
 		textInp.title = PST("timeRuleText");
 		row2.appendChild(textInp);
 		const delBtn = PSSmallBtn("✕", () => delRule(r.id), { bg: "#5a2c3a" });
 		delBtn.title = PST("delScript");
 		row2.appendChild(delBtn);
 		sec.appendChild(row2);
+		PSPersonTokenButtons(sec,textInp,saveText,r===rules[0]);
 	});
 
 	const addBtn = PSSmallBtn(PST("timeRuleAdd"), () => {
@@ -15974,10 +16007,12 @@ function PSUIJudgeEditor(box, sc, node) {
 		const ta = document.createElement("textarea");
 		ta.rows = 3;
 		ta.value = node.text;
+		const hasTime = node.judgeType!=="timewin" && ta.value.includes(PS_TIME_TOKEN);
 		PSStyle(ta, { width: "100%", boxSizing: "border-box", padding: "8px 10px", fontSize: "13px", borderRadius: "6px", background: "#10141f", color: PS_TEXT, border: "1px solid " + PS_BORDER, fontFamily: "sans-serif", resize: "vertical", marginBottom: "8px" });
 		const applyInput = () => {
 			PSUpdateNode(sc.id, node.id, { text: ta.value });
 			const card = PSUI.flowCards.find((c) => c.id === node.id);
+			if (node.judgeType!=="timewin" && ta.value.includes(PS_TIME_TOKEN)!==hasTime) { PSUIRenderAll(); return; }
 			if (card && card.previewEl) card.previewEl.textContent = PSUIJudgePreview(node) + (node.showResult !== false ? " · " + PSUINodePreview(ta.value) : "");
 		};
 		ta.addEventListener("input", applyInput);
@@ -15991,11 +16026,12 @@ function PSUIJudgeEditor(box, sc, node) {
 			applyInput();
 			try { ta.focus(); } catch (e) {   }
 		};
-		trow.appendChild(PSSmallBtn(PST("insertNick"), () => ins(PS_NICK_TOKEN)));
-		trow.appendChild(PSSmallBtn(PST("insertTarget"), () => ins(PS_TARGET_TOKEN)));
-		if (node.judgeType!=="timewin") trow.appendChild(PSSmallBtn(PST("insertTime"), () => { ins(PS_TIME_TOKEN); PSUIRenderAll(); }));
+		ta.maxLength=PSNodeTextCap(node.type);
+		PSPersonTokenButtons(sec, ta, applyInput);
+		if (node.judgeType!=="timewin") trow.appendChild(PSSmallBtn(PST("insertTime"), () => ins(PS_TIME_TOKEN)));
 		trow.appendChild(PSSmallBtn(PST("insertRoll"), () => { ins(PS_ROLL_TOKEN); PSUIRenderAll(); }));
 		sec.appendChild(trow);
+		if (hasTime) PSUITimeRuleSection(sec,sc,node);
 	}
 
 	
