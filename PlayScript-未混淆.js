@@ -14,7 +14,7 @@ const PSErr = (...a) => console.error("[PlayScript]", ...a);
  
 const PS_SAVE_DEBOUNCE_MS = 400;
  
-const PS_VERSION = "1.14.325.1.170";   
+const PS_VERSION = "1.14.325.1.173";   
  
 let PSLastOutfitBlocked = [];
  
@@ -3753,6 +3753,10 @@ function PSRestoreOutfitRecord(rec) {
 	let n = 0;
 	for (const g of Object.keys(rec.snaps)) {
 		let snap = rec.snaps[g];
+		if (snap && !snap.Asset && PSNativeSavedWear()) {
+			if (snap.Group===g && snap.Name && PSOutfitWearSaved(C,g,snap.Name,snap,C.MemberNumber)) n++;
+			continue;
+		}
 		if (snap && !snap.Asset) {
 			if (snap.Group !== g || !snap.Name) continue;
 			snap = typeof ServerBundledItemToAppearanceItem === "function"
@@ -3784,7 +3788,9 @@ function PSRestoreOutfitRecord(rec) {
 function PSPropOf(item) {
 	if (!item || !item.Property || typeof item.Property !== "object") return null;
 	const m = item.Property.PlayScript;
-	return (m && typeof m === "object" && typeof m.pkg === "string" && m.pkg) ? m : null;
+	if (!m || typeof m!=="object" || Array.isArray(m) || typeof m.pkg!=="string" || !m.pkg.trim()) return null;
+	if (m.d != null && (typeof m.d!=="string" || m.d.length>PS_PKG_EMBED_MAX)) return null;
+	return m;
 }
 
 function PSFindSelfItem(items) {
@@ -3984,17 +3990,16 @@ function PSItemScanCore() {
 	for (const it of C.Appearance) {
 		
 		const fp = PSItemFingerprint(it);
-		let rec = null;
-		const mark = PSPropOf(it);   
-		if (mark && mark.pkg) {
-			PSMarkRemember(it, mark);
-			if (!PSPkgFind(mark.pkg)) PSPropHeal(it);
-			rec = PSPkgFind(mark.pkg);
-			try { if (it.Property && it.Property.PlayScript) delete it.Property.PlayScript; } catch (e) {   }
-		}
-		if (!rec && fp && PSStore.state.itemMarks) {
-			const mk = PSStore.state.itemMarks[fp];
-			if (mk && mk.pkg) rec = PSPkgFind(mk.pkg);
+		const local=fp && PSStore.state.itemMarks?.[fp];
+		let rec=local?.pkg ? PSPkgFind(local.pkg) : null;
+		const mark=PSPropOf(it);
+		if (mark) {
+			if (!rec) {
+				if (!PSPkgFind(mark.pkg)) PSPropHeal(it);
+				rec=PSPkgFind(mark.pkg);
+				if (rec) PSMarkRemember(it,mark);
+			}
+			try { delete it.Property.PlayScript; } catch (e) {   }
 		}
 		if (!rec) continue;
 		seen[rec.pkgId] = true;
@@ -4921,8 +4926,8 @@ function PSCharItemSnap(C) {
 	for (const it of C.Appearance) {
 		if (!it || !it.Asset || !it.Asset.Group) continue;
 		const key = it.Asset.Group.Name + "/" + it.Asset.Name;
-		const mk = (it.Property && it.Property.PlayScript && typeof it.Property.PlayScript === "object") ? it.Property.PlayScript : null;
-		const pkg = mk ? String(mk.pkg || "") : String(PSPkgForItem(it) || "");
+		const mk=PSPropOf(it);
+		const pkg=String(PSPkgForItem(it) || mk?.pkg || "");
 		const g=it.Asset.Group;
 		const isItem=typeof g.IsItem==="function"?g.IsItem():g.Category==="Item" || (!g.Category && /^Item/.test(g.Name));
 		snap[key] = { isItem, by:Number(it.Craft?.MemberNumber)||0, group: g.Name, asset: it.Asset.Name, craft: (it.Craft && it.Craft.Name) ? String(it.Craft.Name) : "", fields: PSItemFieldsOf(it), o: mk ? (Number(mk.o) || 0) : 0, pkg: pkg };
@@ -5269,12 +5274,9 @@ function PSItemEvent(itemOrSig, kind, data) {
 		? itemOrSig
 		: PSFindSelfItem(Array.isArray(itemOrSig) ? itemOrSig : (itemOrSig ? [itemOrSig] : []));
 	const m = PSPropOf(item);
-	let rec = m ? PSPkgFind(m.pkg) : null;
-	if (!rec && item) {
-		const fp = PSItemFingerprint(item);
-		const mk = (fp && PSStore.state.itemMarks) ? PSStore.state.itemMarks[fp] : null;
-		if (mk && mk.pkg) rec = PSPkgFind(mk.pkg);
-	}
+	const fp=item && PSItemFingerprint(item);
+	const local=fp && PSStore.state.itemMarks?.[fp];
+	const rec=(local?.pkg && PSPkgFind(local.pkg)) || (m && PSPkgFind(m.pkg));
 	if (!rec) return { ok: false, why: m ? "nopkg" : "nomarker" };
 	const me = (typeof Player !== "undefined" && Player && Number.isInteger(Player.MemberNumber)) ? Player.MemberNumber : null;
 	const ids = [];
@@ -7143,22 +7145,58 @@ function PSOutfitRemoveSlot(C,group) {
 	InventoryRemove(C,group,{refresh:false,removeItemOnRemove:[]});
 }
 
+function PSReplaceAppearance(C,items) {
+	if (typeof InventoryReplaceAppearance==="function") InventoryReplaceAppearance(C,items,{refresh:false});
+	else C.Appearance=items;
+}
+
+function PSNativeSavedWear() {
+	return typeof InventoryWearItems==="function" && typeof ServerBundledItemToAppearanceItem==="function";
+}
+function PSOutfitBundleItem(C,group,name,saved) {
+	const bundle={Group:group,Name:name};
+	for (const key of ["Color","Craft","Difficulty","Property"]) {
+		if (saved[key]!=null) bundle[key]=PSDeepClone(saved[key]);
+	}
+	if (bundle.Property) {
+		if (typeof bundle.Property!=="object" || Array.isArray(bundle.Property)) return null;
+		delete bundle.Property.PlayScript;
+		for (const k of Object.keys(bundle.Property)) if (bundle.Property[k]==null) delete bundle.Property[k];
+	}
+	return ServerBundledItemToAppearanceItem(C.AssetFamily || "Female3DCG",bundle,{C});
+}
+
 function PSOutfitWearSaved(C,group,name,saved,src) {
 	const before=Array.isArray(C.Appearance)?C.Appearance.slice():null;
 	try {
+		const native=PSNativeSavedWear();
+		const restored=native ? PSOutfitBundleItem(C,group,name,saved) : null;
+		if (native && (restored?.Asset?.Group?.Name!==group || restored.Asset.Name!==name)) return null;
 		if (before?.some(it=>it.Asset?.Group?.Name===group)) PSOutfitRemoveSlot(C,group);
+		if (native) {
+			const worn=InventoryWearItems(C,[restored],{refresh:false,removeItemOnRemove:[]});
+			if (worn?.includes(restored)) return restored;
+			if (before) PSReplaceAppearance(C,before);
+			return null;
+		}
+		
 		const item=InventoryWear(C,name,group,saved.Color ?? null,0,src,null,false);
 		if (!item) {
-			if (before) C.Appearance=before;
+			if (before) PSReplaceAppearance(C,before);
 			return null;
 		}
 		if (typeof saved.Difficulty==="number") item.Difficulty=saved.Difficulty;
 		if (saved.Craft) item.Craft=PSDeepClone(saved.Craft);
-		if (saved.Property && typeof saved.Property==="object")
-			item.Property={...item.Property,...PSDeepClone(saved.Property)};
+		if (saved.Property && typeof saved.Property==="object" && !Array.isArray(saved.Property)) {
+			
+			const properties=PSDeepClone(saved.Property);
+			delete properties.PlayScript;
+			for (const key of Object.keys(properties)) if (properties[key]==null) delete properties[key];
+			item.Property={...item.Property,...properties};
+		}
 		return item;
 	} catch(e) {
-		if (before) C.Appearance=before;
+		if (before) PSReplaceAppearance(C,before);
 		PSErr("PSOutfitWearSaved",e);
 		return null;
 	}
@@ -8800,37 +8838,9 @@ function PSRegisterPropertyData() {
 	} catch (e) { return false; }
 }
 
-let PSMod = null;
-let PSMarkerSupport = false;
- 
-function PSEnsureMarkerSupport() {
-	
-	
-	return;
-	if (PSMarkerSupport) return;
-	PSMarkerSupport = true;
-	try { PSRegisterPropertyData(); } catch (e) {   }
-	if (!PSMod) return;
-	try {
-		PSHookWhen(PSMod, "ItemPropertiesValidate", 10, (args, next) => {
-			const res = next(args);
-			return safe(() => PSPreserveItemMarker(args[0], res)) || res;
-		});
-		PSHookWhen(PSMod, "ItemPropertiesGetBundleProperties", 10, (args, next) => {
-			const res = next(args);
-			try {
-				const item = args[0];
-				if (item && item.Property && item.Property.PlayScript && res && res.properties && typeof res.properties.add === "function") res.properties.add("PlayScript");
-			} catch (e) {   }
-			return res;
-		});
-	} catch (e) {   }
-}
-
- 
 function PSPreserveItemMarker(props, out) {
 	try {
-		const mk = props && props.PlayScript;
+		const mk = PSPropOf({Property:props});
 		if (!mk || !out || !out.value || typeof out.value !== "object") return out;
 		if (!out.value.PlayScript) out.value.PlayScript = mk;
 	} catch (e) {   }
@@ -8873,6 +8883,11 @@ function PSHookWhen(mod, name, prio, hook) {
 			PSErr("hook " + name + " 失败：2 分钟内目标函数未出现");
 		}
 	}, 300);
+}
+
+function PSActivityNameOf(value) {
+	const name=typeof value==="string" ? value : value?.Activity?.Name ?? value?.Name;
+	return typeof name==="string" ? name : "";
 }
 
 function PSInstallHooks(mod) {
@@ -9087,7 +9102,8 @@ function PSReceivedInteraction(data) {
 		const result=next(args);
 		if (mark && args[0]===mark.room && result?.then) {
 			const clear=()=>{ if (PSRoomRelogArmed===mark) PSRoomRelogArmed=null; };
-			result.then(r=>{if (r?.err) clear();},clear);
+			
+			result.then(r=>{if (typeof r?.err==="function" ? r.err() : r?.err) clear();},clear);
 		}
 		return result;
 	});
@@ -9147,7 +9163,10 @@ function PSReceivedInteraction(data) {
 	});
 
 	
-	for (const sync of ["ChatRoomSyncCharacter", "ChatRoomSyncSingle", "ChatRoomSyncItem"]) PSHookWhen(mod, sync, 10, (args, next) => {
+	
+	const syncHooks=["ChatRoomSyncCharacter","ChatRoomSyncItem"];
+	if (typeof GameVersion!=="string" || !/^R135\b/.test(GameVersion)) syncHooks.push("ChatRoomSyncSingle");
+	for (const sync of syncHooks) PSHookWhen(mod, sync, 10, (args, next) => {
 		const res = next(args);
 		safe(() => {
 			PSScheduleItemCheck(PS_ITEM_CHECK_DEBOUNCE_MS);
@@ -9282,7 +9301,7 @@ function PSReceivedInteraction(data) {
 		const res = next(args);
 		safe(() => {
 			const S = args[0], C = args[1], A = args[2], Z = args[3];
-			PSInteractDispatch(S, C, (A && typeof A === "object") ? (A.Name || "") : String(A || ""), PSActBaseGroup(String(Z || "")));
+			PSInteractDispatch(S, C, PSActivityNameOf(A), PSActBaseGroup(Z?.Name || Z || A?.Group?.Name || A?.Group || ""));
 		})();
 		return res;
 	});
@@ -9290,7 +9309,7 @@ function PSReceivedInteraction(data) {
 		const res = next(args);
 		safe(() => {
 			const S = args[0], C = args[1], G = args[2], IA = args[3];
-			const act = (IA && IA.Activity && IA.Activity.Name) ? IA.Activity.Name : "";
+			const act = PSActivityNameOf(IA);
 			PSInteractDispatch(S, C, act, PSActBaseGroup(String((G && G.Name) || "")));
 		})();
 		return res;
@@ -9318,7 +9337,6 @@ function PSMain() {
 				version: PS_VERSION,
 				repository: "",
 			}, { allowReplace: true });
-			PSMod = mod;
 			PSStore.load();
 			try { for (const p of PSPackages()) p.lastSeenAt = PSNow(); } catch (e) {   }
 			
@@ -11052,7 +11070,11 @@ function PSUIRoot() {
 	PSUI.btnRecv = PSBigBtn(PST("recvBtn"), () => { PSUIRecvWinOpen(); });
 	bar.appendChild(PSUI.btnRecv);
 	PSUI.btnVars = PSBigBtn(PST("varsBtn"), () => { PSUIVarWinOpen(); });
-	bar.appendChild(PSUI.btnVars);
+	const helpGroup=PSEl("div",{display:"inline-flex",gap:"8px",whiteSpace:"nowrap"});
+	PSUI.btnFeedback=PSBigBtn(PSIO("反馈","Feedback"),PSFeedbackOpen);
+	helpGroup.appendChild(PSUI.btnVars);
+	helpGroup.appendChild(PSUI.btnFeedback);
+	bar.appendChild(helpGroup);
 	const capWrap = PSEl("span", { display: "inline-flex", alignItems: "center", gap: "4px", fontSize: "12px", color: PS_TEXT_DIM });
 	capWrap.appendChild(PSEl("span", {}, PSEsc(PST("cloudCapLabel"))));
 	PSUI.cloudCapInp = document.createElement("input");
@@ -11165,6 +11187,7 @@ function PSUIRoot() {
 		document.addEventListener("keydown", (e) => {
 			if (e.key === "Escape") {
 				if (e.isComposing || e.defaultPrevented) return;
+				if (PSUI.feedback?.open) { e.preventDefault(); e.stopImmediatePropagation(); PSUI.feedback.close(); return; }
 				const dialog = [
 					[PSUI.actWin, PSUIActWinClose], [PSUI.triggerDialog?.overlay, PSUI.triggerDialog?.close], [PSUI.menuEl, PSUIMenuClose], [PSUI.confirmWin, PSUIConfirmClose],
 					[PSUI.textWin, PSUITextDialogClose], [PSUI.folderPickWin, PSUIFolderPickClose],
@@ -13855,7 +13878,7 @@ function PSPreviewDrawChar(canvas, bundle) {
 				let it = null;
 				try {
 					if (typeof ServerBundledItemToAppearanceItem === "function") {
-						it = ServerBundledItemToAppearanceItem(family, b);
+						it = PSOutfitBundleItem(temp,b.Group,b.Name,b);
 					}
 					if (!it && typeof AppearanceItem !== "undefined" && AppearanceItem &&
 						typeof AppearanceItem.fromAsset === "function" && typeof AssetGet === "function") {
@@ -13865,7 +13888,7 @@ function PSPreviewDrawChar(canvas, bundle) {
 				} catch (e) { it = null; }
 				if (it) items.push(it);
 			}
-			temp.Appearance = items;
+			PSReplaceAppearance(temp,items);
 			CharacterRefresh(temp, false, false);
 			const seg = DrawCharacterSegment(temp, 0, 0, 500, 1000);
 			if (seg && seg.width) {
@@ -17150,6 +17173,31 @@ function PSUIWarnWinClose() {
 
  
 
+function PSFeedbackOpen() {
+	if (PSUI.feedback?.open) return;
+	const dialog=PSEl("dialog",{margin:"auto",padding:"20px",width:"420px",maxWidth:"calc(100vw - 32px)",maxHeight:"85vh",boxSizing:"border-box",overflow:"auto",background:PS_BG,color:PS_TEXT,border:"1px solid "+PS_BORDER,borderRadius:"12px",boxShadow:"0 12px 48px #0009",font:"15px/1.6 sans-serif",textAlign:"left"});
+	dialog.id="ps-feedback";
+	dialog.setAttribute("aria-labelledby","ps-feedback-title");
+	const line=(text,style={})=>{
+		const el=PSEl("div",style);
+		el.textContent=text;
+		dialog.appendChild(el);
+		return el;
+	};
+	line(PSIO("反馈 PlayScript 问题","Report a PlayScript issue"),{fontSize:"18px",fontWeight:"700",marginBottom:"12px"}).id="ps-feedback-title";
+	line(PSIO("在大厅选择「束缚俱乐部经典版」（女区），进入以下任一房间。","Select Bondage Club Classic and join either room."));
+	line("YeS  /  YeS 2",{fontWeight:"700",fontSize:"18px",color:PS_ACCENT,margin:"5px 0 14px"});
+	line(PSIO("在房间里私聊以下玩家，发送问题描述和截图。","Whisper the player below with a description of the issue and a screenshot."));
+	line(PSIO("瓦缇娜  ·  #255225","瓦缇娜 (Vatina)  ·  #255225"),{fontWeight:"700",fontSize:"17px",color:PS_ACCENT,marginTop:"5px",userSelect:"text"});
+	const footer=PSEl("div",{display:"flex",justifyContent:"flex-end",marginTop:"18px"});
+	footer.appendChild(PSBigBtn(PST("closeBtn"),()=>dialog.close(),{bg:"#2c7a70"}));
+	dialog.appendChild(footer);
+	dialog.addEventListener("close",()=>{dialog.remove();if(PSUI.feedback===dialog) PSUI.feedback=null;},{once:true});
+	document.body.appendChild(dialog);
+	PSUI.feedback=dialog;
+	dialog.showModal();
+}
+
 function PSUIConfirmBuild() {
 	if (PSUI.confirmWin || typeof document === "undefined" || !document.body) return;
 	const win = document.createElement("div");
@@ -18036,6 +18084,8 @@ function PSUIRenderAll() {
 	}
 	if (PSUI.btnCloud) PSUI.btnCloud.textContent = PST("cloudCheckBtn") + (PSStore.conflict ? " !" : "");
 	if (PSUI.btnRecv) PSUI.btnRecv.textContent = PST("recvBtn");
+	if (PSUI.btnVars) PSUI.btnVars.textContent=PST("varsBtn");
+	if (PSUI.btnFeedback) PSUI.btnFeedback.textContent=PSIO("反馈","Feedback");
 	if (PSUI.cloudCapInp && PSStore.state) PSUI.cloudCapInp.value = String(PSStore.cloudCapKB());
 	if (PSUI.btnClear && !PSUI.armed["clearall"]) PSUI.btnClear.textContent = PST("clearAll");
 	if (PSUI.focusRequest) {
@@ -18077,6 +18127,7 @@ function PlayScriptOpen() {
 }
 
 function PlayScriptClose() {
+	PSUI.feedback?.close();
 	PSUIActWinClose();
 	PSUI.triggerDialog?.close();
 	if (!PSUI.open) return;
@@ -18298,7 +18349,7 @@ if (typeof module !== "undefined" && module.exports) {
 		PSInteractNode, PSCountInteractGroups, PSCountInteractGroupCount, PSCountInteractHas, PSInteractWinOpenForNode,
 		PS_ACT_ALIASES,
 		PSFire, PSRun, PSNodeNext, PSFinish, PSAbortCore, PSStop, PSTriggerFromText, PSCanSend,
-		PSInstallHooks, PSInputClear, PSHookWhen,
+		PSInstallHooks, PSInputClear, PSHookWhen, PSActivityNameOf, PSReplaceAppearance, PSOutfitWearSaved,
 		PS_ACTION_GROUPS, PSActGroupLabel, PSActEntriesFor, PSInstallActivityButtonHook,
 		PSActZones, PSActCanvasMap, PSActZoneHitTest, PSUIActPreviewDraw, PSUIActWinOpen, PSUIActWinClose, PSUIActWinSelect,
 		PSActBaseGroup,
