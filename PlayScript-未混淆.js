@@ -5,6 +5,7 @@
 (() => {
 "use strict";
 
+
  
 
 const PSNow = () => Date.now();
@@ -14,7 +15,7 @@ const PSErr = (...a) => console.error("[PlayScript]", ...a);
  
 const PS_SAVE_DEBOUNCE_MS = 400;
  
-const PS_VERSION = "1.14.325.1.173";   
+const PS_VERSION = "1.14.325.1.176";   
  
 let PSLastOutfitBlocked = [];
  
@@ -139,6 +140,7 @@ function PSCleanLSCGBackups() {
 const PSClamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
 const PSDeepClone = (o) => JSON.parse(JSON.stringify(o));
 
+
  
 const PSEsc = (s) => String(s ?? "").replace(/[&<>\u0022\u0027]/g, (c) => ({
 	"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
@@ -161,7 +163,9 @@ const PSTypeMeta = {
 };
 const PSTypeNames = ["chat", "rp", "narr", "action", "leave", "outfit", "judge", "call", "var"];
 
+
  
+
 
 const PSArchiveDefaults = [
  {
@@ -330,8 +334,10 @@ function PSExpandArchive(data) {
 	return body;
 }
 
+
 const PSDeflateLicense = "MIT License\n\nCopyright (c) 2026 Arjun Barrett\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.";
 var PSDeflate=(()=>{var lr=Object.defineProperty;var Gr=Object.getOwnPropertyDescriptor;var Or=Object.getOwnPropertyNames;var qr=Object.prototype.hasOwnProperty;var Lr=(r,n)=>{for(var t in n)lr(r,t,{get:n[t],enumerable:!0})},Pr=(r,n,t,e)=>{if(n&&typeof n=="object"||typeof n=="function")for(let i of Or(n))!qr.call(r,i)&&i!==t&&lr(r,i,{get:()=>n[i],enumerable:!(e=Gr(n,i))||e.enumerable});return r};var $r=r=>Pr(lr({},"__esModule",{value:!0}),r);var dr={};Lr(dr,{deflateSync:()=>Zr,inflateSync:()=>Er});var I=Uint8Array,H=Uint16Array,xr=Int32Array,fr=new I([0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0,0,0,0]),hr=new I([0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12,12,13,13,0,0]),gr=new I([16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15]),Ur=function(r,n){for(var t=new H(31),e=0;e<31;++e)t[e]=n+=1<<r[e-1];for(var i=new xr(t[30]),e=1;e<30;++e)for(var a=t[e];a<t[e+1];++a)i[a]=a-t[e]<<5|e;return{b:t,r:i}},Fr=Ur(fr,2),Dr=Fr.b,yr=Fr.r;Dr[28]=258,yr[258]=28;var Tr=Ur(hr,0),Hr=Tr.b,Ar=Tr.r,wr=new H(32768);for(l=0;l<32768;++l)J=(l&43690)>>1|(l&21845)<<1,J=(J&52428)>>2|(J&13107)<<2,J=(J&61680)>>4|(J&3855)<<4,wr[l]=((J&65280)>>8|(J&255)<<8)>>1;var J,l,Y=(function(r,n,t){for(var e=r.length,i=0,a=new H(n);i<e;++i)r[i]&&++a[r[i]-1];var h=new H(n);for(i=1;i<n;++i)h[i]=h[i-1]+a[i-1]<<1;var c;if(t){c=new H(1<<n);var p=15-n;for(i=0;i<e;++i)if(r[i])for(var x=i<<4|r[i],o=n-r[i],s=h[r[i]-1]++<<o,u=s|(1<<o)-1;s<=u;++s)c[wr[s]>>p]=x}else for(c=new H(e),i=0;i<e;++i)r[i]&&(c[i]=wr[h[r[i]-1]++]>>15-r[i]);return c}),k=new I(288);for(l=0;l<144;++l)k[l]=8;var l;for(l=144;l<256;++l)k[l]=9;var l;for(l=256;l<280;++l)k[l]=7;var l;for(l=280;l<288;++l)k[l]=8;var l,ar=new I(32);for(l=0;l<32;++l)ar[l]=5;var l,Nr=Y(k,9,0),Rr=Y(k,9,1),Vr=Y(ar,5,0),Wr=Y(ar,5,1),vr=function(r){for(var n=r[0],t=1;t<r.length;++t)r[t]>n&&(n=r[t]);return n},V=function(r,n,t){var e=n/8|0;return(r[e]|r[e+1]<<8)>>(n&7)&t},cr=function(r,n){var t=n/8|0;return(r[t]|r[t+1]<<8|r[t+2]<<16)>>(n&7)},zr=function(r){return(r+7)/8|0},Cr=function(r,n,t){return(n==null||n<0)&&(n=0),(t==null||t>r.length)&&(t=r.length),new I(r.subarray(n,t))};var Yr=["unexpected EOF","invalid block type","invalid length/literal","invalid distance","stream finished","no stream handler",,"no callback","invalid UTF-8 data","extra field too long","date not in range 1980-2099","filename too long","stream finishing","invalid zip data"],Q=function(r,n,t){var e=new Error(n||Yr[r]);if(e.code=r,Error.captureStackTrace&&Error.captureStackTrace(e,Q),!t)throw e;return e},jr=function(r,n,t,e){var i=r.length,a=e?e.length:0;if(!i||n.f&&!n.l)return t||new I(0);var h=!t,c=h||n.i!=2,p=n.i;h&&(t=new I(i*3));var x=function(nr){var tr=t.length;if(nr>tr){var _=new I(Math.max(tr*2,nr));_.set(t),t=_}},o=n.f||0,s=n.p||0,u=n.b||0,g=n.l,D=n.d,y=n.m,E=n.n,R=i*8;do{if(!g){o=V(r,s,1);var q=V(r,s+1,3);if(s+=3,q)if(q==1)g=Rr,D=Wr,y=9,E=5;else if(q==2){var Z=V(r,s,31)+257,M=V(r,s+10,15)+4,v=Z+V(r,s+5,31)+1;s+=14;for(var f=new I(v),S=new I(19),z=0;z<M;++z)S[gr[z]]=V(r,s+z*3,7);s+=M*3;for(var C=vr(S),X=(1<<C)-1,L=Y(S,C,1),z=0;z<v;){var G=L[V(r,s,X)];s+=G&15;var A=G>>4;if(A<16)f[z++]=A;else{var U=0,w=0;for(A==16?(w=3+V(r,s,3),s+=2,U=f[z-1]):A==17?(w=3+V(r,s,7),s+=3):A==18&&(w=11+V(r,s,127),s+=7);w--;)f[z++]=U}}var O=f.subarray(0,Z),F=f.subarray(Z);y=vr(O),E=vr(F),g=Y(O,y,1),D=Y(F,E,1)}else Q(1);else{var A=zr(s)+4,B=r[A-4]|r[A-3]<<8,T=A+B;if(T>i){p&&Q(0);break}c&&x(u+B),t.set(r.subarray(A,T),u),n.b=u+=B,n.p=s=T*8,n.f=o;continue}if(s>R){p&&Q(0);break}}c&&x(u+131072);for(var rr=(1<<y)-1,N=(1<<E)-1,j=s;;j=s){var U=g[cr(r,s)&rr],P=U>>4;if(s+=U&15,s>R){p&&Q(0);break}if(U||Q(2),P<256)t[u++]=P;else if(P==256){j=s,g=null;break}else{var $=P-254;if(P>264){var z=P-257,m=fr[z];$=V(r,s,(1<<m)-1)+Dr[z],s+=m}var W=D[cr(r,s)&N],d=W>>4;W||Q(3),s+=W&15;var F=Hr[d];if(d>3){var m=hr[d];F+=cr(r,s)&(1<<m)-1,s+=m}if(s>R){p&&Q(0);break}c&&x(u+131072);var b=u+$;if(u<F){var or=a-F,sr=Math.min(F,b);for(or+u<0&&Q(3);u<sr;++u)t[u]=e[or+u]}for(;u<b;++u)t[u]=t[u-F]}}n.l=g,n.p=j,n.b=u,n.f=o,g&&(o=1,n.m=y,n.d=D,n.n=E)}while(!o);return u!=t.length&&h?Cr(t,0,u):t.subarray(0,u)},K=function(r,n,t){t<<=n&7;var e=n/8|0;r[e]|=t,r[e+1]|=t>>8},er=function(r,n,t){t<<=n&7;var e=n/8|0;r[e]|=t,r[e+1]|=t>>8,r[e+2]|=t>>16},pr=function(r,n){for(var t=[],e=0;e<r.length;++e)r[e]&&t.push({s:e,f:r[e]});var i=t.length,a=t.slice();if(!i)return{t:Br,l:0};if(i==1){var h=new I(t[0].s+1);return h[t[0].s]=1,{t:h,l:1}}t.sort(function(T,Z){return T.f-Z.f}),t.push({s:-1,f:25001});var c=t[0],p=t[1],x=0,o=1,s=2;for(t[0]={s:-1,f:c.f+p.f,l:c,r:p};o!=i-1;)c=t[t[x].f<t[s].f?x++:s++],p=t[x!=o&&t[x].f<t[s].f?x++:s++],t[o++]={s:-1,f:c.f+p.f,l:c,r:p};for(var u=a[0].s,e=1;e<i;++e)a[e].s>u&&(u=a[e].s);var g=new H(u+1),D=mr(t[o-1],g,0);if(D>n){var e=0,y=0,E=D-n,R=1<<E;for(a.sort(function(Z,M){return g[M.s]-g[Z.s]||Z.f-M.f});e<i;++e){var q=a[e].s;if(g[q]>n)y+=R-(1<<D-g[q]),g[q]=n;else break}for(y>>=E;y>0;){var A=a[e].s;g[A]<n?y-=1<<n-g[A]++-1:++e}for(;e>=0&&y;--e){var B=a[e].s;g[B]==n&&(--g[B],++y)}D=n}return{t:new I(g),l:D}},mr=function(r,n,t){return r.s==-1?Math.max(mr(r.l,n,t+1),mr(r.r,n,t+1)):n[r.s]=t},Mr=function(r){for(var n=r.length;n&&!r[--n];);for(var t=new H(++n),e=0,i=r[0],a=1,h=function(p){t[e++]=p},c=1;c<=n;++c)if(r[c]==i&&c!=n)++a;else{if(!i&&a>2){for(;a>138;a-=138)h(32754);a>2&&(h(a>10?a-11<<5|28690:a-3<<5|12305),a=0)}else if(a>3){for(h(i),--a;a>6;a-=6)h(8304);a>2&&(h(a-3<<5|8208),a=0)}for(;a--;)h(i);a=1,i=r[c]}return{c:t.subarray(0,e),n}},ir=function(r,n){for(var t=0,e=0;e<n.length;++e)t+=r[e]*n[e];return t},Ir=function(r,n,t){var e=t.length,i=zr(n+2);r[i]=e&255,r[i+1]=e>>8,r[i+2]=r[i]^255,r[i+3]=r[i+1]^255;for(var a=0;a<e;++a)r[i+a+4]=t[a];return(i+4+e)*8},Sr=function(r,n,t,e,i,a,h,c,p,x,o){K(n,o++,t),++i[256];for(var s=pr(i,15),u=s.t,g=s.l,D=pr(a,15),y=D.t,E=D.l,R=Mr(u),q=R.c,A=R.n,B=Mr(y),T=B.c,Z=B.n,M=new H(19),v=0;v<q.length;++v)++M[q[v]&31];for(var v=0;v<T.length;++v)++M[T[v]&31];for(var f=pr(M,7),S=f.t,z=f.l,C=19;C>4&&!S[gr[C-1]];--C);var X=x+5<<3,L=ir(i,k)+ir(a,ar)+h,G=ir(i,u)+ir(a,y)+h+14+3*C+ir(M,S)+2*M[16]+3*M[17]+7*M[18];if(p>=0&&X<=L&&X<=G)return Ir(n,o,r.subarray(p,p+x));var U,w,O,F;if(K(n,o,1+(G<L)),o+=2,G<L){U=Y(u,g,0),w=u,O=Y(y,E,0),F=y;var rr=Y(S,z,0);K(n,o,A-257),K(n,o+5,Z-1),K(n,o+10,C-4),o+=14;for(var v=0;v<C;++v)K(n,o+3*v,S[gr[v]]);o+=3*C;for(var N=[q,T],j=0;j<2;++j)for(var P=N[j],v=0;v<P.length;++v){var $=P[v]&31;K(n,o,rr[$]),o+=S[$],$>15&&(K(n,o,P[v]>>5&127),o+=P[v]>>12)}}else U=Nr,w=k,O=Vr,F=ar;for(var v=0;v<c;++v){var m=e[v];if(m>255){var $=m>>18&31;er(n,o,U[$+257]),o+=w[$+257],$>7&&(K(n,o,m>>23&31),o+=fr[$]);var W=m&31;er(n,o,O[W]),o+=F[W],W>3&&(er(n,o,m>>5&8191),o+=hr[W])}else er(n,o,U[m]),o+=w[m]}return er(n,o,U[256]),o+w[256]},Jr=new xr([65540,131080,131088,131104,262176,1048704,1048832,2114560,2117632]),Br=new I(0),Kr=function(r,n,t,e,i,a){var h=a.z||r.length,c=new I(e+h+5*(1+Math.ceil(h/7e3))+i),p=c.subarray(e,c.length-i),x=a.l,o=(a.r||0)&7;if(n){o&&(p[0]=a.r>>3);for(var s=Jr[n-1],u=s>>13,g=s&8191,D=(1<<t)-1,y=a.p||new H(32768),E=a.h||new H(D+1),R=Math.ceil(t/3),q=2*R,A=function(ur){return(r[ur]^r[ur+1]<<R^r[ur+2]<<q)&D},B=new xr(25e3),T=new H(288),Z=new H(32),M=0,v=0,f=a.i||0,S=0,z=a.w||0,C=0;f+2<h;++f){var X=A(f),L=f&32767,G=E[X];if(y[L]=G,E[X]=L,z<=f){var U=h-f;if((M>7e3||S>24576)&&(U>423||!x)){o=Sr(r,p,0,B,T,Z,v,S,C,f-C,o),S=M=v=0,C=f;for(var w=0;w<286;++w)T[w]=0;for(var w=0;w<30;++w)Z[w]=0}var O=2,F=0,rr=g,N=L-G&32767;if(U>2&&X==A(f-N))for(var j=Math.min(u,U)-1,P=Math.min(32767,f),$=Math.min(258,U);N<=P&&--rr&&L!=G;){if(r[f+O]==r[f+O-N]){for(var m=0;m<$&&r[f+m]==r[f+m-N];++m);if(m>O){if(O=m,F=N,m>j)break;for(var W=Math.min(N,m-2),d=0,w=0;w<W;++w){var b=f-N+w&32767,or=y[b],sr=b-or&32767;sr>d&&(d=sr,G=b)}}}L=G,G=y[L],N+=L-G&32767}if(F){B[S++]=268435456|yr[O]<<18|Ar[F];var nr=yr[O]&31,tr=Ar[F]&31;v+=fr[nr]+hr[tr],++T[257+nr],++Z[tr],z=f+O,++M}else B[S++]=r[f],++T[r[f]]}}for(f=Math.max(f,z);f<h;++f)B[S++]=r[f],++T[r[f]];o=Sr(r,p,x,B,T,Z,v,S,C,f-C,o),x||(a.r=o&7|p[o/8|0]<<3,o-=7,a.h=E,a.p=y,a.i=f,a.w=z)}else{for(var f=a.w||0;f<h+x;f+=65535){var _=f+65535;_>=h&&(p[o/8|0]=x,_=h),o=Ir(p,o+1,r.subarray(f,_))}a.i=h}return Cr(c,0,e+zr(o)+i)};var Qr=function(r,n,t,e,i){if(!i&&(i={l:1},n.dictionary)){var a=n.dictionary.subarray(-32768),h=new I(a.length+r.length);h.set(a),h.set(r,a.length),r=h,i.w=a.length}return Kr(r,n.level==null?6:n.level,n.mem==null?i.l?Math.ceil(Math.max(8,Math.min(13,Math.log(r.length)))*1.5):20:12+n.mem,t,e,i)};function Zr(r,n){return Qr(r,n||{},0,0)}function Er(r,n){return jr(r,{i:2},n&&n.out,n&&n.dictionary)}var Xr=typeof TextDecoder<"u"&&new TextDecoder,kr=0;try{Xr.decode(Br,{stream:!0}),kr=1}catch{}return $r(dr);})();
+
 
 const PSCodecKeys = ["id", ...Object.keys(PSArchiveDefaults[1]), "nx", "ny", "verticalX", "verticalY", "outfitItemsMode", "outfitSafety"];
 const PSCodecIndex = new Map(PSCodecKeys.map((k,i) => [k,i]));
@@ -413,6 +419,7 @@ function PSCodecExpand(tuple, budget) {
 	});
 	return sc;
 }
+
 
 function PSLocalBits(bytes) {
 	let out = "", bits = 0, value = 0;
@@ -1255,7 +1262,12 @@ const PSStore = {
 	accountBytes(ext=typeof Player!=="undefined" && Player?.ExtensionSettings) {
 		const snap=this.lastAccountSnapshot;
 		
-		const other=Math.max(0,(snap?.total || 0)-(snap?.keys?.ExtensionSettings || 0));
+		let other=Math.max(0,(snap?.total || 0)-(snap?.keys?.ExtensionSettings || 0));
+		if (snap && typeof Player!=="undefined" && Player?.MemberNumber===this.accountNum) {
+			for (const k of ["OnlineSettings","OnlineSharedSettings"]) if (Player[k]) other+=PSDetailBytes(Player[k])-(snap.keys?.[k] || 0);
+			if (typeof Player.Description==="string" && this.lastLoginData && PSDetailDescription(this.lastLoginData.Description)!==Player.Description)
+				other+=PSDetailBytes(Player.Description)-(snap.keys?.Description || 0);
+		}
 		return other+(ext?PSUTF8Bytes(JSON.stringify(ext)):0);
 	},
 
@@ -1411,7 +1423,12 @@ const PSStore = {
 			
 			for (const [k,v] of plan.writes) {
 				const msg={["ExtensionSettings."+k]:v};
-				if (typeof ServerSend==="function" && typeof ServerSocket!=="undefined" && ServerSocket?.connected) ServerSend("AccountUpdate",msg);
+				if (typeof ServerPlayerExtensionSettingsSync==="function" && typeof ServerSocket!=="undefined" && ServerSocket?.connected) {
+					const had=Object.hasOwn(ext,k),prev=ext[k];
+					ext[k]=v;
+					try { ServerPlayerExtensionSettingsSync(k); }
+					catch (err) { if (had) ext[k]=prev; else delete ext[k]; throw err; }
+				} else if (typeof ServerSend==="function" && typeof ServerSocket!=="undefined" && ServerSocket?.connected) ServerSend("AccountUpdate",msg);
 				else if (typeof ServerSocket==="undefined" && typeof ServerAccountUpdate!=="undefined" && typeof ServerAccountUpdate?.QueueData==="function") ServerAccountUpdate.QueueData(msg,true);
 				else break;
 				ext[k]=v;
@@ -1422,7 +1439,7 @@ const PSStore = {
 		login.ExtensionSettings=ext;
 		const snap=this.lastAccountSnapshot;
 		if (snap && plan.writes.length) {
-			snap.total=this.accountBytes(ext);
+			snap.total=Math.max(0,snap.total-(snap.keys?.ExtensionSettings || 0))+PSDetailBytes(ext);
 			snap.keys ||= {};
 			snap.keys.ExtensionSettings=PSUTF8Bytes(JSON.stringify(ext));
 			snap.self=PSUTF8Bytes(this.partitionRaw(ext,this.cloudKey) || "");
@@ -1623,6 +1640,7 @@ function PSBioPack(scripts) {
 	} catch (e) { return ""; }
 }
 
+
  
 function PSBioBlockBounds(desc) {
 	try {
@@ -1641,6 +1659,7 @@ function PSBioBlockBounds(desc) {
 		return { startIdx, packIdx, endIdx };
 	} catch (e) { return null; }
 }
+
 
  
 function PSBioUnpack(desc) {
@@ -1689,6 +1708,7 @@ function PSUTF8Bytes(str) {
 	return n;
 }
 
+
  
 function PSMeasureDataSize(data) {
 	const record = {};
@@ -1697,7 +1717,7 @@ function PSMeasureDataSize(data) {
 	for (const key of Object.keys(src)) {
 		let bytes = NaN;
 		try {
-			bytes = PSUTF8Bytes(JSON.stringify(src[key] ?? ""));
+			bytes = PSUTF8Bytes(JSON.stringify(src[key]));
 		} catch (e) {   }
 		entries.push([key, bytes]);
 	}
@@ -1717,6 +1737,7 @@ function PSByteToKB(nByte) {
 	return Math.round(nByte / 100) / 10;
 }
 
+
  
 function PSCloudSelfBytes() {
 	try {
@@ -1726,6 +1747,7 @@ function PSCloudSelfBytes() {
 		return PSUTF8Bytes(payload);
 	} catch (e) { return 0; }
 }
+
 
  
 function PSCloudLimit() {
@@ -1776,9 +1798,9 @@ const PS_MOD_ACCOUNT_INFO = [
 	{ top: "OnlineSharedSettings", key: "MBSVersion", zh: "MBS 版本标识", en: "MBS version marker" },
 	{ top: "OnlineSharedSettings", key: "WheelFortune", zh: "MBS 幸运轮设置", en: "MBS wheel of fortune settings" },
 	{ top: "OnlineSharedSettings", key: "UBC", zh: "UBC 共享设置/版本标识", en: "UBC shared settings / version marker" },
-	{ top: "OnlineSharedSettings", key: "ItemsAffectExpressions", zh: "UBC 共享设置：道具影响表情", en: "UBC shared settings: items affect expressions" },
-	{ top: "OnlineSharedSettings", key: "DisablePickingLocksOnSelf", zh: "UBC 共享设置：禁止在自己身上开锁", en: "UBC shared settings: disable picking locks on self" },
-	{ top: "OnlineSharedSettings", key: "AllowRename", zh: "UBC 共享设置：允许重命名", en: "UBC shared settings: allow rename" },
+	{ top: "OnlineSharedSettings", key: "ItemsAffectExpressions", zh: "BC 共享设置：道具影响表情", en: "BC shared settings: items affect expressions" },
+	{ top: "OnlineSharedSettings", key: "DisablePickingLocksOnSelf", zh: "BC 共享设置：禁止在自己身上开锁", en: "BC shared settings: disable picking locks on self" },
+	{ top: "OnlineSharedSettings", key: "AllowRename", zh: "BC 共享设置：允许重命名", en: "BC shared settings: allow rename" },
 	{ top: "OnlineSharedSettings", key: "AllowPlayerLeashing", zh: "共享设置：允许玩家被牵引", en: "Shared settings: allow player leashing" },
 	{ top: "OnlineSharedSettings", key: "AllowFullWardrobeAccess", zh: "共享设置：允许完整衣柜权限", en: "Shared settings: allow full wardrobe access" },
 	{ top: "OnlineSharedSettings", key: "BlockBodyCosplay", zh: "共享设置：禁止身体 cosplay", en: "Shared settings: block body cosplay" },
@@ -1794,11 +1816,11 @@ const PS_MOD_ACCOUNT_INFO = [
 	{ top: "OnlineSettings", key: "LSCG", zh: "LSCG 设置（旧版键迁移）", en: "LSCG settings (legacy key migration)" },
 	{ top: "OnlineSettings", key: "BCResponsive", zh: "Responsive 设置（旧版键迁移）", en: "Responsive settings (legacy key migration)" },
 	{ top: "OnlineSettings", key: "BCResponsiveData", zh: "BCResponsive 设置（旧版键迁移）", en: "BCResponsive settings (legacy key migration)" },
-	{ top: "OnlineSettings", key: "EnableAfkTimer", zh: "UBC 设置：启用 AFK 计时器", en: "UBC settings: enable AFK timer" },
-	{ top: "OnlineSettings", key: "RespondRemoteModListQueries", zh: "UBC 设置：响应远程 MOD 列表查询", en: "UBC settings: respond remote mod list queries" },
-	{ top: "OnlineSettings", key: "AutoBanBlackList", zh: "UBC 设置：自动封禁黑名单", en: "UBC settings: auto ban blacklist" },
-	{ top: "OnlineSettings", key: "AutoBanGhostList", zh: "UBC 设置：自动封禁幽灵名单", en: "UBC settings: auto ban ghost list" },
-	{ top: "OnlineSettings", key: "DisableAnimations", zh: "UBC 设置：禁用动画", en: "UBC settings: disable animations" },
+	{ top: "OnlineSettings", key: "EnableAfkTimer", zh: "BC 设置：启用 AFK 计时器", en: "BC settings: enable AFK timer" },
+	{ top: "OnlineSettings", key: "RespondRemoteModListQueries", zh: "BC 设置：响应远程 MOD 列表查询", en: "BC settings: respond remote mod list queries" },
+	{ top: "OnlineSettings", key: "AutoBanBlackList", zh: "BC 设置：自动封禁黑名单", en: "BC settings: auto ban blacklist" },
+	{ top: "OnlineSettings", key: "AutoBanGhostList", zh: "BC 设置：自动封禁幽灵名单", en: "BC settings: auto ban ghost list" },
+	{ top: "OnlineSettings", key: "DisableAnimations", zh: "BC 设置：禁用动画", en: "BC settings: disable animations" },
 	{ top: "", key: "ECHO_INFO2", zh: "Echo 服装/动作扩展信息", en: "Echo clothing/activity extension info" },
 ];
 
@@ -1820,11 +1842,11 @@ function PSCloudKeyLabel(key) {
 	};
 	const topHit = PS_MOD_ACCOUNT_INFO.find((x) => x.top === "" && x.key === key);
 	if (topHit) return PSCloudLabel(topHit);
-	if (m[key]) return m[key];
+	if (Object.hasOwn(m,key)) return m[key];
 	const k = String(key || "");
-	if (k.indexOf("AFC") >= 0) return PST("cloudKeyAFC");
-	if (k.indexOf("HL") >= 0 || k.indexOf("HeartLock") >= 0) return PST("cloudKeyHeartLock");
-	if (k.indexOf("LSCG") >= 0) return PST("cloudKeyLSCG");
+	if (k.startsWith("AFC")) return PST("cloudKeyAFC");
+	if (k.startsWith("HL") || k.startsWith("HeartLock")) return PST("cloudKeyHeartLock");
+	if (k.startsWith("LSCG")) return PST("cloudKeyLSCG");
 	return PST("cloudKeyOther", k || "?");
 }
 
@@ -1834,44 +1856,108 @@ function PSCloudNestedKeyLabel(top, key) {
 	if (hit) return PSCloudLabel(hit);
 	const k = String(key || "");
 	if (top === "ExtensionSettings") {
-		if (k.indexOf("AFC") >= 0 && k.indexOf("HeartLock") >= 0) return PST("cloudKeyHeartLock");
-		if (k.indexOf("AFC") >= 0) return PST("cloudKeyAFC");
-		if (k.indexOf("FBC") >= 0) return PST("cloudKeyWCE", k);
-		if (k.indexOf("WCE") >= 0) return PST("cloudKeyWCE", k);
+		if (k.startsWith("AFC") && k.includes("HeartLock")) return PST("cloudKeyHeartLock");
+		if (k.startsWith("AFC")) return PST("cloudKeyAFC");
+		if (k.startsWith("FBC")) return PST("cloudKeyWCE", k);
+		if (k.startsWith("WCE")) return PST("cloudKeyWCE", k);
 	}
 	if (top === "OnlineSharedSettings") {
-		if (k.indexOf("AFC") >= 0) return PST("cloudKeyAFC");
+		if (k.startsWith("AFC")) return PST("cloudKeyAFC");
 	}
 	if (top === "OnlineSettings") {
-		if (k.indexOf("ECHO") >= 0) return PST("cloudKeyEcho", k);
+		if (k.startsWith("ECHO")) return PST("cloudKeyEcho", k);
 	}
 	return PST("cloudKeyNested", top + "." + k);
 }
 
- 
-function PSCloudDetailEntries() {
-	const out = [];
-	const data = PSStore.lastLoginData;
-	if (!data || typeof data !== "object") return out;
-	const src = data;
-	for (const [top, val] of Object.entries(src)) {
-		if ((top === "ExtensionSettings" || top === "OnlineSharedSettings" || top === "OnlineSettings") && val && typeof val === "object") {
-			for (const [k, raw] of Object.entries(val)) {
-				if (top==="ExtensionSettings" && /^PlayScript(Data|Received|Cache)_[ab]_\d+$/.test(k)) continue;
-				const v=top==="ExtensionSettings" && [PSStore.cloudKey,PSStore.receivedKey,PSStore.cacheKey].includes(k) ? PSStore.partitionRaw(val,k) : raw;
-				out.push({ label: PSCloudNestedKeyLabel(top, k), bytes: PSUTF8Bytes(JSON.stringify(v ?? "")), key: top + "." + k, top, sub: k, value: v });
-			}
-		} else {
-			out.push({ label: PSCloudKeyLabel(top), bytes: PSUTF8Bytes(JSON.stringify(val ?? "")), key: top, top, sub: null, value: val });
+const PSDetailLabels={
+	ArousalSettings:["唤起设置","Arousal settings"],ChatSettings:["聊天设置","Chat settings"],NotificationSettings:["通知设置","Notifications"],
+	GraphicsSettings:["画面设置","Graphics"],ImmersionSettings:["沉浸设置","Immersion settings"],GameplaySettings:["游戏设置","Gameplay"],
+	ChatSearchSettings:["房间搜索设置","Room search"],GenderSettings:["性别设置","Gender settings"],RestrictionSettings:["限制设置","Restrictions"],
+	AudioSettings:["声音设置","Audio"],MemberNumber:["玩家编号","Member number"],Name:["角色名","Character name"],Nickname:["昵称","Nickname"],
+	AccountName:["登录账号","Account name"],Appearance:["角色外观","Appearance"],InventoryData:["物品栏","Inventory"],Crafting:["自制物品","Crafting"],
+	FriendList:["好友列表","Friends"],WhiteList:["白名单","Whitelist"],BlackList:["黑名单","Blacklist"],GhostList:["屏蔽列表","Ghost list"],
+	Wardrobe:["衣柜","Wardrobe"],Log:["游戏记录","Game log"],Money:["货币","Money"],Skill:["技能","Skills"],Reputation:["声望","Reputation"],
+};
+const PSDetailGroups=["ExtensionSettings","OnlineSettings","OnlineSharedSettings"];
+const PSDetailShard=/^(PlayScript(?:Data|Received|Cache))_[ab]_\d+$/;
+const PSDetailBytes=v=>v===undefined?0:PSUTF8Bytes(JSON.stringify(v));
+const PSDetailOwn=k=>[PSStore.cloudKey,PSStore.receivedKey,PSStore.cacheKey].includes(k);
+
+function PSDetailDescription(raw) {
+	if (typeof raw!=="string") return null;
+	if (raw.charCodeAt(0)!==9580) return raw;
+	try { return LZString.decompressFromUTF16(raw.slice(1)); } catch { return null; }
+}
+
+
+function PSDetailSource() {
+	const uid=PSStore.accountNum, login=PSStore.lastLoginData;
+	if (typeof Player!=="undefined" && Player?.CharacterID==="") return {};
+	const live=typeof Player!=="undefined" && Player && Player.MemberNumber===uid && Player.CharacterID;
+	if (login?.MemberNumber && login.MemberNumber!==uid || typeof Player!=="undefined" && Player?.MemberNumber && Player.MemberNumber!==uid) return {};
+	const data={...login};
+	if (live) {
+		for (const top of PSDetailGroups) if (Player[top] && typeof Player[top]==="object") data[top]=Player[top];
+		if (typeof Player.Description==="string" && PSDetailDescription(data.Description)!==Player.Description) {
+			data.Description=Player.Description;
 		}
 	}
-	out.sort((a, b) => {
-		if (isNaN(a.bytes) && isNaN(b.bytes)) return String(a.key).localeCompare(String(b.key));
-		if (isNaN(a.bytes) || isNaN(b.bytes)) return isNaN(b.bytes) ? -1 : 1;
-		return b.bytes - a.bytes;
-	});
-	return out;
+	return data;
 }
+
+function PSDetailNative(top,k) {
+	if (top==="OnlineSettings") return typeof PreferenceOnlineSettingsValidate!=="undefined" && Object.hasOwn(PreferenceOnlineSettingsValidate,k)
+		|| ["EnableAfkTimer","RespondRemoteModListQueries","AutoBanBlackList","AutoBanGhostList","DisableAnimations"].includes(k);
+	if (top==="OnlineSharedSettings") return typeof PreferenceOnlineSharedSettingsValidate!=="undefined" && Object.hasOwn(PreferenceOnlineSharedSettingsValidate,k)
+		|| ["GameVersion","ItemsAffectExpressions","DisablePickingLocksOnSelf","AllowRename","AllowPlayerLeashing","AllowFullWardrobeAccess","BlockBodyCosplay"].includes(k);
+	return false;
+}
+
+function PSDetailGroup(top,k) {
+	if (!k) {
+		if (top==="PlayScriptData") return "PlayScript";
+		if (top==="ECHO_INFO2") return "Echo";
+		return /^(AFC|HL|HeartLock|LSCG)/.exec(top)?.[1] || "BC";
+	}
+	if (PSDetailNative(top,k)) return "BC";
+	if (top==="ExtensionSettings" && PSDetailOwn(k)) return "PlayScript";
+	for (const [rx,name] of [[/^(?:WCE|FBC|BCE(?:Wardrobe)?$|Ulist$|Uwall$)/,"WCE"],[/^AEE/,"BC-AEE"],[/^ECHO/,"Echo"],[/^(?:BCResponsive|Responsive)/,"Responsive"]]) if(rx.test(k)) return name;
+	return /^(AFC|BCX|BCT|MBS|LSCG|BCAR|EBCH|MPA|HSC|UBC|DOGS|CRE|BCNotifyPlus)/.exec(k)?.[1] || k;
+}
+
+function PSCloudDetailEntries() {
+	const out=[],data=PSDetailSource();
+	const add=(top,sub,value,parts,broken=false)=>{
+		const key=sub==null?top:top+"."+sub;
+		if (value===undefined && !broken) return;
+		let label=sub==null?PSCloudKeyLabel(top):PSCloudNestedKeyLabel(top,sub);
+		if (sub==null && Object.hasOwn(PSDetailLabels,top)) label=PSIO(...PSDetailLabels[top]);
+		else if (label===PST("cloudKeyOther",key)) label=PSIO("账号字段","Account field");
+		else if (label===key) label=PSDetailNative(top,sub)?PSIO("BC 原版设置","BC setting"):
+			PSIO("未识别的插件设置","Unrecognized mod setting");
+		const bytes=broken?null:PSDetailBytes(value);
+		
+		const stored=PSDetailBytes(parts)-2;
+		out.push({top,sub,key,label,group:PSDetailGroup(top,sub),value,bytes,stored,broken,parts:Object.keys(parts).length});
+	};
+	for (const [top,val] of Object.entries(data)) {
+		if (!PSDetailGroups.includes(top) || !val || typeof val!=="object" || Array.isArray(val)) {
+			add(top,null,val,{[top]:val});continue;
+		}
+		const ext=top==="ExtensionSettings";
+		for (const [k,raw] of Object.entries(val)) {
+			const shard=ext && PSDetailShard.exec(k);
+			if (shard && Object.hasOwn(val,shard[1])) continue;
+			const parts={[k]:raw},own=ext && PSDetailOwn(k);
+			if (own) for (const name of Object.keys(val)) if (PSDetailShard.exec(name)?.[1]===k) parts[name]=val[name];
+			const value=own ? PSStore.partitionRaw(val,k) : raw;
+			add(top,k,value,parts,own && value==null && raw!=null);
+		}
+	}
+	return out.sort((a,b)=>b.stored-a.stored || a.key.localeCompare(b.key));
+}
+
 
  
 function PSCloudInfo() {
@@ -1903,7 +1989,7 @@ function PSCloudInfo() {
 		extensionChars = json.length;
 		extensionBytes = PSUTF8Bytes(json);
 	} catch (e) {   }
-	const used=snap.total==null?null:Math.max(0,snap.total-(snap.keys?.ExtensionSettings || 0)+(ext?extensionBytes:(snap.keys?.ExtensionSettings || 0)));
+	const used=snap.total==null?null:PSStore.accountBytes(ext || PSStore.lastLoginData?.ExtensionSettings);
 	return {
 		limit,
 		packetLimit:PSCloudLimit(), keyBudget:PSStore.cloudBudget(),
@@ -1913,11 +1999,12 @@ function PSCloudInfo() {
 		available: used==null ? null : Math.max(0,limit-used),
 		self: ext?.[PSStore.cloudKey]!=null ? bytes(PSStore.cloudKey) : (snap.self != null ? snap.self : PSCloudSelfBytes()),
 		capKB: PSStore.cloudCapKB(),
-		keys: snap.keys,
+		keys: snap.keys ? {...snap.keys,...PSMeasureDataSize(Object.fromEntries(Object.entries(PSDetailSource()).filter(([k])=>PSDetailGroups.includes(k) || k==="Description")))} : null,
 		extensionChars,
 		extensionBytes,
 	};
 }
+
 
  
 function PSCloudBioUsage() {
@@ -2465,6 +2552,7 @@ function PSDeleteNode(scriptId, nodeId) {
 	return true;
 }
 
+
  
 function PSMainChainOrder(sc) {
 	if (!sc || !Array.isArray(sc.nodes) || !sc.nodes.length) return [];
@@ -2486,6 +2574,7 @@ function PSMainChainOrder(sc) {
 	}
 	return out;
 }
+
 
  
 function PSMoveNode(scriptId, nodeId, dir) {
@@ -2653,8 +2742,10 @@ function PSUpdateNode(scriptId, nodeId, patch) {
  
 const PSEscapeRegExp = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+
  
 const PS_WORD_CHAR = /[\w\u4e00-\u9fff\u3400-\u4dbf\u3040-\u30ff\uac00-\ud7af]/;
+
 
  
 function PSMatchInfo(text, sc) {
@@ -2684,6 +2775,7 @@ function PSMatchInfo(text, sc) {
 function PSMatchText(text, sc) {
 	return !!PSMatchInfo(text, sc);
 }
+
 
  
 function PSTriggerTargetOf(text, sc, match) {
@@ -2723,6 +2815,7 @@ function PSTriggerTargetOf(text, sc, match) {
 	return matchOne(full);
 }
 
+
  
 function PSTriggerTargetAttempt(text, sc, match) {
 	const a = String(text).trim();
@@ -2750,6 +2843,7 @@ function PSExportJSON(share = false) {
 		scripts: PSStore.state.scripts,
 	});
 }
+
 
 function PSIO(zh,en) { return PSUI.lang === "en" ? en : zh; }
 function PSIOCheck(ok, zh, en, where = "") {
@@ -3048,6 +3142,7 @@ function PSIOValidateScript(sc) {
 	}
 }
 
+
 function PSShareCode(bundle) {
 	const payload=PSCodecEncode(bundle,"s1");
 	if (!payload) throw Error(PSIO("无法生成分享码，请下载 JSON 文件。","Cannot encode this selection. Download JSON instead."));
@@ -3117,6 +3212,7 @@ function PSReadImport(text) {
 	const globals = new Set(Array.isArray(data.requiredGlobals) ? data.requiredGlobals.filter(x=>PSIOKey(x)&&x.length<=32) : []);
 	return {scripts:norm.scripts,folders:norm.folders,globals,warnings,account:PSStore.accountNum};
 }
+
 
 function PSCopyPlan(sc) {
 	return {id:PSUid("s"),nodes:new Map(sc.nodes.map(n=>[n.id,PSUid("n")]))};
@@ -3334,6 +3430,7 @@ function PSClearAll() {
 	PSStore.requestSave();
 	PSToast(PST("toastCleared"));
 }
+
 
  
 
@@ -3723,6 +3820,7 @@ function PSOutfitRestoreDetached(C) {
 	}
 	if (!st.outfitTemps.length) delete st.outfitTemps;
 }
+
 
  
 function PSPkgSnapshot(pkgId, C, groups) {
@@ -4750,6 +4848,7 @@ function PSEntriesOf(sc) {
 	return [{ ...(sc.graphVersion === 1 ? sc.graphEntry : {}), id: "", name: "", startNodeId: sc.graphVersion === 1 ? sc.graphEntry?.startNodeId || null : null, triggers: Array.isArray(sc.triggers) ? sc.triggers : [] }];
 }
 
+
 const PSTimeEntryLastAt = new Map();
 const PSTriggerLastAt = new Map();
 
@@ -4968,6 +5067,7 @@ function PSClassifyGagEvents(evs, before, after) {
 	return evs;
 }
 
+
 function PSLocalItemEligible(sc) {
 	if (sc.pkgId) {
 		const rec=PSPkgFind(sc.pkgId);
@@ -4975,6 +5075,7 @@ function PSLocalItemEligible(sc) {
 	}
 	return sc.kind!=="item" || (!sc.itemNoItem && PSCharCarriesBind(Player,sc.itemBind));
 }
+
 
 function PSMatchesBoundEvent(sc,d) {
 	if (!d?.asset || !d.group) return false;
@@ -5446,6 +5547,7 @@ function PSAskAccept(body, owner, cb) {
 	PSUIAskAcceptNext();
 }
 
+
  
 
 let PSActive = null;        
@@ -5555,6 +5657,7 @@ function PSTargetInRoom(num) {
 	return false;
 }
 
+
 function PSTriggerName(num,names) {
 	const self=typeof Player!=="undefined" ? Player : null;
 	if (!Number.isSafeInteger(num) || num<=0 || num===self?.MemberNumber) return PSCharDisplayName(self) || "我";
@@ -5650,6 +5753,7 @@ function PSTimeRuleMinutes(tz) {
 	} catch (e) { return null; }
 }
 
+
  
 function PSTimeRuleMatch(rules, nowMin) {
 	if (!Array.isArray(rules)) return null;
@@ -5672,6 +5776,7 @@ function PSTimeRuleText(rules, nowMin) {
 	return (r && typeof r.text === "string" && r.text.trim()) ? r.text : null;
 }
 
+
  
 function PSNormalizeTimeRules(arr) {
 	if (!Array.isArray(arr)) return [];
@@ -5692,6 +5797,7 @@ function PSNormalizeTimeRules(arr) {
 	}
 	return out;
 }
+
 
 function PSNormalizeTimeJudge(n) {
 	if (!Array.isArray(n.timeRules)) {
@@ -5739,6 +5845,7 @@ function PSNormalizeTimeTriggerRules(arr) {
 	}
 	return out;
 }
+
 
  
 function PSTimeTriggerScan() {
@@ -5815,6 +5922,7 @@ function PSNormalizePlayerIds(arr) {
 	}
 	return out;
 }
+
 
  
 function PSNormalizePlayerBranches(arr) {
@@ -5899,6 +6007,7 @@ function PSNormalizeRelationBranches(arr) {
 	return out;
 }
 
+
  
 function PSAFCIsExtendedLover(C) {
 	try {
@@ -5919,6 +6028,7 @@ function PSAFCIsExtendedLover(C) {
 	} catch (e) {   }
 	return false;
 }
+
 
  
 function PSRelationSet(C) {
@@ -5953,6 +6063,7 @@ function PSRelationSet(C) {
 function PSRelationOf(C) {
 	return PSRelationSet(C)[0] || "none";
 }
+
 
  
 function PSJudgeRoll(node, targetNum, scriptId) {
@@ -6243,6 +6354,7 @@ function PSCounterRecordNode(scriptId, nodeId) {
 
  
 
+
 const PS_LOTTERY_COLORS = Object.freeze(["red", "yellow", "blue", "green", "white", "purple"]);
 const PS_LOTTERY_COLOR_MAP = { red: "#e74c3c", yellow: "#f1c40f", blue: "#3498db", green: "#2ecc71", white: "#ecf0f1", purple: "#9b59b6" };
 
@@ -6405,6 +6517,7 @@ function PSJudgeAddPlayerBranch(scriptId, nodeId) {
 	return branch;
 }
 
+
  
 function PSJudgeAddRelationBranch(scriptId, nodeId) {
 	const sc = PSFindScript(scriptId);
@@ -6441,6 +6554,7 @@ function PSJudgeAddRoomBranch(scriptId, nodeId) {
 	PSUpdateNode(scriptId, nodeId, { roomBranches: branches });
 	return branch;
 }
+
 
  
 function PSJudgeBranchSubtree(sc, judge) {
@@ -6562,6 +6676,7 @@ function PSJudgeSwitchType(scriptId, nodeId, newType) {
 	}
 }
 
+
  
 function PSNodeEdges(nodes) {
 	const byId = new Map(nodes.map((n) => [n.id, n]));
@@ -6606,6 +6721,7 @@ function PSNodeConnectionWouldCycle(nodes, fromId, toId, explicit) {
 	return false;
 }
 
+
  
 function PSBranchNodeSet(nodes) {
 	const byId = new Map(nodes.map((n) => [n.id, n]));
@@ -6637,6 +6753,7 @@ function PSBranchNodeSet(nodes) {
 	});
 	return set;
 }
+
 
  
 function PSNodeConnect(scriptId, nodeId, port, targetId) {
@@ -6753,6 +6870,7 @@ function PSNodePreviousOf(nodes, nodeId) {
 	return null;
 }
 
+
  
 function PSNodeIncomingInfos(nodes, nodeId) {
 	if (!Array.isArray(nodes)) return [];
@@ -6847,6 +6965,7 @@ function PSNodeDisconnectPrevious(scriptId, nodeId) {
 	return PSUpdateNode(sc.id, prev.id, { nextId: null, stop: true });
 }
 
+
  
 function PSAddNodeAfter(scriptId, nodeId, opts, autoPlace = false) {
 	const sc = PSFindScript(scriptId);
@@ -6906,6 +7025,7 @@ function PSChatReplyId() {
 	return undefined;
 }
 
+
  
 function PSSendEmoteDirect(content) {
 	if (!content || !PSCanSend()) return false;
@@ -6960,6 +7080,7 @@ function PSSendAction(text) {
  
 let PSLeaveNodeActive = false;
 
+
  
 function PSSendLeave(node) {
 	const force = !!(node && node.force);
@@ -6997,6 +7118,7 @@ function PSSendLeave(node) {
 
 const PSSendByType = { chat: PSSendChat, rp: PSSendRp, narr: PSSendNarr, action: PSSendAction, leave: PSSendLeave, outfit: PSSendOutfit };
 
+
  
 function PSSendJudge(node) {
 	const A = PSRunContext();
@@ -7018,6 +7140,7 @@ function PSSendJudge(node) {
 PSSendByType.judge = PSSendJudge;
 
  
+
 
  
 function PSOutfitClassOf(b, family) {
@@ -7071,6 +7194,7 @@ function PSOutfitClassAllowed(cls, flags) {
 	return false;   
 }
 
+
  
 function PSDecodeOutfitCode(code) {
 	let text = String(code || "").trim();
@@ -7098,6 +7222,7 @@ function PSDecodeOutfitCode(code) {
 		return out.length ? out : null;
 	} catch (e) { PSErr("PSDecodeOutfitCode", e); return null; }
 }
+
 
  
 function PSOutfitRemoveDependents(C, removed, fromSelf, params, allowGroup) {
@@ -7141,14 +7266,17 @@ function PSOutfitRemoveDependents(C, removed, fromSelf, params, allowGroup) {
 	return Array.from(removedSet);
 }
 
+
 function PSOutfitRemoveSlot(C,group) {
 	InventoryRemove(C,group,{refresh:false,removeItemOnRemove:[]});
 }
+
 
 function PSReplaceAppearance(C,items) {
 	if (typeof InventoryReplaceAppearance==="function") InventoryReplaceAppearance(C,items,{refresh:false});
 	else C.Appearance=items;
 }
+
 
 function PSNativeSavedWear() {
 	return typeof InventoryWearItems==="function" && typeof ServerBundledItemToAppearanceItem==="function";
@@ -7165,6 +7293,7 @@ function PSOutfitBundleItem(C,group,name,saved) {
 	}
 	return ServerBundledItemToAppearanceItem(C.AssetFamily || "Female3DCG",bundle,{C});
 }
+
 
 function PSOutfitWearSaved(C,group,name,saved,src) {
 	const before=Array.isArray(C.Appearance)?C.Appearance.slice():null;
@@ -7201,6 +7330,7 @@ function PSOutfitWearSaved(C,group,name,saved,src) {
 		return null;
 	}
 }
+
 
  
 function PSApplyOutfit(C, bundle, opts) {
@@ -7333,6 +7463,7 @@ function PSApplyOutfit(C, bundle, opts) {
 	return blocked > 0 ? "partial" : "full";
 }
 
+
  
 
  
@@ -7364,6 +7495,7 @@ function PSOutfitPrepareBundle(node, bundle, family, mode="normal") {
 	return out;
 }
 
+
 function PSWearRef(ref) {
 	if (!ref || typeof ref!=="object" || Array.isArray(ref)) return null;
 	const {group,name,craft="",by=0}=ref;
@@ -7382,6 +7514,9 @@ function PSWearRefs(n) {
 function PSOutfitSelection(n) {
 	const refs=PSWearRefs(n);
 	return {...(n?.outfitOnly===true?{outfitOnly:true}:{}),...(refs.length>1?{outfitPicks:refs}:refs.length?{outfitItem:refs[0]}:{})};
+}
+function PSWearModeLabel(n) {
+	return PST(n.outfitItemsMode==="override"?"outfitSelectedOverride":"outfitItemsModeAdd");
 }
 function PSWearLabel(n) {
 	const refs=PSWearRefs(n);
@@ -7444,6 +7579,18 @@ function PSReceivedOutfit(A,n) {
 	const ask=n.outfitSafety!=="temp" && (policy==="manual" || (policy==="semi" && PSRelationDecision(A.outfitSource ?? A.ownerNum)!=="ok"));
 	return {...n,receiveScope:limited?policy:n.outfitSafety,receiveAsk:ask};
 }
+
+function PSWearWouldRemoveOther(C,current,asset) {
+	const list=current?.Asset?.RemoveItemOnRemove;
+	if (!list?.length) return false;
+	const diff=typeof AssetGetRemoveOnItemRemoveDiff==="function"
+		? AssetGetRemoveOnItemRemoveDiff(list,asset.RemoveItemOnRemove || []) : list;
+	return diff.some(rule=>{
+		const other=InventoryGet(C,rule.Group);
+		return other && other!==current && (!rule.Name || rule.Name===other.Asset.Name) &&
+			(!rule.TypeRecord || typeof CommonObjectIsSubset!=="function" || CommonObjectIsSubset(rule.TypeRecord,other.Property?.TypeRecord || {}));
+	});
+}
 function PSWearStart(A,n,done) {
 	if (A.outfitSource!=null) {
 		n=PSReceivedOutfit(A,n);
@@ -7453,7 +7600,13 @@ function PSWearStart(A,n,done) {
 			return done();
 		}
 	}
-	const refs=n.outfitOnly?PSWearRefs(n):[];
+	let refs=n.outfitOnly?PSWearRefs(n):[];
+	if (refs.length && n.outfitItemsMode!=="override") {
+		const target=PSWearTarget(n,A);
+		if (target) refs=refs.filter(r=>!InventoryGet(target,r.group));
+		if (!refs.length) return done();
+		n={...n,outfitPicks:refs};
+	}
 	let index=0;
 	
 	function next() {
@@ -7489,11 +7642,16 @@ function PSWearOne(A,n,ref,approved,done) {
 			ChatRoomOwnerPresenceRule("BlockAccessSelf",C) || ChatRoomOwnerPresenceRule("BlockAccessOther",C)) return finish(blocked);
 		if (C!==Player && (!job.allowed || !ServerChatRoomGetAllowItem(Player,C))) return finish(blocked);
 		
+		const current=InventoryGet(C,ref.group);
+		if (current && (n.outfitItemsMode!=="override" || PSWearMatches(ref,current))) return finish();
+		
 		const denied=InventoryGroupIsAvailable(C,ref.group,false);
 		if (denied) return finish(denied);
 		if (StruggleMinigameIsRunning()) return finish(busy);
 		const row=PSWearRows(C,ref.group).find(r=>PSWearMatches(ref,r.item));
 		if (!row || row.worn || row.status) return finish(!row?unavailable:row.status);
+		if (PSWearWouldRemoveOther(C,current,row.item.Asset)) return finish(PSIO(
+			"替换会连带移除其他部位的物品，已跳过该件","Skipped: replacing this item would remove another slot’s item"));
 		if (n.outfitSafety==="temp") {
 			job.temp=PSOutfitTemporary(A,C);
 			if (!job.temp || job.temp.bound.has(ref.group)) return finish(PST("outfitNoBind"));
@@ -7535,7 +7693,7 @@ function PSWearOne(A,n,ref,approved,done) {
 					finish();
 				}
 			});
-			if (!PSUIConfirmOpen({title:PST("outfitAskTitle"),message:n.outfitOnly?PSWearLabel(n):PST("outfitAskBody"),confirmLabel:PST("outfitAskOk"),
+			if (!PSUIConfirmOpen({title:PST("outfitAskTitle"),message:n.outfitOnly?PSWearModeLabel(n)+"\n"+PSWearLabel(n):PST("outfitAskBody"),confirmLabel:PST("outfitAskOk"),
 				onConfirm:job.confirm,onCancel:()=>finish()})) return finish(blocked);
 			
 			const pending=()=>{if (PSUI.confirmOkCb===job.confirm) later(pending,250);};
@@ -7631,10 +7789,12 @@ function PSSendNode(node) {
 	catch (e) { PSErr("PSSendNode", e); return "blocked"; }
 }
 
+
  
 function PSPlayableNode(n) {
 	return n.enabled !== false && (["leave","judge","call","var"].includes(n.type) || (n.type==="outfit" && n.outfitOnly===true) || !!PSNormalizeText(n.text));
 }
+
 
 function PSGraphPlan(sc, opts) {
 	const entries = PSEntriesOf(sc);
@@ -7923,6 +8083,7 @@ function PSRun(s, nodes, triggerNum, targetNum, opts) {
 	return A;
 }
 
+
  
 function PSNodeNext(A, cur) {
 	if (cur.type === "judge") {
@@ -8075,6 +8236,7 @@ function PSFinishRun(A) {
 	PSDrainEntry(A);
 	PSUIRenderStatus();
 }
+
 
 function PSDrainEntry(A) {
 	const next=PSQueue.find(x=>x.id===A.scriptId && x.entryId===A.entryId);
@@ -8260,6 +8422,7 @@ function PSRangeMax(value) {
 	return value!=null && Number.isFinite(Number(value)) ? Number(value) : 1;
 }
 
+
 function PSRandomBounds(node) {
 	const calc=node.varOp==="calc";
 	const prefix=calc?"varCalc":"varRandom";
@@ -8315,6 +8478,7 @@ function PSVarApply(A, node) {
 	const result=PSArithmetic(PSVarGet(name,A,sc,scope),operator,right);
 	return PSVarSet(name,result,A,sc,scope);
 }
+
 
 function PSExtraTimer(A,fn,ms) {
 	if (!A.extraTimers) A.extraTimers=new Set();
@@ -8568,6 +8732,7 @@ function PSStop() {
 	return PSAbortCore(false, "manual");
 }
 
+
  
 function PSScriptUsesTarget(sc) {
 	if (!sc || !Array.isArray(sc.nodes)) return false;
@@ -8578,6 +8743,7 @@ function PSScriptUsesTarget(sc) {
 		return false;
 	});
 }
+
 
  
 function PSTriggerFromText(text, senderNum) {
@@ -8606,6 +8772,7 @@ function PSTriggerFromText(text, senderNum) {
 		PSFire(sc.id, { senderNum, targetNum: target ? target.num : undefined });
 	}
 }
+
 
  
 
@@ -8676,6 +8843,7 @@ function PSInteractHas(sc, group, action) {
 	return sc.interactActions.some((x) => x && x.g === group && x.a === action);
 }
 
+
  
 function PSInteractActivityNames(baseGroup) {
 	const family = (typeof Player !== "undefined" && Player && typeof Player.AssetFamily === "string" && Player.AssetFamily) ? Player.AssetFamily : "Female3DCG";
@@ -8744,6 +8912,7 @@ function PSInteractActivityLabel(baseGroup, activityName) {
 	} catch (e) { return activityName; }
 }
 
+
  
 function PSActEntriesFor(C) {
 	const out = [];
@@ -8786,6 +8955,7 @@ function PSActEntriesFor(C) {
 	return out;
 }
 
+
 const PS_ACTIVITY_BTN_ICON = "data:image/webp;base64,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\x2f/Ab+Wf1D/S/3f/Of+P/Ef/\x2f/2/d/69/26/7nud/rX/4/z/cKjMozKMD6Tn9HzOY0jBtBTqJfTgiD6yDArJU/c9HJwqeWZL5l6HeRl72ERk9Cve9EkDAbnbRT/ZetHIp16PWe2JpN+ajwaX/3NfFpuKgrNlE4wmCFC1uHYDPM+dIzPC/IoS+wKDsErFSEegjhxzGomOsh7AEu/ZsRJ+fOBNNfbNL0mU2lKvWZ01AkM4b/BA7HZ2od7Xxqia0rO35S12xNn4+d10L2u/dZhGxOznuXvCu9f5Ib1AfZqiv3n+mx8NeUcfffy3XGS6eVbQ6ewvXiKkvVT6LmMaObokk9qBLfSle2RWmKW+HNycdJ2p04rVmKcIRep0CBNvt4aNawab2Bn+sh516HV6Aj27WZ/Y2neZr3HvI/aQalgSRjRCpvjIja9fbWOpv/ZmKj1TSTn/asZ/cnE2QyHK/f2kPtrFcbgF8AJGOotypUslIwFwDsj57wMGYCoQuVoEgJJOVbHp/fbpRJhFwkVBCdoYQCvrU5j+Ud7UZbDkyTaCvtLqnJE3/Oy/2J9i/\x2fkfBRapq5L/5Kx6CVzFfmC6pcbpW8uv9m1Ra1D+egHA7NKEpOGGwp4j5SQ7WQxsV5CWOueFOeCsc9OOrpULlTtE6kyRvwqcLNoMgBsIo40cSLp2pcs8qfITte+ieHGCGfnQIOIiRMBQhrfJ6zppGFV/3T25B6JGF/Nq6iyH8GmedRwIkfvFjpvHPNdVL8Y507eDEu5RZjzZAAe5VtSsSFe/DLaBUaSmU8XWv7MTxUAgzI9K854Sml982vnmn8Pf5JuVtwgvzi2SSXxmvQ8xKjv2cr4jEpsqmykNyxriBLgdlBKmho1PstN7z6bQap3nnds2+bKFAAp0j2MDFNfpTwd5Du5zspENs/90JgoV1qscOeJa+0fiAQvMc5JY8esHhSoH0imrN/EH9Q/09Ro9ts1duV+2u1uppzvuP9hOVI1ubFbOlO1SrZe1gAA/v+PvAL7Ric1wIuUYcVuC759BI31XimKgp9sfCfxvYxgM8EKs9mczz/iLnCxns9nk+QeS7a2b0I0fEwxgccClBqdQWP3CQMPdJp0Kz6m/7Ht0fp8g7+d9wda4jd+d8/4eL3SOBhaDD7hWmnExoCg9j7ZrdzSSNw1JmaKBhyW+UkvfguV4iKGrz4GsMlzWYg1WzNAhTeybBfH4k0PQC2SqGAYbl7b+eyfP5I3YQMtmaJdIm0QpiwGPT2YXEc9BLO+Y8or6osT/499GOC9LHJ9+bmTASFX2ZxK5JTAFB0CgeNYN/FvbIjuH58aYRx6LUmgZr5ks8xj2L1zOw9W1zEVxkpZd7LWXyTHsd1XhbdLUwewPST+46oYvmbchh85j33f5nYGM31b1KeS7ZSj/5VqPkIJwyFP8U3TD+ftfqiZAYfH9RD/\x2fnMZN/\x2f85n+Mbw+0DBgbu1MgeAAwleGPqHTjclqWPsM/5orl6GlI83gNO8O0YsGVovGzek+T0yyzCeTA0SB9EpnOzVML/OYQsbCSLWSiuX0hqIa/fFY8+FsBuauDo1jXXaQkqA/F0uKywdqP1tArBCM8Yd3oN/8XJD7uF+TNHHKsSmpU7xIGAciHqsepp9c4TOoVwBHlic66slDhZJEPXiJZ/bNtlmFoO0th/yGARhPsKudpcHr8zgHgu5/UMp2K7k+fMhT8CxK5lNF+qPt01v7ZX/qTJN0VF3vajx22XqL62jKeJsiWA7kiQfw5xUNgkP76j3sLqRTFoh4l5J1GKSpAOg/3tAIM/NSebWnTXSR2oLBsXjZj4nSXg3664fhqoX15aYhQ92E9yJdfeHDwe2Vf0tuliH7eXTB+NZOoiUtURSCtIrTPWWpsQimKuSDQCMhoei0xDeUTyteZz7W1MQHBu5aKU6lPxN2HmLiLrUgteDLXwyLAg5KR7XQQ4octJkRGgckZc5fwLRW54Mg0VACPj5TpvGjvBDRDCM0xNwc6PRH1HOdNHOIOkFJt1i5OefZMHlBtkQ0cm4C8vF0YLSxitWTXGicmwqunpa13CZvPT6PazhkHtIRuguZbVxBnBmJ3Q/kGTL/4jgADxeEsWJzT44G50G/iruHWj7onEco0UeKHlA4IkqqydXY5h3Sz3nkqqb5FTLNREC8VQ1yWcqUaWGa1NyW3n2xtHGneI/fTETDd4blchWOGtId7HLe1SQFBDLb4EF0ta3ZB10B/BaGFB1OFHJoEEiX32lhDXr9228ODPFkS4N7r4joxBVOl7WZcDk58dXE67B+taAfg0HS5BGAimZKduuEobY8R2tNe1KMoroWI911bogNqHEXHe9z+h4DZsJ8+xfRX4DFTdbrBtVKzKlu+LsGq36x8IL45lVzPUU3Jz7bpuvN4RjXoncfQf8C0AI50H8CY5guhBBGzBJWJFoPoTR7yvjfkXv8W/Jn21Kwz3WewM2CwkImcJUamTPXlRyElJInJTON2CQtiYdPuUBTD5PqHHCHDeRPRjTnsaHyjPd03z6WrOJUr2/QiCHvpyR3ms3SQQJnLfPC6t/LMeCRf8nTnugxOMmffYX5zlXx0QX8HXlBu6AcZx1clZkrbUPhF0wWzmtxfAjZ0zmi4UhKUumc4SxmXjhu7eCc/NEQZX3KrIvO017NNO50d9Wc/HxBUws2CbqkAbVc5WMiUucZpKKR1TUslKBohNoLtnaGhKkx44Zc4bvRo4DeVT5uopBQEfe7YZS3UGzPTj/lUYtth0OwtmBD2dzakhmVD3yjsyQ9l1KWs1QP4WHS2cilOdaG04D953yekCbDnV6+g02EBhdm1+IaqtaWmrtvYf2G1Ty3yQ/vQffIA23hvLMznvLAkFQ/rmpE9oD/GMtndEa/TkAveN+ig5+Ggdp27sUO0YGTXvvPpKEVWESfu+uC3wZiP57daXJioBJRwYV3kvL/+0LD3W6jBW0rVhp2zmO8N0ZlrYuAi+13q1qSuetM52nx8mqXFcaQBUrgefPSMgjsi7EIGjDAHxypEXVQblf/32l/\x2fG1n/\x2fDDWCVD6Gc+7W+ieJF/3VJ/\x2fum8reHwDGbzwXIODAVeXM4OTvsTOM44GrzOQuy/1WRXWr9hv1gkk7HAYLTwoTN+QopeF/OV4c3hmI/KxivKcaQF/1NWwTHzJWI3L04Q9r2lmG9Pw4KidzGJuG1aF8lPXctN2Dt7cdMlu+Fc21vnV6X7xlH0tTtFf46E+2EZjq+JMi6vKkltRVDFL6S1cXXr+97O21C40nNQzDOhiqnigo+HTdOUcx6EGEcue4XQhaU/UWk4RV9PduY8ZlDj9wPonoLE+LFXqyh0N/ZESPPNdzi4LibZIr6clNUIln8/ZTFWpo9dXvpqyT4NDlho8AhW9bMTFPf6+zClQrWo4r1dO7hECD36fepmK+Fwh9LV5WAsO1NPbVrZIGg8T5iW1uO75L7fn3DrCxZQngy6AF57dsC9eJHU3GZnaSsRnAlW4NeA28gV4U/MIxnznN5K0qnzgnQqeewHawKSu/YJia3zGNrcOXGw/Oq2W1RR9SY7nkzBjbh+fqTUJqVAXrjnBm95TnNkZkVAEydJVrjcT2Lol2dOq6P9p3/yx77c335lYqXSHfAKKAHvA2pLhaIhfEThklJedwRZeOcXh0OD76JyKylgGwbU603GWIVJSkP45gzIPyx3mBbX2W/PuqA2qDN3RhyuR9U9pgNabm4u0yh+0qjIpsybH6OtViwqJKXAPmSO78q7HqVc3Yjl5/1ccym7LvfwQCl6bGKu59Mww+Ni66bgZ5PT2SBxEfzZSIHHv65cP2b6LriOU+TEDrh9G325phoGXEa+fq9/2UPTbxoAM7nmYijRy0xgONwjj3oFJ2RJGOT7WwQt0U9gYYKJzN3rwyuu3N0AwV1Hh28UqlEbhO9kCMnoZhl6qcsG7QkFSlr2niaTXceWiLuuuaeuD3mPF1AtlcFg8kAuVIVpTwrX03D2GsAA2bf7nj7jBRIBs9aMLCy6hYlKWh9Zuqzs3tx3yP6n3A/zP8xZ8RepV8zv5V8569Exu3dZykbFdykKYk63yfI55lg1zXTwL8HWCOvNYC9hV6NHxydpivW5Zrk+nFhcRll+Mmyrwt7aHkBrPqE/HMjMpTH1uagR+C83rMB+lcNJHHBSl9eoGfK+Jev7rq2ji8xRm4/Hb7R/JmMtZFO64ObN+q3FjyIJ08TTttnIivaWOmROWsN8YBOced4TzTg8lMVVuW7psrZr3coAacfymr1hKp2sWBdYAhdzLMbndBBj/aZEDzsh5bYEF8BWJ4IHFZJMoejLdetz7DnAtJS32n1F2Med8WFvy05+LECkFc/QOktV86FbR+guaY0qBFF3T/pr/G/9UpBtWuGjGq6gI+agchGek9avJS2V6Hr6fA2w3KfbE1bdBdbOvRKjGRPNYXdPYhXKLgnxvblSuI7I7LkHnHcWqcYipMGpXk2oF6rdOrCPMX8hlK9HGUFhWK9anXY+zj41/ZB9ta4sbqgAba11fnZ01cWfVgBHY2mnOhdcXq8uPqXjIB/\x2f9/re7gc7z5g05nxCacncwQQTqRoO3OlyNGT/6pdhEDDX/qEZPzX95j6R0sK5KkITdE/xB9jCglU6rvoJ/HoOrGa9rMlI8UZxuJV1QaFik+9Wu7nT4UR4qRvmXVuCSmTrjDTOmJfJDxVJJ0aEt4IM4R5/y6Zq0ii4AzSa0MA2UYJjYSZrrCBztQSS4bO7IJTQeNHLkmyio2VWM0XF96+F0yiNHPG38HtVNLLXd4kh5keBLsw1G2/\x2f/CAefAK3m9L1vehZPlQug6B2/bIs9Q9aRozxsEUrCz7qCOz70YdS8UnkmOlXtD1p1oaJabyHZ/qb6GKLbWwnAZC/ZcnJXFHxtUeX+kmPYT6sAinXdH8HQZfohIg3jwhr/x16WAdLK8yFNVQPYiupdzGMxFxFeEXTjt4ZfdxcV0QcF/58iE20Qj8QFOSjD5pBG8PjJ46Cfx5y9fCWKHb+MKRBtRISZ2B7FZN3Nua2DFau4et0rQ2tKUqalR9JPN6ey/aJNWEgEziX/GTtF9fVZFZL0BcGIeN2J4NL7DBmkTvXtEWGv4/GR3cf3YUKwrBmvcz+gJDnSeVR1zrnb/g7O7D71MiJm4CrecwMYIuRy6GiW24CVJ5muAB+N8/0bsmNcGKXebB3t2Ke4X9/mCoiGVh7ntN82tGEll9K+9uxMHZ8P670GIl/jSr4lAljyIXxCloMDLMZAuwFAPBqbVVdeLUGHXO2rZCI5SwNSilOuUMOlnfkewkuEcQCe341m3jXFItq/vf3I+2eu8AsbkQnU7+4P9k7OdjJvX8oSym8SmKGwPlnPOBq2pbXtzVWmha8uoW2mQj9A3ih/YQHxnoZdlBTM7JYZYuPPGUOYmey2/PQxVnnRG/Eum04lCTHKQemPPQeSEMTLYyuGyU2W3B/TLB21AMjgwtMd2ms3yhFaATUrS65Bupl1YGwj3/6Vufp1VkeFbGW4MBNSe+CQVGtXnvtJj915g+tttIgac/y/+J/\x2fZiUO4H3a3TaVPs/vZJmAPcDsTGl2kG6Hv0nb722OUod/0JzZ7zUkHJmONpLfjmNtD/HWc970CvIKKinQl+byDbisEJeVqb65IXht35ChSsx0O+oZVQB5o0dgmUunSifa792QUL6ro2bhrMRVB6E/WEZ8u8kks8GF3HCBsyQ+FdoaxJZKO6kZvryvoozRxYdzphKDoaP2GaXHoRnz3K58RN8sGhrKxDhmv81eL54O65bF308jyE/mrSPDOeAta/IaGSh3ih1NOa7Rvjshict1q1DU4pleJxLdZU2bY4cmr2xyw7p3o1MroShOl/gzrCaOFnvL+dF3NqKWDruUIkUBucPWSIfEWZhPAfF2WepjwfLpnwzY8mXcb5sBXJW4YE+mpCm2WFfhVM4o8eRgqVaMGWSRB5nbnx/7xhU8U/Ubk41/aZLYZP+o3S4kV3U0kfU9VmW+du7kb2QtHS7GFoNCc+n4ZjCK7I1Er/oVkArld6vKy22Gm1cYy3VavTxeiv5wMe23w8X76OqJKDHZgbcdw68WRcflXYbvtvI2WMO1FF2G8LbJvluB7gCrcVwcEdOFxydKK2Fq8/x3P/2t+9HxLxomSQSucxn+yN+iwqiWifEfmK1CWQdQGc80juOVbmcYvjs/nWhqDPMBhCyZjkamy/ltOcAJa9XfGaMK08FYqOhiYjsnx9mOjzD6occ42XobYvWKgN4/\x2f/dnQA/OmDYvJKSgsRsThc/k5xHYuaSYtI6NjpxktjWiHEwr4LpdrgWEti3kD3mHXS85KikDMLsoFf6jAeMzB1YfCaFnSKmEgcxRRJ1GaVpF4B7WvUWCKAXTNoU6qp+aDy3mkoppzwqHsFR5Wf+V5zjvZw03esQejHRzWbg4J7j1vyjd882XKb2bo1cGeDg+f7jmk9ASKgC2TzLK4V8DPnKQab/YeiEHYAnBvzeW1W3WRnuj5O28DW2wHQVUjupSv8ePxAb36tsgSLfy1+zE3/eh0/C+Ms6VXUZjA7LvliZ2/qmBEq9Xup74XbSEdzZXVXpbOB29uvXcwHTsWG5GcsOJqXgsruhC4xn/V6IU0FQbNrmE/3iAe3yVEMt/lEW4f9x4d7jLJP6s57/aqvgnuneEikTpRHd7Ph1WZvVgKlBimFRg0MYa83Ixs9oG1zAPwPjg5pddMGIP6O2BJrWNiALIC7n9tQP4hQCpXz2ewR2Cwyf6F35hQlqPEdOASC6JoKSRzZRhkej2sMkoqFHRpeDcX6B1mHBluH/BvnkSuEZn1ERXWb34k5MlHUy2ouyH7VXmR3b9FV3VjvnHer2YYyafPsYTkUZORnfl9RsU2DSm7eFktLe6shyH6YUcVjaM6/dQgHglSfcJCdFRCfWA27i+1mg1LWNEc66/XP3t4B27uVHJYS6Gk3n5FR8lcq7j15M4p0ueQSUtAZDJL0ONgFeFTOwFrRClj0K41hmlVcGcISVxDr8w+wZcFpTRiLCwhxeoiRSXSlX3Jgdqf2bGhoXdL3c9WXKtGjU/nmh0rsid9tN08STCxA2SZqLcnfCWWrm8Vze342CRrdj4n+BHLnUzHRYzSIrZofxY40HltnIKv3FormFxSfkneyjl8w2KYKOBrhlA7FHyYQzqP9Ehr/4CyO7DEY+joc0x9H6bsCPlzGGCdhqiOuhX2+m8krZ4tqPLjkPWNyh6W6bFz/EwWF/3/OEh5o5wLhy4P3KDDtosvu23NeJcxDenIp1FuRbCnVR2D2HEghbcPntmeFY0hDO+gkhNo0/YGbjZ/r14SbL21oE4nkvz/gQVx0ObRntxhw4w/L/86XCTMAtmeT2Wzd7KwecXKkVGfs8VS3o0yoBZVKsWmeXJ5sV04/E+9MYwzCpthQup3YFXsnh7Qnp+5ayqqIgmvp7tYphqQrDJZMwOIeiafl+do/dAYJxQVRNWWHsv5QBz/zav/CwMf+REZNFlaGLM8AdXWNUMW/NISJhVimIDUKNTDvw/oShWb0WQkZTIo1DUrJNnPA6gVDUuclyYoO2OQ847qCwbCgFegpafi2jc39dwzc+ypURJg6wxS0cEx8haprcfnB5/5Hl1egISO4c9rLtqHTRo7Cf/6su3lvVxN7YmJfzcUJaEGah/RQXLsp0qVXWoqJvvHC0V0NhwvGyyaXfNf+wLrrjNZZMrlzsLjnJzLg+ntAzYlQASJtSv0/GwBPe6dZq0kBvBp5XvWQp5KHilkJfG/sg0FuwABSOd3dn6/EywpeRhQdmCOEikmHPtuw/Sy/5BBKaYZMjNG3/a641LXkhGrNWgiF5nETXvS8792cMpMYX/ws4SHcPURuDVRAi2bPhepswHytR3u/FZmYjW1LG7wg0fGAzZyi5oA6dAdhhRvQmd4bt95VvqNemjIKPA1zgMmBv7GHOgWRnYeC8swf53RGPWKl7YdaPaaaDiDSkfYItBKcmmuvDh4lcQMS4ow6g9VHZN+d6Fu0cRn2WeDcyD5Z4BkWhytS+WOSnyQoJvLcmTdHHSDmgJpx6PZZ8X0JZMUqCuaDSZ5k4ARoEy9VQwuhl4TDgJSdRw3zMBJvm75k7ZhShH5IEp1piXuxVq4aRm741fkBIHm04bWgMJN7XdIduzaS7lZ2gh2v1UpEUzagZdxSh6aJNswBFJFr8GhAHUSqV5oo95BvAvx0wkYMHCG1nQM2ZD0h9Qb82NSXYUQcQy/XGW+dtpB7rYH8kvHltuiJVDFFTR4nGEgLRv4puWX0v8JXVBTSadlBQLT4Po6TpPbPfe4BrCmrPL57c487NaCCGRHUJ/egjwJ8t2LGC18UOKWZYfAY2Ki4H0mF8ent8UejhgwuKR6cztIk/3NQVYUGSaxbggY5+cmhgnakkdjd4+sXs3Zyvg4HeG/6KDCriUAuTtuZxa5Bp00izcY6Z7bvzctLBWhFOWuvNTKzGTPwzua1KaxhbycGltdXyfsf8oN2tu1nyi2OtYvkV2+7tPucbOy728MDPynbIlxaJ8Ykv3EP8gUkSGy94mxBxW+p7aB8RNkjU1FvI2ufZY/Ue1oKqpErqezy9UDi5+do6+OCVKn/GzRIQxNu3m1lJGMtQUjTYbj1/se335aqbsYuwr2WXpP1uCkdGhFnbu93jN9UymgebwPLN58/7wilveYqm8Gz/rbPaLu18x7trrfd4v5eY5IVWqXcJVYd9MXg7ijGpoyTUlQdthxNHsgdFTD5qIBVy2JpUKIHpndmqBZzO3kE2TErMsqUpclhKZZEiI8wBThqlfwk9PXXcrov3vfz19IMyqAgLowug+R0waD3f0UoHewigurkv/qFxVmOfTuxTLrR0nW06SBXv0sR3fbMdd8h7gFsDWPCeTck3eHiBE27BLwmoLiRfCGw2aiLitzJY/TAT25PtQEf/B3YzvzCj0D/KUBYKG1bmVr05dbn3Ol4gIPbk8vYUzsiKcbSA/yqAva3KzCkY9wM+aM5E3pucrUUqrf1hN2fiHJr7zXBJ8DIS1q2qWH6wL685UPER4r4J9Ao8rdsVBpvm+CxV0rHg0bjmDmzA9+kCUDlxeK/ZrUUlReVAHwYSmLw0hnotq/9Il6gt8OLrBoRxVx5OP0i3li3SZFHB2I9VZSoaoo21QvM1dXlSySTSK0ZTto/Zls7moim1IKg4QYaSymoas8e3YbAx5xwoqN92vyt6U8gF1ey9wcsk8JoAI9V18sfNlTxyRqVKNAiB7mWD5FL9lsFTYxeO076/IeF4HzOeHTe95gO5Q3nIi+wNZNfHRa/kGU88hwdVocyutuq5MrqafnKYXAeBQlNk7kILTr7vzlTBR0CgqOkUoRzghPOP2geiRj3+ZdaGX29nfML5AdmwxOcXK6dDAjXhxdhipoXUxkVyY583UKHUdRe46gfNFGXM02bonyTWDevEhUbJRpD/zo9P9tbkXXndlrM2Q5iH8+4qL19wnQtopymj1Bn/DPW7eAJNaq7MegLL6O1zItbdBTuG3JSeD3XWiSaWnszcYHmTfps2kMNIlI4BYXDoaaatW2YOlqsfG4+mc0nIuJWSGS6CprCsH1+y+BoKX0GgFjxSk7S9msD51wzQi3TuXIhIfRsIPPQEsT592iLHjlOafvvoXj5VwuwTuuhOv5uD+sQOHqwx/K56oDBnqN9ksocJyOJY30SARaA31SsZUQoFE/7y5lOeYULuh+dhReKZ7Ub50mNV0yZn91aCnYKzVIaIBwjpKAyLdTSpXuQGSiheoekwMOACKrHM60xiVWAABvTHS4ioElD1ahSa6sRCTBmL0agmO4uhH7THs6aUNm8h7cBLC7GlwD9cgO9TMhkoQp3xQD/qZuulgzMuqOLGn7fiwTxaP9vVXaYMB/774c2aued8TLRw+m28LGYGD8ULoIoIMzeyXV7eiT5QTr9uFlmm0/wDXbefeuvskjAiGmXFi8zLP0FgLgLKc9YNvosVqigzfnTdSP/4F/iK0IUIzwxKOOOpp3DSqAxeBH8ynNF04x2DwX07mvC3MzO0wTHhCp0CTSTjev3DU4smzG0UkfutWqo4NxMkUMqXLbMB4gQHf7VAQRkFM4LqeuY6dWQEWbPnvrscbcd9zoVXqCXvPhNEsRZwy3A6DDWtZQvUs6Ly7ADDXRG4QLWX/HUAi5pSHhEQrzz7MPvJCYQweB5OWin2yADBXVdP4tNqK9Sr0IJkPv2QvnvXt5p+v46CFsqpKdXegXqnllgNMHe7xbtFzwrWqRpFPH8NtnRxSkZlkgUVuRRpcxZ3N2oWqQuA+yomZBlCEju3QxlGZHAAWYuERp7NH+35w8MHsabYdVPdSLF/RPfaMrjaqhFoegCXHq/IEZoBOusj+9305x3cKLL/1ddnHJ4xRcon24xysjKp/2FmAucsRXSRs/ChADqG0wIVe74FBD8v0jmyiWnW0RTnXGzJUnYbcUtzbjUDlW/fi4I5k4ptBEM4DPdK27tj5E8v9Mw4tnw3S/+t/ZGnkuAvFkL4Y85mD7GjEfNwg7DImmT33wxh3CpYCocxu7lPPDdxMLOfr94JN8wcWAXQ8K1Asw2RvQKjIZ7tGvvS2f8v8basY28TmZ7YLdkhmcTagGuv47Y81EW2E6XSJ0w8jm/BPv2A3FmzaIq35xXWLNtg/xr3sSXAL/eASONN4vfZJUUmu583k6oeaowri8Bd1+B2lG0WMfWix2mpzmRGLC3p3ZZO9gAjoG55g6ZWhTgoahzJudmFY7DGt/Eha2osNDx+/EoXClJJnIJgD/LbHBB3YYR+P9Df9UxzTg2Efz6lnuFUQeaRXIV10PH+LkjDYPSiWQbK0DqoIWkAhjJrxrdRUeFMLUbO69w/gFhHa8DFV5ERaQALQ+saneRBw3JEILwYzr/berNujLl/CEzNhvDbQRvwAUhc5C0kD8BEkTLW0Bqyw7r7NNflGkmj29BWSeCuswkP2wsYqSvfgiBWMxJ4P53eVgyi+rgz5SdEdf9M3PtYZU4gCO/CAnT/phzidZrrY5rCXtok8AOiz27dfUqcyPIlVypJamTFh5F34radxnBVlyTGDeC6CllLgzYIUcoLqEiw9NTjRA231+L3UcRRnFTpdaaRGBQGKur+7rrqyBl9yLAU4LOzXZiXNGLWfAk3DCN1epPoobxtQGl0iOoEphHA7czox7NsoQG8tnCfXBLKPR0Qs56YjJYZ4VUh+etiFXEGYSX1MuX4hjYjipi00pNbLOauJQnts3+j9fXhOYbystPojrKbeVeytMSfYSBmzzVWLQqOZZXKDDRf9HzH4rpZTUbhOWdopwksKRFnSr4Xmxi8Svc01COg3kh4PbhH0tckohAqEpRyxQKuy1OVhvoqPA6G6FqrQ+SGib7y5hE3H1YRvR/0SdKw0eJ4TzXP3ANrlBr8bo2wNfs9HY7PoenbbFURCuJes2bEAK+KtwTJwIRQTQ82xVBXct64CD5MWVAq9w1mXuLUldPLkw+NTx9OXaU4pSq/jsyXWQkX3shoBH5DzOgg08smU5sb/8D2J/IIZ0AYVFzOK112gEb5E1GeINQSzTh2k2ueodezLBk3FJPFF0808pZlI96LuL4AfxndhFYIOel+KjgcZD2hyvhdKTGj6TBs6CjouDDLMH/dqX/upokRg6rXr1bS6vXfpEZi3+Bv7w0L1xANG9BqZTgvn/gHzpjIdUjwqnA0E2D9MqPYNZgxoDVdtnd6/epsYtFIQNnLGYXKIwDTAwkY6YgvXhb9QGh7dGxVG5sdZN3u/VPj6wiDRhhDSqzqBWTKfFXZcmPmt4KgLgdDJgRHoCx4w01/jBRrSLkEbmCusTvoq3p7qFo1vz0Rfh+Oj3cRue12MC3nxTh635KDS0JUc4LYd0Xgb6sDxDF1HbnLbjc8c1irvl8yM8N2JHVEFfFsCLHBHAho76rQoKuhhiRnhjMluOGWYA9XgZgNEXb2IRy4b+p5NzYa6csaSSMyAmuVdIp2hXdqrYcHgHNh4xHKX4KBFNSo+wUP47W6+qgFHGlvryGs6/MqqFtVNkl8YiuQDcGEYTmle7SeDHf2t1KffrwO/zUvydsvhF9vgJlPU9r71lhxWZo4a+kkVJ48eHVLoEs3YaiL1cOmLk9UQkhO6li8s31lM+IUSjoJp0wsI+P/YAFgdIeDKxRiCoynFYCWlHbxlRiiICuqR+lNDqjridsAUNfzf3/eY/08999thHb9OV8QPdB4gVd8MANTL62sBNIFxqoYncEmZwNaMm3mgpzPyVFSjoEljwxYRLbcqD4h7mX4tv0k0W7BPWWzWucxekifFWcw7jUPZ/LbZOm1kLMqSc0IiPOiXsj1VZNpddxF9S2uwurZrl2xYQOU3il/2Nqr/9rlc3oN5oUZfi9GNTfVhnLkm9oVXGn7loNQ32GiFP2kIS5jn77KV6buJUNieBFOeXYMM+UKQUZwJKeZnO1dJW0QIlDS6llIB82vWJOEo3cXTybTXITUIqfZX2EiJaTMrucyX6jtZLrsAmNgFoWjf3vqVrqNPvqoImiTBrj5OP1ZBJBGZiQzmnCaBeIuML+X6iYSx7E8m3mv4snTvtvsZHxpbc54h0DFUK3W+Xw+e9OHEjV3bUfsj+rvnpljKMAJyZJbdSCyq5ZZSCbOhpsQ+hW+Dk5/X2EtVUsEN0ZMlfSn66ucjdKRwQ9YuhV+o06+svegyVB/gHo/QUJzu0JRbUlIV+Rfxq1jNt9yI8S3Was9/kuRoWP/Mf/H4hjkCtcmicMpRunJ4Lqge6AI0RcKYlMc67Kqk6i7knGNTJhtjuIOU1oTswned9I03xUK6Eu03FXIt2++mEj8qQ1lc/PlcKFskHmffKlfIBE79nuAl5b5eGheZS13ygEER38PvS02SGxjvt1OhgLVj/RiVQnnKZ6Mhf34EOc4LubR7uDIZVHbCy/UoDt9ah2T6XCe7UQD/U7ZvqMUuNsdufS24ESoemeMVmbidLRhBllwmyd+tj7Oe9/Y5JRQWGRML0G3YpBZZCtmqDInN69BBZZV2WSz7CZHxI1trxqxLn/bYh+zb+inPsNMCDY8zfh9UYVZ88fnJQALYOdP8Lxh2NfzZATdq+4qfBXSrnWBqPdaYRCZ3rsRRB03VklfOhaUv2YafOpZMCCIDmr57GCI0ORkjnbGFQ1uyhOsbSHKZ9yc2/G7yJSk2tdsAzMuI8AiqQ6ASvo9jW7B2xfdiyFTJlIzUvXBDaYgDRan/WXJf9JSdjpuXwujJaxXtjStJkjgQkHMBI7DOfu8MRTjQ+oNf0ZeuTQ6SDXlxGTIWYF0vgbNuof5xiKg1HpNKMx4+wkrfhOUXgnBGbQbNnn2UoUtXypOTSJRaIuP3pfZOWZ+tGZKaTIKN3DgyRUIbTy0fEcr4SmzgOh5VsXEyahEp+xiVVRsI6lRABNxNSXgLGkLiN38crlEuwXxbVH5ew4tZLbAh1wFqM30vEDlkrqQElaxhxsZsepCQkdIADtLJlKfGuzxmHXDDMlxtm2pR1qbI1YBlGL3CK85H8ynXMUxUE3wiZOHIk4OQSNMGu6z4FNRQNV8nnJGNhUOBO9RlRZEwzPK08TMLBBE5Eysl6rklvIahCIZcJhhGS2j8Y2B+tvCHfaoAGbcIXaZ8hzt/iNCQheqpRp1/fJXEnZOzySfecfLkZSUftpkVC2poyqLb0WfpEx0nrioyuVXhYC0MbVMlMSwafGUP8QOEkCtb/1HHl3XRP5J1XR7H537uJPXT/BR3E9Becr6A07S5pZYt43i7ckxBEHurP6Mof8Zl19MbHuctRINQ7/Q0QwZigsEaJXvCa+dgCpqK1G+ot4JbN/D7YCtI44VnxLwDsFsioqlKo7r7DAo9h+vX8Wtaql/8YEiktyB7FqUSu2gSW2n84qukuNns/A8A0GxpdC3caQCX2lxPOQInMMAZK3vsMNt9ACmbgSPL2MezCyR/2q9BR6IbI+WbBh+frfoXYxwTJIm0ZELPArFEqqJAHnHSO4uQNOutcp64SgepZDGbCzprQgyLJqTltKKvSPap6rkJcp5lEkOr4mKLGTIEYjRIDJ6CWM1l30kxy5dEuzCnbhe9gXdsI9c+Dr/GA8LSp2obBv0waa4MBI1nob28ZL3F2V+dC8X/K91JW6KZUrEPOT5Tw5AZGZH6c6pMKrKqdspD/tYjgy4RBwITJzP9iOYnyVfKZTa8Kp/Rny+T5MbFfdazMhRf8/tvZoRNXZPu6uHWNZIU6HOKLbxT88foWRfMr4dLn51+IMARUPPet464l7tFK5GyvIxzZYoVDtZUpN8R8ZaAbYf2ATvo9ZmvI4bgRwYaU9DNMqMusky0/tnTMBda0R6JGgHpALZJND5e4BrWM7zj9gTeHkFxtMW6wAgBnOTRgJvAB0b2PMPQVf2fsTENrG9k8QUmbHyZyFvzQOL1ZBekTjALbiysyiy/JMvl4L8V+ynGyzpjkRFn3VLcXiYp+1vcI+gU5RpGbg6jzLPVTjLO0EDtHQDE37G7YNZwo8nErnl1lpNcBzZr7FcfKUT0Tmu1GsmflFeUWURfFB/vlSmTuvQxbG3ZOH4g28niz0nbs/mePi8IkS3p+skPlSPP/jXglfOUs9g6OCB4XcQ3TAiORn6LQzAlgU77aBu5HGMltGt+DHFRbU9Eu99rNoKmGyM2qhg1AAA=";
 
 function PSInstallActivityButtonHook(mod) {
@@ -8809,6 +8979,7 @@ function PSInstallActivityButtonHook(mod) {
 		return next(args);
 	});
 }
+
 
  
 
@@ -8838,6 +9009,7 @@ function PSRegisterPropertyData() {
 	} catch (e) { return false; }
 }
 
+
 function PSPreserveItemMarker(props, out) {
 	try {
 		const mk = PSPropOf({Property:props});
@@ -8857,6 +9029,7 @@ function PSInputClear(input) {
 		
 	}
 }
+
 
  
 function PSHookWhen(mod, name, prio, hook) {
@@ -8946,6 +9119,7 @@ function PSReceivedInteraction(data) {
 	const source=PSCharObjectOf(data.Sender);
 	if (source && group && action) PSInteractDispatch(source,Player,action,PSActBaseGroup(group));
 }
+
 
 	PSHookWhen(mod, "ChatRoomMessage", 10, (args, next) => {
 		const res = next(args);
@@ -9335,7 +9509,7 @@ function PSMain() {
 				name: "PlayScript",
 				fullName: "PlayScript — 关键词演出脚本引擎",
 				version: PS_VERSION,
-				repository: "",
+				repository: "https://github.com/pulsar-catnya/bc-playscript",
 			}, { allowReplace: true });
 			PSStore.load();
 			try { for (const p of PSPackages()) p.lastSeenAt = PSNow(); } catch (e) {   }
@@ -9370,6 +9544,10 @@ function PSMain() {
 	};
 	tryRegister(0);
 }
+
+
+
+
 
  
 
@@ -9883,6 +10061,7 @@ trigValueAny: "（空=任意）",
 		outfitItemsModeLabel: "道具模式",
 		outfitItemsModeAdd: "添加（只补上缺失的道具，不碰已有）",
 		outfitItemsModeOverride: "覆盖（替换并清掉代码里没有的道具）",
+		outfitSelectedOverride: "覆盖（只替换选中部位的道具）",
 		outfitTargetGone: "目标角色已不在房间，服装未应用",
 		outfitModeLabel: "应用范围",
 		outfitBodyLabel: "身体",
@@ -9984,7 +10163,7 @@ askReject: "拒绝（终止演出）",
 		cloudExportBtn: "导出",
 		cloudImportBtn: "导入",
 		cloudImportInvalid: "导入失败：无法解析 MD 备份",
-		cloudImportDone: "已恢复",
+		cloudImportDone: "已提交，待重登核对",
 		cloudDetailNone: "没有账号数据键",
 		cloudKeyPlayScript: "PlayScript（本插件）",
 		cloudKeyDescription: "玩家描述（BIO）",
@@ -10543,6 +10722,7 @@ trigValueAny: "(empty = any)",
 		outfitItemsModeLabel: "Items mode",
 		outfitItemsModeAdd: "Add (only fill empty slots, leave existing)",
 		outfitItemsModeOverride: "Override (replace and remove items not in code)",
+		outfitSelectedOverride: "Override (replace only selected slots)",
 		outfitTargetGone: "Target has left the room, outfit not applied",
 		outfitModeLabel: "Apply scope",
 		outfitBodyLabel: "Body",
@@ -10644,7 +10824,7 @@ askReject: "Reject (stop the show)",
 		cloudExportBtn: "Export",
 		cloudImportBtn: "Import",
 		cloudImportInvalid: "Import failed: cannot parse the MD backup",
-		cloudImportDone: "Restored",
+		cloudImportDone: "Queued, verify after signing in again",
 		cloudDetailNone: "No account data keys",
 		cloudKeyPlayScript: "PlayScript (this plugin)",
 		cloudKeyDescription: "Player description (BIO)",
@@ -10706,6 +10886,7 @@ function PST(key, ...args) {
 	}
 	return t;
 }
+
 
  
 
@@ -11587,6 +11768,7 @@ function PSUIListBuild() {
 	for (const f of PSFolderChildren(null)) if (f.kind !== "hidden") box.appendChild(PSUIFolderRow(f, 0));
 }
 
+
  
 
 function PSUINodeIcon(type) {
@@ -12324,6 +12506,7 @@ function PSUITriggerDialog(sc, entryId, editIndex) {
 		refresh();
 	}
 
+
 	const btns = PSEl("div", { display: "flex", gap: "8px", justifyContent: "flex-end", marginTop: "10px" });
 	const cancel = PSEl("button", { padding: "8px 12px", background: "#3a4257", color: "#fff", border: "0", borderRadius: "8px", cursor: "pointer" }, PSEsc(PST("cancelBtn")));
 	cancel.addEventListener("click", close);
@@ -12492,6 +12675,7 @@ function PSAssetFieldsOf(group, name) {
 	} catch (e) { return ["type.g", "prop.Intensity", "prop.AutoPunish", "prop.AutoPunishUndoTimeSetting", "prop.AutoPunishUndoTime", "prop.InflateLevel"]; }
 }
 
+
 function PSPickerItems(group,withAuthor=false) {
 	const rows = new Map(), variants = PSVariantGroupsOf(group);
 	const family = typeof Player!=="undefined" && Player?.AssetFamily || "Female3DCG";
@@ -12654,6 +12838,7 @@ function PSGraphPorts(n) {
 	return ports.concat({ kind: "extra", label: PST("graphParallel"), color: "#b398ff" });
 }
 
+
 function PSGraphVertical() { return PSStorage.get("PlayScriptGraphDirection") === "vertical"; }
 function PSGraphSetPos(sc,a,vertical) {
 	const target = a.n || (a.en.id ? a.en : sc.graphEntry);
@@ -12808,6 +12993,7 @@ function PSGraphEdit(sc, graph, selected, copy) {
 	PSStore.requestSave();
 	PSUIRenderAll();
 }
+
 
 const PSHistories = new WeakMap();
 function PSHistoryTouch(sc, key) {
@@ -13805,6 +13991,7 @@ function PSUINodeDragStart(scriptId, nodeId, fromIdx) {
  
 const PS_ACT_ALIASES = { "ItemHandheld":"ItemHands", "ItemPenis":"ItemVulva", "ItemGlans":"ItemVulvaPiercings" };
 
+
  
 function PSActBaseGroup(name) {
 	const n = String(name || "");
@@ -13838,6 +14025,7 @@ function PSActZoneHitTest(x,y,cw,ch,groups=PSActZones()) {
 	}
 	return null;
 }
+
 
  
 function PSActZonesAll() {
@@ -13913,6 +14101,7 @@ function PSPreviewDrawChar(canvas, bundle) {
 	return drawn;
 }
 
+
  
 function PSPreviewDrawZones(canvas, colorOf, zonesList) {
 	const g = canvas.getContext ? canvas.getContext("2d") : null;
@@ -13931,6 +14120,7 @@ function PSPreviewDrawZones(canvas, colorOf, zonesList) {
 		}
 	}
 }
+
 
 const PSPickerDictionaries=new Map();
 function PSPickerDictionary(item) {
@@ -13958,6 +14148,7 @@ function PSPickerDictionary(item) {
 	}
 	return PSPickerDictionaries.get(key);
 }
+
 
 function PSPickerOpen(opts) {
 	if (typeof document==="undefined" || !document.body) return;
@@ -14312,6 +14503,7 @@ function PSPickerOpen(opts) {
 	});
 	ok.focus({preventScroll:true});
 }
+
 
 function PSRoomOutfitCode(c) {
 	const rows=[];
@@ -14860,6 +15052,7 @@ function PSUIEditorBuild() {
 	box.appendChild(PSEl("div", { color: PS_TEXT_DIM, padding: "14px 10px", textAlign: "center" }, PSEsc(PST("editorHint"))));
 }
 
+
  
 function PSUITriggerSection(box, sc) {
 	const sec1 = PSEl("div", { padding: "10px", borderRadius: "8px", background: PS_PANEL, marginBottom: "10px" });
@@ -15358,7 +15551,17 @@ function PSUINodeEditor(box, sc, node) {
 				PSIO(" 仅能对运行剧本的穿戴者生效，目标为他人会跳过。"," Only available for the local wearer."):"";
 			sec2.appendChild(PSEl("div",{fontSize:"12px",lineHeight:"1.6",color:PS_TEXT_DIM,marginBottom:"8px"},PSEsc(help[operation]+tip)));
 		}
+		const addItemsMode=()=>{
+			const select=PSUISelect(node.outfitItemsMode==="override"?"override":"add",[
+				'<option value="add">'+PSEsc(PST("outfitItemsModeAdd"))+'</option>',
+				'<option value="override">'+PSEsc(PST(node.outfitOnly?"outfitSelectedOverride":"outfitItemsModeOverride"))+'</option>'
+			].join(""),v=>{PSUpdateNode(sc.id,node.id,{outfitItemsMode:v});PSUIRenderAll();});
+			select.id="ps-outfit-items-mode";
+			PSStyle(select,{flex:"1",minWidth:"0"});
+			sec2.appendChild(PSUIEditorRow(PST("outfitItemsModeLabel"),select));
+		};
 		if (node.outfitOnly) {
+			addItemsMode();
 			PSUI.textareaEl=null;
 			const refs=PSWearRefs(node);
 			const pick=PSSmallBtn(PSWearLabel(node),()=>PSPickerOpen({
@@ -15368,7 +15571,10 @@ function PSUINodeEditor(box, sc, node) {
 			pick.id="ps-outfit-item";
 			PSStyle(pick,{flex:"1",minWidth:"0",whiteSpace:"normal",overflowWrap:"anywhere",padding:"10px"});
 			sec2.appendChild(PSUIEditorRow(PSIO("部位与道具","Slot and item"),pick));
-			const hint=PSIO("可跨部位多选，每格一件。按选择顺序穿戴，已穿同款或缺少指定 Craft 时跳过该件。","Select one item per slot. Wears in order, skipping existing matches and missing crafts.");
+			const hint=(node.outfitItemsMode==="override"
+				? PSIO("逐格穿戴，选中部位有道具时替换，空位直接穿上。未选中的部位保持不变。","Fill or replace selected slots only. Other slots stay unchanged.")
+				: PSIO("只穿到选中的空位。已有道具的部位会跳过，继续处理下一件。","Only fill selected empty slots. Occupied slots are skipped."))
+				+PSIO(" 可跨部位多选，每格一件。已穿同款或缺少指定 Craft 时跳过。"," Select one item per slot. Matching items and missing crafts are skipped.");
 			sec2.appendChild(PSEl("div",{fontSize:"12px",lineHeight:"1.6",color:PS_TEXT_DIM,padding:"6px 0"},PSEsc(hint)));
 		} else {
 			
@@ -15441,17 +15647,7 @@ function PSUINodeEditor(box, sc, node) {
 			}
 			
 			if (flags.outfitItems) {
-				const modeRow = PSEl("div", { display: "flex", alignItems: "center", gap: "8px", marginBottom: "8px" });
-				const modeLab = PSEl("label", { width: "110px", minWidth: "110px", fontSize: "13px", color: PS_TEXT_DIM });
-				modeLab.textContent = PST("outfitItemsModeLabel");
-				modeRow.appendChild(modeLab);
-				const modeSel = PSUISelect(node.outfitItemsMode === "override" ? "override" : "add", [
-					'<option value="add">' + PSEsc(PST("outfitItemsModeAdd")) + "</option>",
-					'<option value="override">' + PSEsc(PST("outfitItemsModeOverride")) + "</option>",
-				].join(""), (v) => { PSUpdateNode(sc.id, node.id, { outfitItemsMode: v }); PSUIRenderAll(); });
-				modeSel.style.flex = "1";
-				modeRow.appendChild(modeSel);
-				sec2.appendChild(modeRow);
+				addItemsMode();
 				const pickRow = PSEl("div", { display: "flex", alignItems: "center", gap: "8px", marginBottom: "8px" });
 				const pickLab = PSEl("label", { width: "110px", minWidth: "110px", fontSize: "13px", color: PS_TEXT_DIM });
 				pickLab.textContent = PST("outfitPickLabel");
@@ -15557,6 +15753,7 @@ function PSUINodeEditor(box, sc, node) {
 	sec2.appendChild(nbtnRow);
 	box.appendChild(sec2);
 }
+
 
  
  
@@ -15768,6 +15965,7 @@ function PSUIConnectPrevEditorRow(box, sc, node) {
 	row.appendChild(list);
 	box.appendChild(row);
 }
+
 
 function PSScopedLabel(scope,name) {
 	return ({run:PSIO("运行","Run"),script:PSIO("剧本","Script"),folder:PSIO("目录","Folder"),global:PSIO("全局","Global")})[scope]+" · "+name;
@@ -16193,6 +16391,7 @@ function PSUIJudgeDiceBranches(box, sc, node) {
 	box.appendChild(sec);
 }
 
+
  
 function PSUIJudgePlayerBranches(box, sc, node) {
 	const sec = PSEl("div", { padding: "8px", borderRadius: "6px", background: "#141a2c", border: "1px solid " + PS_BORDER, marginBottom: "8px" });
@@ -16252,6 +16451,7 @@ function PSUIJudgePlayerBranches(box, sc, node) {
 	box.appendChild(sec);
 }
 
+
  
 function PSUIJudgeRelationBranches(box, sc, node) {
 	const sec = PSEl("div", { padding: "8px", borderRadius: "6px", background: "#141a2c", border: "1px solid " + PS_BORDER, marginBottom: "8px" });
@@ -16292,6 +16492,7 @@ function PSUIJudgeRelationBranches(box, sc, node) {
 
 	box.appendChild(sec);
 }
+
 
  
 function PSUIJudgeRoomBranches(box, sc, node) {
@@ -17618,7 +17819,7 @@ function PSUICloudDetailWinBuild() {
 	win.id = "ps-clouddetailwin";
 	PSStyle(win, {
 		position: "fixed", left: "50%", top: "50%", transform: "translate(-50%, -50%)",
-		width: "520px", maxHeight: "80vh", zIndex: PSNextZ(), background: PS_BG,
+		width: "min(760px, 94vw)", maxHeight: "90vh", zIndex: PSNextZ(), background: PS_BG,
 		border: "2px solid #ffffff", borderRadius: "10px",
 		boxShadow: "0 8px 40px rgba(0,0,0,.7)", display: "none",
 		color: PS_TEXT, fontFamily: "sans-serif", fontSize: "14px", overflow: "hidden",
@@ -17688,20 +17889,73 @@ function PSCloudDetailEntry(key) {
 	return PSCloudDetailEntries().find((x) => x.key === key) || null;
 }
 
-function PSCloudDetailExport(key) {
-	const e = PSCloudDetailEntry(key);
-	if (!e) return;
-	const dec = PSCloudDetailDecode(e.value);
-	const md = "# PlayScript 在线存储备份\n\n" +
-		"- 项目: " + e.label + "\n" +
-		"- 键: " + e.key + "\n" +
-		"- 编码: " + dec.encoding + "\n" +
-		"- 导出时间: " + new Date().toISOString() + "\n" +
-		"- 大小: " + (isFinite(Number(e.bytes)) ? e.bytes + " 字节" : "—") + "\n\n" +
-		"```json\n" + JSON.stringify(dec.value, null, 2) + "\n```\n";
-	const filename = "PlayScript-" + String(key).replace(/[^A-Za-z0-9_.-]+/g, "_") + ".md";
-	PSUIDownloadText(filename, md);
+const PSDetailType=v=>v===null?"null":Array.isArray(v)?"array":typeof v;
+const PSDetailLocal=()=>PSStore.baseKey()+":detailRollback";
+
+function PSDetailWritable(top,sub) {
+	if (top==="Description" && sub==null) return true;
+	return PSDetailGroups.includes(top) && typeof sub==="string" && sub.trim() && sub.length<=256 && !Object.hasOwn(Object.prototype,sub) && sub!=="prototype" && !/[.$\x00-\x1f]/.test(sub)
+		&& !PSDetailShard.test(sub) && !PSDetailNative(top,sub);
 }
+
+
+function PSDetailArchive(entries) {
+	const rows=entries.map(e=>{
+		PSIOCheck(!e.broken && e.value!==undefined,"分片损坏或数据缺失","Broken partition or missing value",e.key);
+		return {key:e.key,type:PSDetailType(e.value),raw:e.value};
+	});
+	const doc={app:"PlayScript-storage",version:2,plugin:PS_VERSION,account:PSStore.accountNum,at:new Date().toISOString(),rows};
+	const hash=PSPkgHash(JSON.stringify(doc));
+	return JSON.stringify({...doc,hash});
+}
+
+function PSDetailDownload(archive) {
+	const doc=JSON.parse(archive),rows=doc.rows;
+	const name=rows.length===1 ? rows[0].key.replace(/[^A-Za-z0-9_.-]+/g,"_") : "all";
+	const md=["# PlayScript · "+PSIO("在线存储备份","Online storage backup"),"",
+		"UID #"+doc.account+" · "+doc.plugin+" · "+doc.at+" · "+rows.length+" "+PSIO("项","entries"),
+		PSIO("包含私人数据，请妥善保存。恢复时只读取原始数据区。","Private data. Keep safe. Only the raw section is restored."),
+		"","~~~playscript-storage",archive,"~~~","", "## "+PSIO("可读预览","Readable preview")];
+	for (const r of rows) {
+		const d=PSCloudDetailDecode(r.raw);
+		md.push("",JSON.stringify(r.key)+" · "+r.type+" · "+PSDetailBytes(r.raw)+" B · "+d.encoding,"~~~json",JSON.stringify(d.value,null,2),"~~~");
+	}
+	if (!PSUIDownloadText("PlayScript-"+doc.account+"-"+name+".md",md.join("\n")+"\n")) PSToast(PSIO("下载失败","Download failed"));
+}
+
+function PSCloudDetailExport(key) {
+	try {
+		let entries=PSCloudDetailEntries().filter(e=>key ? e.key===key :
+			(e.group!=="BC" || e.top==="Description" && !!PSBioUnpack(PSDetailDescription(e.value))));
+		if (!key && entries.some(e=>e.broken)) {
+			const names=entries.filter(e=>e.broken).map(e=>e.key).join("\n");
+			if (!confirm(PSIO("下列分区损坏，仅导出其余数据？","Skip damaged partitions and export the rest?")+"\n"+names)) return;
+			entries=entries.filter(e=>!e.broken);
+		}
+		PSIOCheck(entries.length,"没有可导出的插件数据","No plugin data available");
+		PSDetailDownload(PSDetailArchive(entries));
+	} catch(err) { PSToast(err.message); }
+}
+
+function PSDetailRead(text) {
+	const marker=/^~~~playscript-storage\r?\n([^\r\n]+)\r?\n~~~\r?$/m.exec(text);
+	if (marker) {
+		const {hash,...doc}=JSON.parse(marker[1]);
+		PSIOCheck(doc.app==="PlayScript-storage" && doc.version===2 && hash===PSPkgHash(JSON.stringify(doc))
+			&& Array.isArray(doc.rows) && doc.rows.length && new Set(doc.rows.map(r=>r.key)).size===doc.rows.length
+			&& doc.rows.every(r=>typeof r.key==="string" && Object.hasOwn(r,"raw") && r.type===PSDetailType(r.raw)),
+			"备份校验失败或版本不支持","Invalid checksum or unsupported backup");
+		PSIOCheck(doc.account===PSStore.accountNum,"备份 UID 与当前账号不符","Backup UID differs from current account");
+		return doc;
+	}
+	const b=PSCloudDetailParseBackup(text);
+	PSIOCheck(!text.includes("~~~playscript-storage") && b?.key && b.encoding && /^# PlayScript 在线存储备份\r?$/m.test(text.replace(/^\uFEFF/,"")),
+		"旧备份缺少原始键名或编码","Missing legacy backup key or encoding");
+	PSIOCheck(/^(?:object|plain|json|desc|d3|(?:u|c|z|p|lz-base64|lz-utf16)(?:-string)?)$/.test(b.encoding),
+		"未知备份编码","Unknown backup encoding");
+	return {version:1,rows:[{key:b.key,raw:PSCloudDetailEncode(b.value,b.encoding)}]};
+}
+
 
 function PSCloudDetailParseMd(text) {
 	try {
@@ -17717,10 +17971,11 @@ function PSCloudDetailParseMd(text) {
  
 function PSCloudDetailParseBackup(text) {
 	const value = PSCloudDetailParseMd(text);
-	if (value === null) return null;
+	if (value===null && !/\x60{3}json\s*\r?\nnull\r?\n\x60{3}/.test(text)) return null;
 	const s = String(text || "").replace(/^\uFEFF/, "");
 	const m = /^- 编码: (.+?)\s*$/m.exec(s);
-	return { value, encoding: m ? m[1].trim() : "json" };
+	const key=/^- 键: ([^\r\n]+)\r?$/m.exec(s);
+	return {value,key:key?.[1],encoding:m?.[1].trim()};
 }
 
  
@@ -17749,7 +18004,7 @@ function PSCloudDetailDecode(v) {
 		if ((v.indexOf("c:") === 0 || v.indexOf("z:") === 0) && typeof LZString !== "undefined" && LZString && typeof LZString.decompressFromBase64 === "function") {
 			const d = LZString.decompressFromBase64(v.slice(2));
 			if (d != null && d !== "") {
-				try { return { value: JSON.parse(d), encoding: "c" }; } catch (e) { return { value: d, encoding: "c-string" }; }
+				try { return { value: JSON.parse(d), encoding:v[0] }; } catch (e) { return { value: d, encoding:v[0]+"-string" }; }
 			}
 		}
 	} catch (e) {   }
@@ -17801,9 +18056,9 @@ function PSCloudDetailEncode(value, encoding) {
 			if (typeof LZString === "undefined" || !LZString || typeof LZString.compressToUTF16 !== "function") return value;
 			return "u:" + LZString.compressToUTF16(json);
 		}
-		if (encoding === "c" || encoding === "c-string" || encoding === "z") {
+		if (encoding === "c" || encoding === "c-string" || encoding === "z" || encoding === "z-string") {
 			if (typeof LZString === "undefined" || !LZString || typeof LZString.compressToBase64 !== "function") return value;
-			return "c:" + LZString.compressToBase64(json);
+			return (encoding.startsWith("z")?"z:":"c:") + LZString.compressToBase64(json);
 		}
 		if (encoding === "p" || encoding === "p-string") {
 			if (typeof LZString === "undefined" || !LZString || typeof LZString.compressToBase64 !== "function") return value;
@@ -17821,113 +18076,295 @@ function PSCloudDetailEncode(value, encoding) {
 	return value;
 }
 
-function PSCloudDetailRestore(e, value) {
-	if (!e || typeof e.top !== "string") return false;
-	try {
-		if (!PSStore.lastLoginData || typeof PSStore.lastLoginData !== "object") PSStore.lastLoginData = {};
-		const top = e.top, sub = e.sub;
-		
-		if (top===PSStore.cloudKey && !sub) return PSCloudDetailRestore({top:"ExtensionSettings",sub:PSStore.cloudKey},value);
-		if (top==="ExtensionSettings" && [PSStore.cloudKey,PSStore.cacheKey,PSStore.receivedKey].includes(sub)) {
-			if (!PSStore.canSync()) return false;
-			if (sub===PSStore.receivedKey && !PSStore.joinReceived(PSStore.normalize(PSStore.emptyState()),{[sub]:value})) return false;
-			if (sub===PSStore.cacheKey && !PSStore.readCache(value)) return false;
-			if (sub===PSStore.cloudKey && (!PSStore.readCloud(value) || !PSStore.snapshot("import"))) return false;
-			if (!PSStore.writePartition(sub,value)) return false;
-			PSStore.lastMainContent=null;
-			PSStore.refreshCloudInfo();
-			if (PSUI.cloudDetailWin && PSUI.cloudDetailWin.style.display!=="none") PSUICloudDetailWinRender();
-			PSToast(PST("cloudImportDone"));
-			return true;
+
+function PSDetailNext(key,value) {
+	const st=PSStore,cur=st.state;
+	const check=(ok)=>PSIOCheck(ok,"分区无效、超限或与现有剧本冲突","Invalid partition, size limit or script conflict");
+	let next;
+	if (key===st.cacheKey) {
+		const copy=st.readCache(value);
+		check(copy && !copy.partition);
+		return null;
+	}
+	if (key===st.cloudKey) {
+		const main=st.readCloud(value);
+		check(main && !main.partition && !main.packages.length && !main.scripts.some(s=>s.pkgId || s.cloudBio)
+			&& !main.folders.some(f=>f.kind==="hidden"));
+		next={...cur,...main,scripts:main.scripts.concat(cur.scripts.filter(s=>s.pkgId || s.cloudBio || PSScriptHidden(s))),
+			folders:main.folders.concat(cur.folders.filter(f=>f.kind==="hidden")),packages:cur.packages,
+			itemMarks:cur.itemMarks,itemResume:cur.itemResume,itemFolderVars:cur.itemFolderVars,syncedPackages:cur.syncedPackages || [],
+			pendingBio:cur.pendingBio,bioBase:cur.bioBase,pendingCloud:!!cur.pendingCloud};
+	} else if (key===st.receivedKey) {
+		const part=st.joinReceived(cur,{[key]:value});
+		check(part);
+		const synced=new Set(cur.syncedPackages || []);
+		const keep=cur.packages.filter(p=>!synced.has(p.pkgId));
+		check(!keep.some(p=>part.packages.some(q=>q.pkgId===p.pkgId)));
+		const ids=new Set(keep.map(p=>p.pkgId)), scripts=new Set(keep.flatMap(p=>p.scripts));
+		next={...part,syncedPackages:part.packages.map(p=>p.pkgId),packages:part.packages.concat(keep),
+			scripts:part.scripts.concat(cur.scripts.filter(s=>ids.has(s.pkgId))),
+			folders:part.folders.concat(cur.folders.filter(f=>keep.some(p=>p.folderId===f.id))),
+			itemFolderVars:keep.length?{...cur.itemFolderVars,...part.itemFolderVars}:part.itemFolderVars};
+		for (const [fp,m] of Object.entries(cur.itemMarks)) if (ids.has(m?.pkg)) next.itemMarks[fp]=m;
+		for (const id of scripts) if (cur.itemResume[id]) next.itemResume[id]=cur.itemResume[id];
+	} else if (key==="Description") {
+		const desc=PSDetailDescription(value);
+		check(desc!=null && desc.length<=PS_BIO_MAX);
+		const bio=PSBioUnpack(desc);
+		check(bio || !desc.includes(PS_BIO_START) && !desc.includes(PS_BIO_MARK));
+		if (!bio && !cur.scripts.some(s=>s.cloudBio)) return null;
+		const restored=st.readCloud(JSON.stringify({v:1,scripts:bio || [],folders:cur.folders}));
+		check(restored && !restored.scripts.some(s=>s.pkgId));
+		next={...cur,scripts:cur.scripts.filter(s=>!s.cloudBio).concat(restored.scripts.map(s=>({...s,cloudBio:true}))),pendingBio:false};
+	} else return null;
+	check(next.scripts.length<=PS_MAX_SCRIPTS && next.folders.length<=PS_MAX_FOLDERS);
+	PSIOUnique(next.scripts,"Scripts");
+	PSIOUnique(next.folders,"Folders");
+	next.revision=Math.max(cur.revision || 0,next.revision || 0);
+	return next;
+}
+
+function PSDetailPlan(row,target) {
+	const st=PSStore;
+	PSIOCheck(st.canSync() && (!st.lastLoginData?.MemberNumber || st.lastLoginData.MemberNumber===st.accountNum) && Player.CharacterID && (typeof ServerSocket==="undefined" || ServerSocket?.connected),
+		"同步暂停，请连接并在登录前加载插件","Sync paused. Connect and load the plugin before login");
+	PSIOCheck(!target || row.key===target,"备份键名与所选项目不符","Backup key does not match the selected row");
+	const key=row.key==="PlayScriptData" ? "ExtensionSettings.PlayScriptData" : row.key;
+	const [top,sub=null,...extra]=key.split(".");
+	PSIOCheck(!extra.length && PSDetailWritable(top,sub),"该字段只读或键名无效","Read-only field or invalid key");
+	const ext=top==="ExtensionSettings",own=ext && PSDetailOwn(sub);
+	const value=row.key==="PlayScriptData" && PSIOObject(row.raw)?JSON.stringify(row.raw):row.raw;
+	const old=PSCloudDetailEntry(key);
+	PSIOCheck(!old || old.top===top && old.sub===sub,"键名冲突","Ambiguous key");
+	PSIOCheck(!old?.broken && (old || ext || top==="Description"),"原始项目缺失或分片损坏","Missing original entry or damaged partition");
+	PSIOCheck(value!==undefined && (!old || old.value==null || PSDetailType(old.value)===PSDetailType(value)),
+		"数据类型不匹配","Incompatible data type");
+	const data=PSDetailSource(),before=data[top];
+	if (own && sub===st.receivedKey) PSIOCheck(st.readCloud(st.partitionRaw(before,st.cloudKey)),
+		"请先恢复自有主存档","Restore the main archive first");
+	const next=own || top==="Description" ? PSDetailNext(sub || top,value) : null;
+	let update=sub ? {...before,[sub]:value} : value;
+	if (own) {
+		const plan=st.partitionPlan(before || {},sub,value);
+		PSIOCheck(!plan.reason,"分区上限、账号保护线或消息限制","Partition, account or packet limit",plan.reason);
+		update=plan.after;
+	} else {
+		const packet=ext?{[key]:value}:{[top]:update};
+		PSIOCheck(PSUTF8Bytes("42"+JSON.stringify(["AccountUpdate",packet]))<=PSCloudLimit(),"超过消息上限","Packet limit exceeded");
+	}
+	const delta=PSDetailBytes(update)-(before===undefined?0:PSDetailBytes(before));
+	const projected=st.accountBytes(data.ExtensionSettings)+delta;
+	PSIOCheck(projected<=PS_ACCOUNT_LIMIT,"超过账号 4 MiB 保护线","Account exceeds 4 MiB guard");
+	return {key,top,sub,own,old,next,value,update,projected};
+}
+
+function PSDetailCommit(plan) {
+	const {top,sub,own,old,next,value,update}=plan, st=PSStore;
+	const rollback=PSDetailLocal(),previous=old && PSStorage.get(rollback);
+	const fail=()=>{
+		if (old) {
+			if (previous) PSStorage.set(rollback,previous);
+			else PSStorage.remove(rollback);
 		}
-		if (sub) {
-			if (!PSStore.lastLoginData[top] || typeof PSStore.lastLoginData[top] !== "object") PSStore.lastLoginData[top] = {};
-			PSStore.lastLoginData[top][sub] = value;
-		} else {
-			PSStore.lastLoginData[top] = value;
-		}
-		if (typeof Player !== "undefined" && Player) {
-			if (sub) {
-				if (!Player[top] || typeof Player[top] !== "object") Player[top] = {};
-				Player[top][sub] = value;
-			} else if (top === "Description") {
-				
-				const dec = PSCloudDetailDecode(value);
-				Player.Description = (typeof dec.value === "string") ? dec.value : String(dec.value ?? "");
-			} else {
-				Player[top] = value;
-			}
-		}
+		throw Error(PSIO("同步提交失败，请检查连接并重登核对","Sync submission failed. Check connection and sign in again"));
+	};
+	if (next) PSIOCheck(st.snapshot("import"),"本机历史写入失败，已取消","History write failed. Cancelled");
+	if (old) PSIOCheck(PSStorage.set(rollback,PSDetailArchive([old])),"本机备份写入失败，已取消","Could not save rollback copy. Cancelled");
+	if (own) {
+		if (!st.writePartition(sub,value)) fail();
+	} else {
+		const prev=Player[top],had=prev && Object.hasOwn(prev,sub),prior=prev?.[sub];
 		try {
-			if (typeof ServerAccountUpdate !== "undefined" && ServerAccountUpdate && typeof ServerAccountUpdate.QueueData === "function") {
-				if (top === "ExtensionSettings" && sub) {
-					if (typeof ServerPlayerExtensionSettingsSync === "function") ServerPlayerExtensionSettingsSync(sub);
-					else ServerAccountUpdate.QueueData({ ["ExtensionSettings."+sub]: value },true);
-				} else if (top === "Description") {
-					
-					ServerAccountUpdate.QueueData({ Description: value });
-				} else if (top === "OnlineSettings" || top === "OnlineSharedSettings") {
-					ServerAccountUpdate.QueueData({ [top]: Player[top] });
-				} else {
-					ServerAccountUpdate.QueueData({ [top]: Player[top] });
-				}
+			if (sub) { Player[top] ||= {}; Player[top][sub]=value; }
+			else Player.Description=PSDetailDescription(value);
+			if (top==="ExtensionSettings" && typeof ServerPlayerExtensionSettingsSync==="function") ServerPlayerExtensionSettingsSync(sub);
+			else {
+				const msg=top==="ExtensionSettings"?{["ExtensionSettings."+sub]:value}:{[top]:update};
+				if (typeof ServerAccountUpdate==="undefined" || !ServerAccountUpdate?.QueueData) throw Error("AccountUpdate unavailable");
+				ServerAccountUpdate.QueueData(msg,true);
 			}
-		} catch (e2) {   }
-		PSStore.refreshCloudInfo();
-		if (PSUI.cloudDetailWin && PSUI.cloudDetailWin.style.display !== "none") PSUICloudDetailWinRender();
-		PSToast(PST("cloudImportDone"));
-		return true;
-	} catch (e3) { PSErr("恢复失败", e3); return false; }
+		} catch {
+			if (!sub || !prev) Player[top]=prev;
+			else if (had) prev[sub]=prior;
+			else delete prev[sub];
+			fail();
+		}
+		const login=st.lastLoginData ||= {};
+		if (top==="Description" && st.lastAccountSnapshot) {
+			const snap=st.lastAccountSnapshot;
+			snap.keys ||= {};
+			snap.total+=PSDetailBytes(value)-(snap.keys.Description || 0);
+			snap.keys.Description=PSDetailBytes(value);
+		}
+		login[top]=sub?Player[top]:value;
+	}
+	let saved=true;
+	if (next) {
+		PSQueue=[];
+		if (PSRuns.size) PSAbortCore(true,"restore");
+		PSEventQueues.clear();
+		PSInEvents.clear();
+		const pending=!!st.saveTimer;
+		if (pending) {clearTimeout(st.saveTimer); st.saveTimer=null;}
+		st.state=next;
+		if (sub===st.cloudKey) {
+			st.lastMainContent=JSON.stringify({...st.cloudView([]),revision:0,modifiedAt:0});
+			st.needsMigration=false;
+		}
+		if (sub===st.receivedKey) st.packageQueued=true;
+		if (top==="Description") next.bioBase=st.bioHash();
+		next.cloudBase=st.cloudFingerprint();
+		next.awaitingCloud=true;
+		saved=st.writeLocal(st.baseKey());
+		PSUI.selScriptId=null;
+		PSUI.selNodeId=null;
+		PSDurationRefresh();
+		if (pending) st.requestSave();
+	}
+	st.refreshCloudInfo();
+	if (typeof document!=="undefined" && PSUI.el) {
+		if (next) PSUIRenderAll();
+		else {
+			if (PSUI.cloudWin?.style.display==="block") PSUICloudWinRender();
+			if (PSUI.cloudDetailWin?.style.display==="block") PSUICloudDetailWinRender();
+		}
+	}
+	return saved;
+}
+
+function PSCloudDetailRestore(e,value) {
+	try {
+		const key=e.sub==null?e.top:e.top+"."+e.sub;
+		return PSDetailCommit(PSDetailPlan({key,raw:value},e.key));
+	} catch(err) { PSToast(err.message); return false; }
+}
+
+
+function PSDetailSplit(old) {
+	const {scripts,folders,packages,itemMarks,itemResume,itemFolderVars}=old;
+	const main={v:1,cloudLayout:2,ui:old.ui,settings:old.settings,vars:old.vars,cloudCapKB:old.cloudCapKB,
+		scripts:scripts.filter(s=>!s.pkgId && !s.cloudBio),folders:folders.filter(f=>f.kind!=="hidden")};
+	const received={v:1,partition:"received",scripts:scripts.filter(s=>s.pkgId),folders:folders.filter(f=>f.kind==="hidden"),
+		packages,itemMarks,itemResume,itemFolderVars};
+	const raw=PSStore.encodeCloud(received);
+	PSIOCheck(PSStore.joinReceived(main,{[PSStore.receivedKey]:raw}),"旧合并档的接收包无效","Invalid packages in legacy combined archive");
+	return [{key:"ExtensionSettings.PlayScriptData",raw:PSStore.encodeCloud(main)},{key:"ExtensionSettings.PlayScriptReceived",raw}];
 }
 
 function PSCloudDetailImport(key) {
-	const e = PSCloudDetailEntry(key);
-	if (!e) return;
-	PSUIPickTextFile((text) => {
-		const backup = PSCloudDetailParseBackup(text);
-		if (!backup) { PSToast(PST("cloudImportInvalid")); return; }
-		const raw = PSCloudDetailEncode(backup.value, backup.encoding);
-		if (!PSCloudDetailRestore(e, raw)) PSToast(PST("cloudImportInvalid"));
+	const account=PSStore.accountNum;
+	PSUIPickTextFile(text=>{
+		try {
+			const doc=PSDetailRead(text);
+			
+			if (doc.rows.length===1 && ["PlayScriptData","ExtensionSettings.PlayScriptData"].includes(doc.rows[0].key)) {
+				const raw=doc.rows[0].raw,old=PSStore.readCloud(PSIOObject(raw)?JSON.stringify(raw):raw);
+				if (old?.packages.length && !old.partition) {
+					PSIOCheck(!key || key===doc.rows[0].key,"备份键名与所选项目不符","Backup key mismatch");
+					doc.rows=PSDetailSplit(old);
+					doc.split=true;
+				}
+			}
+			const apply=row=>{
+				try {
+					PSIOCheck(account===PSStore.accountNum,"账号已切换","Account changed");
+					const plan=PSDetailPlan(row,key);
+					const lines=[PSIO("恢复到 ","Restore to ")+plan.key+" · #"+account,
+						(plan.old?plan.old.bytes+" B":PSIO("新建","New"))+" → "+PSDetailBytes(plan.value)+" B",
+						PSIO("预计剩余 ","Estimated free ")+((PS_ACCOUNT_LIMIT-plan.projected)/1024).toFixed(1)+" KiB"];
+					if (doc.split) lines.push(PSIO("旧合并档已拆分，本次仅恢复所选分区。","Legacy archive split. Only the selected partition will be restored."));
+					if (doc.version===1) lines.push(PSIO("旧版备份没有 UID 和校验值，原始格式可能变化。","Legacy backup without UID or checksum. Formatting may change."));
+					if (plan.old) lines.push(PSIO("将覆盖当前值，并替换本机上一次导入前的备份。","Replaces this entry and the previous local rollback copy."));
+					if (plan.next) lines.push(PSIO("将停止演出并替换该分区的本机内容。","Stops playback and replaces local data for this partition."));
+					lines.push(PSIO("请确认备份来源可信。继续？","Use trusted backups only. Continue?"));
+					if (!confirm(lines.join("\n"))) return;
+					const saved=PSDetailCommit(plan);
+					PSToast(saved ? PSIO("已在本机应用并提交同步，待重登核对","Applied locally and queued. Verify after signing in again") :
+						PSIO("已提交同步，但本机存档写入失败，请重登核对","Sync queued but local save failed. Verify after signing in again"));
+				} catch(err) { PSToast(err.message); }
+			};
+			if (key || doc.rows.length===1) {
+				const row=key?doc.rows.find(r=>r.key===key):doc.rows[0];
+				PSIOCheck(row,"备份键名与所选项目不符","Backup key does not match the selected row");
+				return apply(row);
+			}
+			const box=PSUI.cloudDetailBodyEl;
+			box.innerHTML="";
+			const pick=PSEl("select",{width:"100%",margin:"12px 0",padding:"8px"});
+			for (const r of doc.rows) pick.add(new Option(r.key+" · "+PSDetailBytes(r.raw)+" B",r.key));
+			box.append(PSIO("从备份中选择一项恢复","Choose one entry to restore"),pick,
+				PSSmallBtn(PSIO("预览恢复","Review restore"),()=>apply(doc.rows[pick.selectedIndex])),
+				PSSmallBtn(PSIO("返回","Back"),PSUICloudDetailWinRender));
+		} catch(err) { PSToast(err instanceof SyntaxError ? PST("cloudImportInvalid") : err.message); }
 	});
 }
 
 function PSUICloudDetailWinRender() {
-	const box = PSUI.cloudDetailBodyEl;
+	const box=PSUI.cloudDetailBodyEl;
 	if (!box) return;
-	box.innerHTML = "";
-	if (PSUI.cloudDetailTitleEl) PSUI.cloudDetailTitleEl.textContent = PST("cloudDetailTitle");
-	const loggedIn = typeof Player !== "undefined" && Player && typeof Player.CharacterID === "string" && Player.CharacterID !== "";
-	const kb = (n) => (isFinite(Number(n)) ? ((Number(n)/1024).toFixed(1) + " KiB") : "—");
-	const row = (label, value, dim) => {
-		const r = PSEl("div", { display: "flex", gap: "10px", padding: "7px 0", borderBottom: "1px solid " + PS_BORDER, fontSize: "13px" });
-		const l = PSEl("div", { width: "200px", minWidth: "200px", color: PS_TEXT_DIM, wordBreak: "break-all" });
-		l.textContent = label;
-		r.appendChild(l);
-		const v = PSEl("div", { flex: "1", textAlign: "right", color: dim ? PS_TEXT_DIM : PS_TEXT, wordBreak: "break-all" });
-		v.textContent = value;
-		r.appendChild(v);
-		box.appendChild(r);
-	};
-	const entries = PSCloudDetailEntries();
-	if (entries.length) {
-		for (const e of entries) {
-			const r = PSEl("div", { display: "flex", gap: "8px", alignItems: "center", padding: "7px 0", borderBottom: "1px solid " + PS_BORDER, fontSize: "13px" });
-			const l = PSEl("div", { width: "180px", minWidth: "180px", color: PS_TEXT_DIM, wordBreak: "break-all" });
-			l.textContent = e.label;
-			r.appendChild(l);
-			const v = PSEl("div", { flex: "1", textAlign: "right", color: PS_TEXT_DIM, wordBreak: "break-all" });
-			v.textContent = kb(e.bytes) + "（" + (isFinite(Number(e.bytes)) ? e.bytes + " 字节" : "—") + "）";
-			r.appendChild(v);
-			const expBtn = PSSmallBtn(PST("cloudExportBtn"), () => PSCloudDetailExport(e.key));
-			const impBtn = PSSmallBtn(PST("cloudImportBtn"), () => PSCloudDetailImport(e.key));
-			r.appendChild(expBtn);
-			r.appendChild(impBtn);
-			box.appendChild(r);
+	const t=PSIO,account=PSStore.accountNum;
+	const entries=PSCloudDetailEntries();
+	box.innerHTML="";
+	PSUI.cloudDetailTitleEl.textContent=PST("cloudDetailTitle")+" · "+entries.length;
+	const text=(s,style={})=>{const el=PSEl("div",style);el.textContent=s;return el;};
+	const bar=PSEl("div",{display:"flex",gap:"6px",alignItems:"center",flexWrap:"wrap"});
+	const filter=PSEl("input",{minWidth:"110px",width:"150px",flex:"1",color:PS_TEXT,background:PS_BG,padding:"6px",border:"1px solid "+PS_BORDER,borderRadius:"5px"});
+	filter.type="search";
+	filter.placeholder=t("搜索键名或插件","Find key or mod");
+	filter.value=PSUI.detailSearch || "";
+	const order=PSEl("select",{padding:"5px",borderRadius:"5px",background:PS_PANEL,color:PS_TEXT});
+	order.add(new Option(t("按占用 ↓","Size ↓"),"size"));
+	order.add(new Option(t("按占用 ↑","Size ↑"),"small"));
+	order.add(new Option(t("按插件分组","Group by mod"),"group"));
+	order.value=PSUI.detailOrder || "size";
+	bar.append(filter,order,PSSmallBtn(t("刷新","Refresh"),PSUICloudDetailWinRender),
+		PSSmallBtn(t("全部导出","Export all"),()=>PSCloudDetailExport()));
+	if (PSStore.canSync()) bar.append(PSSmallBtn(t("从备份恢复","Restore from file"),()=>PSCloudDetailImport()));
+	if (account && PSStorage.get(PSDetailLocal())) bar.append(PSSmallBtn(t("导出上次覆盖前的值","Export previous value"),()=>{
+		const archive=PSStorage.get(PSDetailLocal());
+		if (archive && account===PSStore.accountNum) {
+			try { PSDetailDownload(archive); } catch { PSToast(PST("cloudImportInvalid")); }
 		}
-	} else {
-		row(PST("cloudDetailNone"), loggedIn ? PST("cloudAccountPartial") : PST("cloudAccountMissing"), true);
-	}
+	}));
+	const note={fontSize:"12px",color:PS_TEXT_DIM,margin:"8px 0",lineHeight:"1.5"};
+	const list=PSEl("div",{overflowY:"auto",maxHeight:"51vh",paddingRight:"6px"});
+	box.append(bar);
+	if (!PSStore.canSync()) box.append(text(t("数据不完整，当前仅可导出。请在登录前加载插件，再重登核对。","Partial data, export only. Load before signing in and reconnect."),{...note,color:"#f6c178"}));
+	box.append(text(t("登录数据与当前设置的估算。占用含键名及分片。全部导出包含插件数据，使用 BIO 存档时也含完整简介，请妥善保管。","Estimates from login and current settings. Storage includes keys and shards. Export all includes private mod data and the full profile when BIO scripts are present."),note),list);
+	const draw=()=>{
+		list.scrollTop=0;
+		PSUI.detailSearch=filter.value;
+		PSUI.detailOrder=order.value;
+		const q=filter.value.trim().toLowerCase();
+		const shown=entries.filter(e=>(e.key+" "+e.label+" "+e.group).toLowerCase().includes(q));
+		if (order.value==="group") shown.sort((a,b)=>Number(a.group==="BC")-Number(b.group==="BC") || a.group.localeCompare(b.group));
+		if (order.value==="small") shown.reverse();
+		list.innerHTML="";
+		if (!shown.length) list.append(text(entries.length?t("没有匹配项","No matches"):PST("cloudDetailNone"),note));
+		let group=null;
+		for (const e of shown) {
+			if (order.value==="group" && group!==e.group) {
+				group=e.group;
+				list.append(text(group,{color:PS_ACCENT,fontWeight:"bold",marginTop:"12px",overflowWrap:"anywhere"}));
+			}
+			const r=PSEl("div",{display:"flex",alignItems:"center",flexWrap:"wrap",gap:"6px",padding:"9px 0",borderBottom:"1px solid "+PS_BORDER,fontSize:"13px"});
+			r.dataset.key=e.key;
+			const label=text(e.label,{minWidth:"120px",flex:"1",overflowWrap:"anywhere"});
+			label.append(text(e.key,{fontSize:"12px",marginTop:"4px",color:PS_TEXT_DIM,fontFamily:"monospace"}));
+			const size=text(t("占用 ","Storage ")+(e.stored/1024).toFixed(1)+" KiB · "+e.stored+" B",{textAlign:"right",fontSize:"12px"});
+			size.append(text(e.broken?t("分片损坏","Broken shards"):t("值 ","Value ")+e.bytes+" B"+(e.parts>1?" · "+e.parts+t(" 键"," keys"):""),{marginTop:"4px",color:e.broken?"#ff9980":PS_TEXT_DIM}));
+			r.append(label,size);
+			if (!e.broken) r.append(PSSmallBtn(PST("cloudExportBtn"),()=>PSCloudDetailExport(e.key)));
+			if (!e.broken && PSDetailWritable(e.top,e.sub) && PSStore.canSync()) r.append(PSSmallBtn(PST("cloudImportBtn"),()=>PSCloudDetailImport(e.key)));
+			else r.append(text(t("只读","Read only"),{color:PS_TEXT_DIM,minWidth:"40px",textAlign:"center"}));
+			list.append(r);
+		}
+	};
+	filter.oninput=draw;
+	order.onchange=draw;
+	draw();
 }
+
 
 function PSUILocalVersions(box) {
 	const en = PSUI.lang === "en";
@@ -18224,6 +18661,7 @@ function PSUITestRun() {
 	if (r && r.ok) PSUIRenderStatus();
 }
 
+
  
 
 function PSExposeAPI() {
@@ -18319,7 +18757,9 @@ function PSExposeAPI() {
 	g.PlayScriptToggle = PlayScriptToggle;
 }
 
+
  
+
 
 if (typeof window !== "undefined" && typeof window.document !== "undefined") {
 	PSMain();
@@ -18365,7 +18805,7 @@ if (typeof module !== "undefined" && module.exports) {
 		PSUIVarWinOpen, PSUIRecvWinOpen, PSUIRecvWinClose, PSUIRecvWinRender, PSUIAskAcceptBuild, PSUIAskAcceptNext, PSUIAskAnswer,
 		PSUIConfirmOpen, PSUIConfirmClose, PSUIClearAll, PSItemScriptCount,
 		PSVersion: () => PS_VERSION, PSLastOutfitBlocked: () => PSLastOutfitBlocked.slice(), PSLastOutfitCleared: () => PSLastOutfitCleared.slice(),
-		PSStorageInfo, PSCleanLSCGBackups, PSCloudInfo, PSCloudLimit, PSCloudSelfBytes, PSCloudBioUsage, PSCloudScriptIds, PSScriptIsCloud, PSScriptStorage, PSCloudKeyLabel, PSCloudDetailEntries, PSCloudDetailExport, PSCloudDetailImport, PSCloudDetailParseMd, PSCloudDetailParseBackup, PSCloudDetailDecode, PSCloudDetailEncode, PSCloudDetailRestore, PSObfuscate, PSDeobfuscate, PSBioPack, PSBioUnpack, PSBioBlockBounds, PSUTF8Bytes, PSMeasureDataSize, PSByteToKB,
+		PSStorageInfo, PSCleanLSCGBackups, PSCloudInfo, PSCloudLimit, PSCloudSelfBytes, PSCloudBioUsage, PSCloudScriptIds, PSScriptIsCloud, PSScriptStorage, PSCloudKeyLabel, PSCloudDetailEntries, PSDetailArchive, PSDetailRead, PSDetailSplit, PSDetailPlan, PSDetailCommit, PSCloudDetailExport, PSCloudDetailImport, PSCloudDetailParseMd, PSCloudDetailParseBackup, PSCloudDetailDecode, PSCloudDetailEncode, PSCloudDetailRestore, PSObfuscate, PSDeobfuscate, PSBioPack, PSBioUnpack, PSBioBlockBounds, PSUTF8Bytes, PSMeasureDataSize, PSByteToKB,
 		PSDebugOutfit: (code) => {
 			const bundle = PSDecodeOutfitCode(PSNormalizeCode(code));
 			if (!bundle) return { version: PS_VERSION, error: "decode-failed" };
