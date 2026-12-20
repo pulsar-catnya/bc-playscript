@@ -15,7 +15,7 @@ const PSErr = (...a) => console.error("[PlayScript]", ...a);
  
 const PS_SAVE_DEBOUNCE_MS = 400;
  
-const PS_VERSION = "1.14.325.1.176";   
+const PS_VERSION = "1.14.325.1.177";   
  
 let PSLastOutfitBlocked = [];
  
@@ -7796,30 +7796,75 @@ function PSPlayableNode(n) {
 }
 
 
+function PSLegacyRunNodes(sc, start, entryId) {
+	const nodes = sc.nodes, run = {nodes, branchNodes:PSBranchNodeSet(nodes)};
+	const starts = new Set((sc.entries || []).map(e=>e.startNodeId));
+	const from = entryId ? nodes.findIndex(n=>n.id===start) : 0;
+	if (from < 0) return [];
+	const out = [];
+	for (let i=from; i<nodes.length; i++) {
+		const n = nodes[i];
+		if (entryId && i>from && starts.has(n.id)) break;
+		if (n.type==="judge" || n.nextId) out.push(n);
+		else out.push({...n, nextId:PSNodeNext(run,n)?.id || null});
+	}
+	return out;
+}
+
+
 function PSGraphPlan(sc, opts) {
 	const entries = PSEntriesOf(sc);
 	const en = opts.entryId ? entries.find(e => e.id === opts.entryId) : entries[0];
-	if (!en || !en.startNodeId) return null;
-	const byId = new Map(sc.nodes.map(n => [n.id,n]));
-	function resolve(id) {
-		const seen = new Set();
-		while (id && !seen.has(id)) {
-			seen.add(id);
-			const n = byId.get(id);
-			if (!n) return null;
-			if (PSPlayableNode(n)) return id;
-			id = n.type === "judge" ? null : n.nextId;
-		}
-		return null;
+	if (!en) return null;
+	const legacy = sc.graphVersion !== 1;
+	const start = legacy ? opts.firstId || en.startNodeId || sc.nodes[0]?.id : en.startNodeId;
+	if (!start) return null;
+	const nodes = legacy ? PSLegacyRunNodes(sc,start,opts.entryId) : sc.nodes;
+	const byId = new Map(nodes.map(n => [n.id,n]));
+	const resolved = new Map(), forks = new Map();
+	function uniqueTarget(ids) {
+		const targets = new Set(ids.map(resolve).filter(Boolean));
+		return targets.size===1 ? targets.values().next().value : null;
 	}
-	const root = resolve(en.startNodeId);
+	function resolve(id) {
+		const n = byId.get(id);
+		if (!n) return null;
+		if (PSPlayableNode(n)) return id;
+		if (resolved.has(id)) return resolved.get(id);
+		resolved.set(id,null); 
+		let nextId;
+		if (n.type==="judge") {
+			
+			nextId = uniqueTarget(PSJudgePorts(n).map(p=>p.id));
+		} else if (n.type==="call" && n.callMode==="wait" && !n.nextId) {
+			nextId = n.callFallbackId ? resolve(n.callFallbackId) : uniqueTarget((n.callBranches || []).map(b=>b.nextId));
+		} else nextId = resolve(n.nextId);
+		const extraIds = [...new Set((n.extraIds || []).map(resolve).filter(x=>x && x!==nextId))];
+		if (extraIds.length) {
+			forks.set(id,{id,nextId,extraIds});
+			nextId = id;
+		}
+		resolved.set(id,nextId);
+		return nextId;
+	}
+	const root = resolve(start);
 	if (!root) return null;
-	const reachable = new Map(), pending = [root];
+	const reachable = new Map(), routes = new Map(), pending = [root];
 	while (pending.length) {
 		const id = pending.pop();
-		if (reachable.has(id)) continue;
+		if (reachable.has(id) || routes.has(id)) continue;
+		if (forks.has(id)) {
+			const fork = forks.get(id);
+			routes.set(id,fork);
+			if (fork.nextId) pending.push(fork.nextId);
+			pending.push(...fork.extraIds);
+			continue;
+		}
 		const n = PSDeepClone(byId.get(id));
-		PSGraphMapLinks(n, key => key === id ? null : resolve(key));
+		PSGraphMapLinks(n, key => {
+			const target = resolve(key);
+			return target===id ? null : target;
+		});
 		n.varTargetNode = byId.get(id).varTargetNode;
 		if (n.type === "judge" && !PSJudgePorts(n).some(p => p.kind === "yes")) n.yesId = n.noId = null;
 		reachable.set(id,n);
@@ -7827,8 +7872,8 @@ function PSGraphPlan(sc, opts) {
 		for (const extra of n.extraIds) pending.push(extra);
 	}
 	const firstId = opts.firstId ? resolve(opts.firstId) : root;
-	if (!reachable.has(firstId)) return null;
-	return { firstId, nodes: sc.nodes.filter(n => reachable.has(n.id)).map(n => reachable.get(n.id)) };
+	if (!reachable.has(firstId) && !routes.has(firstId)) return null;
+	return { firstId, routes, nodes: nodes.filter(n => reachable.has(n.id)).map(n => reachable.get(n.id)) };
 }
 
 function PSFire(scriptId, opts) {
@@ -7836,8 +7881,9 @@ function PSFire(scriptId, opts) {
 	const s = PSFindScript(scriptId);
 	if (!s) return { ok: false, why: "noscript" };
 	if (s.enabled === false && !opts.manual) return { ok: false, why: "disabled" };
-	const plan = s.graphVersion === 1 ? PSGraphPlan(s,opts) : null;
-	if (s.graphVersion === 1 && !plan) {
+	const needsPlan = s.graphVersion === 1 || s.nodes.some(n=>n.enabled===false);
+	const plan = needsPlan ? PSGraphPlan(s,opts) : null;
+	if (needsPlan && !plan) {
 		if (opts.manual) PSToast(PST("graphNoStart"));
 		return { ok:false, why:"empty" };
 	}
@@ -7947,11 +7993,11 @@ function PSFire(scriptId, opts) {
 			opts.rangeIds = s.nodes.slice(si, (ni === undefined) ? s.nodes.length : ni).map((n) => n.id);
 		}
 	}
-	const run = PSRun(s, enabledNodes, triggerNum, targetNum, opts);
+	const run = PSRun(s, enabledNodes, triggerNum, targetNum, opts, plan);
 	return { ok: true, run: run };
 }
 
-function PSRun(s, nodes, triggerNum, targetNum, opts) {
+function PSRun(s, nodes, triggerNum, targetNum, opts, plan) {
 	opts = opts || {};
 	const A = {
 		runId: "r" + (++PSRunSeq),
@@ -8049,7 +8095,8 @@ function PSRun(s, nodes, triggerNum, targetNum, opts) {
 		targetNum: (targetNum === undefined ? null : targetNum),
 		lastJudge: null,        
 		steps: 0,               
-		explicitGraph: s.graphVersion === 1,
+		explicitGraph: !!plan || s.graphVersion === 1,
+		routes: plan?.routes,
 		branchNodes: PSBranchNodeSet(nodes),   
 	};
 	
@@ -8059,7 +8106,7 @@ function PSRun(s, nodes, triggerNum, targetNum, opts) {
 	A.folderOverride = (opts.folderOverride && typeof opts.folderOverride === "object") ? opts.folderOverride : null;
 	A.runKey = opts.entryId ? (s.id + "::" + opts.entryId) : s.id;
 	A.entryId = opts.entryId || "";
-	A.firstId = (opts.firstId && nodes.some((n) => n.id === opts.firstId)) ? opts.firstId : null;
+	A.firstId = opts.firstId && PSRunTarget(A,opts.firstId) ? opts.firstId : null;
 	A.rangeIds = Array.isArray(opts.rangeIds) ? opts.rangeIds.slice() : null;
 	A.callChain = Array.isArray(opts.callChain) ? opts.callChain.slice(0, 8) : [];
 	A.done = false;
@@ -8083,18 +8130,20 @@ function PSRun(s, nodes, triggerNum, targetNum, opts) {
 	return A;
 }
 
+function PSRunTarget(A,id) {
+	return id ? A.routes?.get(id) || A.nodes.find(n=>n.id===id) || null : null;
+}
+
 
  
 function PSNodeNext(A, cur) {
 	if (cur.type === "judge") {
 		const j = A.lastJudge || { yes: false };
 		if ((cur.judgeType === "timewin" || cur.judgeType === "var") && !j.targetId) return null;
-		if (j.targetId) return A.nodes.find((n) => n.id === j.targetId) || null;   
-		const id = j.yes ? cur.yesId : cur.noId;
-		return id ? (A.nodes.find((n) => n.id === id) || null) : null;
+		return PSRunTarget(A,j.targetId || (j.yes ? cur.yesId : cur.noId));
 	}
 	if (cur.nextId) {
-		const t = A.nodes.find((n) => n.id === cur.nextId);
+		const t = PSRunTarget(A,cur.nextId);
 		if (t) return t;
 	}
 	if (A.explicitGraph) return null;
@@ -8129,8 +8178,14 @@ function PSAdvanceRun(A) {
 	if (PSRuns.get(A.runKey) !== A) return;   
 	const cur = A.idx >= 0 ? A.nodes[A.idx] : null;
 	let next;
-	if (A.pendingId) { next = A.nodes.find((x) => x.id === A.pendingId) || null; A.pendingId = null; }
-	else next = cur ? PSNodeNext(A, cur) : (A.firstId ? A.nodes.find(x => x.id === A.firstId) : (A.explicitGraph ? null : A.nodes[0]));
+	if (A.pendingId) { next = PSRunTarget(A,A.pendingId); A.pendingId = null; }
+	else next = cur ? PSNodeNext(A, cur) : (A.firstId ? PSRunTarget(A,A.firstId) : (A.explicitGraph ? null : A.nodes[0]));
+	while (next && A.routes?.has(next.id)) {
+		PSRunExtras(A,next);
+		if (PSRuns.get(A.runKey)!==A) return;
+		next = PSRunTarget(A,next.nextId);
+		if (next===cur) next=null;
+	}
 	if (!next) { PSFinishRun(A); return; }
 	
 	A.steps = (A.steps || 0) + 1;
@@ -8500,9 +8555,14 @@ function PSRunExtras(A,node) {
 	const seen=new Set([node.id]);
 	const nodes=new Map(A.nodes.map(n=>[n.id,n]));
 	function follow(id) {
-		const n=nodes.get(id);
+		const n=nodes.get(id) || A.routes?.get(id);
 		if (!n || seen.has(id) || PSRuns.get(A.runKey)!==A) return;
 		seen.add(id);
+		if (A.routes?.has(id)) {
+			for (const child of n.extraIds) follow(child);
+			follow(n.nextId);
+			return;
+		}
 		const execute=()=>{
 			if (n.type==="outfit" && (A.outfitSource!=null || n.outfitOnly || n.outfitSafety==="ask")) {
 				if (!PSCanSend()) { PSAbortRun(A,false,"noroom"); return; }
@@ -8610,7 +8670,7 @@ function PSCallBranchFor(node, exitId) {
  
 function PSContinueAt(A, nodeId) {
 	if (!A) return;
-	const n = nodeId ? A.nodes.find((x) => x.id === nodeId) : null;
+	const n = PSRunTarget(A,nodeId);
 	if (!n) { PSFinishRun(A); return; }
 	A.pendingId = n.id;
 	PSAdvanceRun(A);
@@ -10083,6 +10143,7 @@ trigValueAny: "（空=任意）",
 		nodeDelay: "延时（秒，0=立刻）",
 		nodeText: "台词文本",
 		nodeEnabled: "启用该句",
+		skipJudgeHint: "停用时不做判定。分支只有一个明确去向时继续，有多个去向时只走并行线。",
 		insertTime: "插入时间判定",
 		timeRuleSection: "时间判定台词（<time>）",
 		timeRuleHint: "从上到下匹配，<time>将会替换成第一个满足条件的备选演出句；没有命中 → 替换为空。时间用 24 小时制；时区可填 local、UTC+8、UTC-5:30，或 Asia/Shanghai、America/New_York 等；支持跨午夜（如 22:00~02:00）",
@@ -10744,6 +10805,7 @@ trigValueAny: "(empty = any)",
 		nodeDelay: "Delay (sec, 0=immediate)",
 		nodeText: "Line text",
 		nodeEnabled: "Enable this line",
+		skipJudgeHint: "A disabled condition is not evaluated. It follows a single unambiguous destination. With multiple destinations, only parallel links run.",
 		insertTime: "Insert time tag",
 		timeRuleSection: "Time-based line (<time>)",
 		timeRuleHint: "Matched top to bottom: <time> is replaced with the first matching alternative line; no match → empty. 24-hour times. Timezone can be local, UTC+8, UTC-5:30, or Asia/Shanghai, America/New_York, etc. Cross-midnight ranges (e.g. 22:00~02:00) are supported",
@@ -15731,6 +15793,9 @@ function PSUINodeEditor(box, sc, node) {
 	enCb.addEventListener("change", () => { PSUpdateNode(sc.id, node.id, { enabled: enCb.checked }); PSUIRenderAll(); });
 	enRow.appendChild(enCb);
 	sec2.appendChild(enRow);
+	if (node.enabled===false && node.type==="judge") {
+		sec2.appendChild(PSEl("div",{fontSize:"12px",color:PS_TEXT_DIM,marginBottom:"8px"},PSEsc(PST("skipJudgeHint"))));
+	}
 
 	const nbtnRow = PSEl("div", { display: "flex", gap: "6px", flexWrap: "wrap" });
 	if (!PSUIDefaultViewFor(sc)) {
