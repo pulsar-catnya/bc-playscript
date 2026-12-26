@@ -15,7 +15,7 @@ const PSErr = (...a) => console.error("[PlayScript]", ...a);
  
 const PS_SAVE_DEBOUNCE_MS = 400;
  
-const PS_VERSION = "1.14.325.1.178";   
+const PS_VERSION = "1.14.325.1.180";   
  
 let PSLastOutfitBlocked = [];
  
@@ -25,6 +25,8 @@ const PS_MAX_SCRIPTS = 200;
 const PS_MAX_FOLDERS = 60;         
 const PS_MAX_FOLDER_DEPTH = 5;     
 const PS_MAX_NODES = 100;
+const PS_MAX_ENTRIES = 64;         
+const PS_LEGACY_MAX_ENTRIES = 12;  
 const PS_MAX_JUDGE_BRANCHES = 6;   
 const PS_MAX_TEXT = 2000;   
 const PS_MAX_CODE = 200000; 
@@ -618,10 +620,13 @@ const PSStore = {
 				sc.vars = PSInitVars(sc.vars);
 				sc.legacyPromptDone = !!sc.legacyPromptDone;
 				sc.graphVersion = sc.graphVersion === 1 ? 1 : 0;
-				sc.graphEntry = sc.graphVersion && sc.graphEntry && typeof sc.graphEntry === "object" ? sc.graphEntry : { startNodeId: null };
-				sc.entries = Array.isArray(sc.entries) ? sc.entries.filter((e) => e && typeof e.id === "string").map((e) => ({
+				sc.graphEntry = sc.graphVersion && sc.graphEntry && typeof sc.graphEntry === "object" && !Array.isArray(sc.graphEntry)
+					? sc.graphEntry : { startNodeId:null, ...(sc.graphEntry?.enabled===false ? {enabled:false} : {}) };
+				if (sc.graphEntry.enabled!==false) delete sc.graphEntry.enabled;
+				sc.entries = Array.isArray(sc.entries) ? sc.entries.filter((e) => e && typeof e.id === "string").slice(0, PS_MAX_ENTRIES).map((e) => ({
 					id: e.id,
 					name: String(e.name || "").slice(0, 40),
+					...(e.enabled===false ? {enabled:false} : {}),
 					startNodeId: (typeof e.startNodeId === "string" && e.startNodeId) ? e.startNodeId : null,
 			onRetrigger: ["ignore", "restart", "queue"].includes(e.onRetrigger) ? e.onRetrigger : "ignore",
 					ex: e.ex != null && Number.isFinite(Number(e.ex)) ? Number(e.ex) : null,
@@ -629,7 +634,7 @@ const PSStore = {
 		verticalX: Number.isFinite(e.verticalX) ? e.verticalX : null,
 		verticalY: Number.isFinite(e.verticalY) ? e.verticalY : null,
 					triggers: PSInitTriggers(e.triggers),
-				})).slice(0, 12) : [];
+				})) : [];
 				sc.keyword = String(sc.keyword ?? "").slice(0, PS_MAX_KEYWORD);
 				sc.matchMode = sc.matchMode === "exact" ? "exact" : "contains";
 				sc.caseSensitive = !!sc.caseSensitive;
@@ -2344,11 +2349,17 @@ function PSCopyScriptTo(scriptId, folderId) {
 	return copy;
 }
 
+function PSEntriesOverLimit(sc) {
+	return Array.isArray(sc?.entries) && sc.entries.length > PS_MAX_ENTRIES;
+}
+
  
 function PSUpdateScript(id, patch) {
-	PSHistoryTouch(PSFindScript(id), "script:" + id);
 	const sc = PSFindScript(id);
 	if (!sc || !patch || typeof patch !== "object") return false;
+	
+	if (PSEntriesOverLimit(patch)) { PSToast(PST("toastMaxEntries", PS_MAX_ENTRIES)); return false; }
+	PSHistoryTouch(sc, "script:" + id);
 	if ("name" in patch) sc.name = String(patch.name ?? "").slice(0, 64) || "未命名剧本";
 	if ("keyword" in patch) sc.keyword = String(patch.keyword ?? "").slice(0, PS_MAX_KEYWORD);
 	if ("matchMode" in patch) sc.matchMode = patch.matchMode === "exact" ? "exact" : "contains";
@@ -2395,9 +2406,14 @@ function PSUpdateScript(id, patch) {
 	if ("triggers" in patch) sc.triggers = PSInitTriggers(patch.triggers);
 	if ("vars" in patch) sc.vars = PSInitVars(patch.vars);
 	if ("legacyPromptDone" in patch) sc.legacyPromptDone = !!patch.legacyPromptDone;
+	if (typeof patch.graphEntry?.enabled==="boolean") {
+		if (patch.graphEntry.enabled) delete sc.graphEntry.enabled;
+		else sc.graphEntry.enabled=false;
+	}
 	if ("entries" in patch) sc.entries = Array.isArray(patch.entries) ? patch.entries.filter((e) => e && typeof e.id === "string").map((e) => ({
 		id: String(e.id),
 		name: String(e.name || "").slice(0, 40),
+		...(e.enabled===false ? {enabled:false} : {}),
 		startNodeId: (typeof e.startNodeId === "string" && e.startNodeId) ? e.startNodeId : null,
 		onRetrigger: ["ignore", "restart", "queue"].includes(e.onRetrigger) ? e.onRetrigger : "ignore",
 		ex: e.ex != null && Number.isFinite(Number(e.ex)) ? Number(e.ex) : null,
@@ -2405,8 +2421,12 @@ function PSUpdateScript(id, patch) {
 		verticalX: Number.isFinite(e.verticalX) ? e.verticalX : null,
 		verticalY: Number.isFinite(e.verticalY) ? e.verticalY : null,
 		triggers: PSInitTriggers(e.triggers),
-	})).slice(0, 12) : [];
-	if ("entries" in patch && sc.graphVersion === 1 && sc.entries.length) sc.graphEntry.startNodeId = null;
+	})) : [];
+	if ("entries" in patch && sc.entries.length) {
+		if (sc.graphVersion===1) sc.graphEntry.startNodeId=null;
+		delete sc.graphEntry.enabled; 
+	}
+	if ("entries" in patch || "graphEntry" in patch) PSPruneDisabledEntries(sc);
 	if ("itemBind" in patch || "itemNoItem" in patch) { try { PSScheduleItemCheck(0); } catch (e) {   } }
 	PSDurationRefresh();
 	PSStore.requestSave();
@@ -2618,11 +2638,12 @@ function PSMoveNodeTo(sc, nodeId, toIdx) {
 
 function PSUpdateNode(scriptId, nodeId, patch) {
 	if (patch && !PSCheckVarInputs(patch)) return false;
-	PSHistoryTouch(PSFindScript(scriptId), "node:" + scriptId + ":" + nodeId);
 	const sc = PSFindScript(scriptId);
 	if (!sc) return false;
 	const n = sc.nodes.find((x) => x.id === nodeId);
 	if (!n || !patch || typeof patch !== "object") return false;
+	if ("enabled" in patch && (n.enabled!==false)!==(patch.enabled!==false)) PSUIHistoryPush(sc);
+	else PSHistoryTouch(sc,"node:"+scriptId+":"+nodeId);
 	if (n.type==="judge" && n.judgeType==="lottery" &&
 		((PSTypeNames.includes(patch.type) && patch.type!=="judge") || ("judgeType" in patch && patch.judgeType!=="lottery"))) {
 		for (const ref of sc.nodes) if (ref.varTargetNode===nodeId) ref.varTargetNode=null;
@@ -3078,9 +3099,12 @@ function PSIOValidateScript(sc) {
 	const nodes = PSIOList(sc,"nodes",PS_MAX_NODES,where);
 	const ids = PSIOUnique(nodes,where);
 	const link = (id,at) => PSIOCheck(id==null || id==="" || ids.has(id),"连线目标不存在","Unknown link target",at+" → "+String(id).slice(0,64));
-	const entries = PSIOList(sc,"entries",12,where);
+	PSIOCheck(!PSEntriesOverLimit(sc),"每个剧本最多 "+PS_MAX_ENTRIES+" 个入口","Up to "+PS_MAX_ENTRIES+" entries per script",where);
+	const entries = PSIOList(sc,"entries",PS_MAX_ENTRIES,where);
 	PSIOUnique(entries,where);
 	PSIOCheck(sc.graphEntry==null || PSIOObject(sc.graphEntry),"主入口无效","Invalid main entry",where);
+	PSIOCheck([sc.graphEntry,...entries].every(e=>e?.enabled===undefined || typeof e.enabled==="boolean"),
+		"入口启用状态无效","Invalid entry switch",where);
 	link(sc.graphEntry?.startNodeId,where);
 	const scaIds=new Set();
 	for (const owner of [sc,...entries]) {
@@ -3457,6 +3481,7 @@ const PS_PROTO = 1;
 const PS_MAX_PACK_CHARS = 48000;          
 const PS_MAX_PKG_SCRIPTS = 20;            
 const PS_HELLO_TIMEOUT_MS = 2500;         
+const PS_PACKET_CAPS = Object.freeze(["pack","g3","sca1","entrySwitch"]);
 const PS_PACK_TIMEOUT_MS = 20000;         
 const PS_PKT_BURST = 10;                  
 const PS_PKT_RATE = 3;                    
@@ -3640,6 +3665,7 @@ function PSPkgFromScript(scriptId, items) {
 	const sc = PSFindScript(scriptId);
 	if (!sc) return { ok: false, error: "noscript" };
 	if (sc.kind !== "item") return { ok: false, error: "notitem" };
+	if (PSEntriesOverLimit(sc)) return { ok:false, error:"entries" };
 	const itemList = Array.isArray(items) ? items.filter((x) => x && typeof x.group === "string").map((x) => ({ group: x.group, assetName: String(x.assetName || ""), fp: String(x.fp || ""), craft: String(x.craft || ""), by: Number(x.by) || 0 })) : [];
 	const sca=PSSCAHasTrigger(sc);
 	if (sca && !PSSCAValidPackage(sc,itemList)) return {ok:false,error:"craft"};
@@ -3667,13 +3693,15 @@ function PSPkgFromScript(scriptId, items) {
 	}
 	if (!payload) return { ok: false, error: "encode" };
 	if (payload.length > cap) return { ok: false, error: "toolarge", size: payload.length, cap };
-	return { ok: true, scriptId: sc.id, sid: sc.id, pkgId, hash, payload, name: body.name, items: itemList, sca };
+	const entries=PSEntriesOf(sc);
+	return { ok: true, scriptId: sc.id, sid: sc.id, pkgId, hash, payload, name: body.name, items: itemList, sca,
+		entryCount:entries.length, needsEntrySwitch:entries.some(e=>e.enabled===false) };
 }
 
  
 function PSPkgInstall(body, owner, hash) {
 	if (!body || !Array.isArray(body.scripts) || !body.scripts.length) return null;
-	if (body.scripts.length > PS_MAX_PKG_SCRIPTS || !PSSCAPackageAllowed(body)) return null;
+	if (body.scripts.length > PS_MAX_PKG_SCRIPTS || body.scripts.some(PSEntriesOverLimit) || !PSSCAPackageAllowed(body)) return null;
 	if (!PSStore.state) return null;
 	const pkgId = String(body.pkgId || "");
 	if (!pkgId) return null;
@@ -4362,7 +4390,7 @@ function PSPkgProbe(target, pkgId, hash, cb) {
 		PSPending.delete(rid);
 		if (cb) cb({ ok: false, why: "no-response" });
 	}, PS_HELLO_TIMEOUT_MS);
-	PSPktEnqueue(target, { k: "hello", rid: rid, v: PS_VERSION, caps: ["pack","g3","sca1"], probe: [{ pkg: pkgId, h: hash }] });
+	PSPktEnqueue(target, { k: "hello", rid: rid, v: PS_VERSION, caps: PS_PACKET_CAPS, probe: [{ pkg: pkgId, h: hash }] });
 	return rid;
 }
 
@@ -4529,7 +4557,8 @@ function PSOnHello(pkt, sender) {
 		k: "ack",
 		rid: String(pkt.rid || ""),
 		v: PS_VERSION,
-		caps: ["pack","g3","sca1"],
+		caps: PS_PACKET_CAPS,
+		maxEntries: PS_MAX_ENTRIES,
 		acceptMode: PSSettings().acceptMode,
 		maxBytes: PSSettings().maxPackChars,
 		scanning: false,
@@ -4552,9 +4581,17 @@ function PSOnAck(pkt, sender) {
 	if (p.stage !== "hello") return;
 	clearTimeout(p.timer);
 	const caps = Array.isArray(pkt.caps) ? pkt.caps : [];
-	if (caps.indexOf("pack") < 0 || (p.built.sca && !caps.includes("sca1"))) {
+	
+	const maxEntries=Number.isSafeInteger(pkt.maxEntries) && pkt.maxEntries>0 ? pkt.maxEntries : PS_LEGACY_MAX_ENTRIES;
+	const tooMany=p.built.entryCount>maxEntries;
+	const ignoresSwitch=p.built.needsEntrySwitch && !caps.includes("entrySwitch");
+	if (caps.indexOf("pack") < 0 || (p.built.sca && !caps.includes("sca1")) || tooMany || ignoresSwitch) {
 		PSPending.delete(p.rid);
 		delete PSPushing[p.built.pkgId];
+		if (tooMany) PSToast(PSIO("「"+p.built.name+"」未发送。对方最多支持 "+maxEntries+" 个入口，请更新 PlayScript。",
+			"Could not send “"+p.built.name+"”. The recipient supports up to "+maxEntries+" entries. Please update PlayScript."));
+		else if (ignoresSwitch) PSToast(PSIO("「"+p.built.name+"」未发送。对方的 PlayScript 版本会忽略入口开关，请先更新。",
+			"Could not send “"+p.built.name+"”. The recipient needs to update PlayScript to honor disabled entries."));
 		if (p.cb) p.cb({ ok: false, why: "unsupported", ack: pkt });
 		if (p.done) p.done({ ok: false, why: "unsupported" });
 		return;
@@ -4624,6 +4661,7 @@ function PSOnPack(pkt, sender) {
 	if (!body) { reply("error", { reason: "decode" }); return; }
 	if (String(body.pkgId) !== String(pkt.pkg)) { reply("error", { reason: "pkgid" }); return; }
 	if (PSPkgHash(PSPkgCanonical(body)) !== String(pkt.h || "")) { reply("error", { reason: "hash" }); return; }
+	if (body.scripts.some(PSEntriesOverLimit)) { reply("error",{reason:"entries"}); return; }
 	if (!PSSCAPackageAllowed(body)) { reply("error",{reason:"craft"}); return; }
 	const existing = PSPkgFind(body.pkgId);
 	if (existing && existing.hash === String(pkt.h || "")) { reply("ok", { applied: false }); return; }
@@ -4771,7 +4809,7 @@ function PSPkgPush(scriptId, target, cb, opts, done) {
 		if (cb) cb({ ok: false, why: "no-response", stage: "hello" });
 		if (p.done) p.done({ ok: false, why: "no-response" });
 	}, PS_HELLO_TIMEOUT_MS);
-	PSPktEnqueue(target, { k: "hello", rid: rid, v: PS_VERSION, caps: ["pack","g3","sca1"], probe: [{ pkg: built.pkgId, h: built.hash }] });
+	PSPktEnqueue(target, { k: "hello", rid: rid, v: PS_VERSION, caps: PS_PACKET_CAPS, probe: [{ pkg: built.pkgId, h: built.hash }] });
 	return built;
 }
 
@@ -4882,7 +4920,38 @@ const PS_FIELD_ALIAS = {
 function PSEntriesOf(sc) {
 	if (!sc) return [];
 	if (Array.isArray(sc.entries) && sc.entries.length) return sc.entries;
-	return [{ ...(sc.graphVersion === 1 ? sc.graphEntry : {}), id: "", name: "", startNodeId: sc.graphVersion === 1 ? sc.graphEntry?.startNodeId || null : null, triggers: Array.isArray(sc.triggers) ? sc.triggers : [] }];
+	return [{ ...sc.graphEntry,
+		id: "", name: "", startNodeId: sc.graphVersion === 1 ? sc.graphEntry?.startNodeId || null : null, triggers: Array.isArray(sc.triggers) ? sc.triggers : [] }];
+}
+
+
+function PSEntryEnabled(sc,id) {
+	if (!sc) return false;
+	if (!sc.entries?.length) return !id && sc.graphEntry?.enabled!==false;
+	const en=id ? sc.entries.find(e=>e.id===id) : sc.entries[0];
+	return !!en && en.enabled!==false;
+}
+function PSPruneDisabledEntries(sc) {
+	const keep=id=>PSEntryEnabled(sc,id);
+	PSQueue=PSQueue.filter(q=>q.id!==sc.id || keep(q.entryId));
+	const rec=PSStore.state?.itemResume?.[sc.id];
+	if (rec && !keep(rec.entryId)) delete PSStore.state.itemResume[sc.id];
+	for (const [key,attempt] of PSRelayAttempts) {
+		if (key===attempt.target+":"+sc.id) attempt.events=attempt.events.filter(ev=>keep(ev.entryId));
+	}
+}
+function PSEntrySetEnabled(sc,id,enabled) {
+	if (!sc || typeof enabled!=="boolean") return false;
+	const en=id ? sc.entries?.find(e=>e.id===id) : !sc.entries?.length && sc.graphEntry;
+	if (!en) return false;
+	if ((en.enabled!==false)===enabled) return true;
+	PSUIHistoryPush(sc);
+	if (enabled) delete en.enabled;
+	else en.enabled=false;
+	PSPruneDisabledEntries(sc);
+	PSDurationRefresh();
+	PSStore.requestSave();
+	return true;
 }
 
 
@@ -4958,7 +5027,7 @@ function PSSCATrigger(d) {
 	let hit;
 	for (const sc of PSStore.state.scripts) {
 		if (sc.enabled===false) continue;
-		const entries=PSSCAEntries(sc,data.uuid);
+		const entries=PSSCAEntries(sc,data.uuid).filter(e=>e.enabled!==false);
 		if (!entries.length || !PSSCAEligible(sc,data)) continue;
 		if (hit || entries.length!==1) {
 			PSToast(PSIO("多个入口匹配同一 SCA 事件，请停用副本或修改 UUID。","Multiple matching SCA entries. Disable a copy or change its UUID."));
@@ -5242,7 +5311,7 @@ function PSDispatchTriggered(ev, onlyPkg) {
 		if (sc.enabled===false || !PSEventEligible(sc,ev)) continue;
 		const now = Date.now();
 		for (const en of PSEntriesOf(sc)) {
-			if (!Array.isArray(en.triggers) || !en.triggers.length || (ev.scriptId && (en.id || "")!==ev.entryId)) continue;
+			if (en.enabled===false || !Array.isArray(en.triggers) || !en.triggers.length || (ev.scriptId && (en.id || "")!==ev.entryId)) continue;
 			let matchedKey = null;
 			let matchedT = null;
 			for (let i = 0; i < en.triggers.length; i++) {
@@ -5611,7 +5680,7 @@ function PSDurationPlan() {
 				if (prev) jobs.set(id,{...prev,paused:true});
 				continue;
 			}
-			jobs.set(id,{...rule,paused:sc.enabled===false,due:prev?.due ?? (w.since+first*1000)});
+			jobs.set(id,{...rule,paused:sc.enabled===false || rule.en.enabled===false,due:prev?.due ?? (w.since+first*1000)});
 		}
 		w.jobs=jobs;
 	}
@@ -5633,6 +5702,7 @@ function PSDurationRunDue() {
 		for (const j of w.jobs.values()) {
 			if (j.paused || j.due===Infinity) continue;
 			const {sc,en,t,step}=j;
+			if (!PSEntryEnabled(sc,en.id)) continue;
 			if (j.due>now) {nearest=Math.min(nearest,j.due);continue;}
 			const runKey=en.id?sc.id+"::"+en.id:sc.id;
 			
@@ -5991,7 +6061,7 @@ function PSTimeTriggerScan() {
 		const me = (typeof Player !== "undefined" && Player && Number.isInteger(Player.MemberNumber)) ? Player.MemberNumber : null;
 		const now=Date.now(), active=new Set();
 		for (const sc of PSStore.state.scripts) {
-			if (sc.enabled === false || !sc.timeTrigger || !PSLocalItemEligible(sc)) continue;
+			if (sc.enabled === false || !sc.timeTrigger || !PSEntryEnabled(sc) || !PSLocalItemEligible(sc)) continue;
 			if (!PSTimeRuleMatch(sc.timeRules)) continue;
 			PSLog("时间触发：", sc.name);
 			PSFire(sc.id, { senderNum: me });
@@ -6007,6 +6077,7 @@ function PSTimeTriggerScan() {
 					if (!rule) continue;
 					const key=PSTriggerKey(sc,en,t,index);
 					active.add(key);
+					if (en.enabled===false) continue;
 					const last=PSTimeEntryLastAt.get(key);
 					if (last!=null && (!t.repeat || now-last<Math.max(0,t.repeatSec || 0)*1000)) continue;
 					if (!fired) fired=!!PSDispatchTriggered({type:"time",char:me,scriptId:sc.id,entryId:en.id || "",index,
@@ -7951,11 +8022,11 @@ function PSLegacyRunNodes(sc, start, entryId) {
 function PSGraphPlan(sc, opts) {
 	const entries = PSEntriesOf(sc);
 	const en = opts.entryId ? entries.find(e => e.id === opts.entryId) : entries[0];
-	if (!en) return null;
+	if (!en || en.enabled===false) return null;
 	const legacy = sc.graphVersion !== 1;
-	const start = legacy ? opts.firstId || en.startNodeId || sc.nodes[0]?.id : en.startNodeId;
+	const start = legacy ? en.startNodeId || sc.nodes[0]?.id : en.startNodeId;
 	if (!start) return null;
-	const nodes = legacy ? PSLegacyRunNodes(sc,start,opts.entryId) : sc.nodes;
+	const nodes = legacy ? PSLegacyRunNodes(sc,start,en.id) : sc.nodes;
 	const byId = new Map(nodes.map(n => [n.id,n]));
 	const resolved = new Map(), forks = new Map();
 	function uniqueTarget(ids) {
@@ -8017,7 +8088,12 @@ function PSFire(scriptId, opts) {
 	const s = PSFindScript(scriptId);
 	if (!s) return { ok: false, why: "noscript" };
 	if (s.enabled === false && !opts.manual) return { ok: false, why: "disabled" };
-	const needsPlan = s.graphVersion === 1 || s.nodes.some(n=>n.enabled===false);
+	if (!PSEntryEnabled(s,opts.entryId)) {
+		if (opts.manual && !opts.callChain) PSToast(PSIO("该入口已停用或不存在。","This entry is disabled or missing."));
+		return {ok:false,why:"entryDisabled"};
+	}
+	if (!opts.entryId && s.entries?.length) opts={...opts, entryId:s.entries[0].id, firstId:opts.firstId || s.entries[0].startNodeId || null};
+	const needsPlan = s.graphVersion === 1 || s.nodes.some(n=>n.enabled===false) || s.entries?.some(e=>e.enabled===false);
 	const plan = needsPlan ? PSGraphPlan(s,opts) : null;
 	if (needsPlan && !plan) {
 		if (opts.manual) PSToast(PST("graphNoStart"));
@@ -8500,6 +8576,7 @@ function PSItemResumeStore() {
 
 function PSItemResumeTrack(A, nodeId) {
 	if (!A || !A.itemScript || !A.pkgId || !A.scriptId || !nodeId) return;
+	if (!PSEntryEnabled(PSFindScript(A.scriptId),A.entryId)) return;
 	const map = PSItemResumeStore();
 	map[A.scriptId] = { pkgId: A.pkgId, entryId: A.entryId || "", nextId: nodeId, vars: Object.assign({}, A.vars || {}), at: PSNow(),
 		senderNum:A.triggerNum,targetNum:A.targetNum,people:A.people,
@@ -8521,7 +8598,7 @@ function PSItemResumeAll() {
 	for (const sid of Object.keys(map)) {
 		const rec = map[sid];
 		const sc = PSFindScript(sid);
-		if (!sc || sc.kind !== "item" || sc.enabled === false) { delete map[sid]; changed = true; continue; }
+		if (!sc || sc.kind !== "item" || sc.enabled === false || !PSEntryEnabled(sc,rec?.entryId)) { delete map[sid]; changed = true; continue; }
 		const pkg = rec && rec.pkgId ? PSPkgFind(rec.pkgId) : null;
 		if (PSRunOfScript(sid)) continue; 
 		if (!pkg || pkg.state !== "active") continue;   
@@ -8737,13 +8814,13 @@ function PSRunExtras(A,node) {
  
 
  
-function PSCallEntry(sc,key,requireMarker=sc.graphVersion===1) {
+function PSCallEntry(sc,key,requireMarker=sc.graphVersion===1,includeDisabled=false) {
 	const entries=PSEntriesOf(sc);
 	const marked=entries.filter(en=>en.triggers?.some(t=>t.type==="script"));
 	const code=PSHandshake(key);
 	if (code===null) return null;
-	if (!marked.length) return code==="" && (!requireMarker || entries.length===1)?entries[0]:null;
-	const hits=marked.filter(en=>en.triggers.some(t=>t.type==="script" && PSHandshake(t.handshake)===code));
+	if (!marked.length) return code==="" && (!requireMarker || entries.length===1) && (includeDisabled || entries[0].enabled!==false)?entries[0]:null;
+	const hits=marked.filter(en=>(includeDisabled || en.enabled!==false) && en.triggers.some(t=>t.type==="script" && PSHandshake(t.handshake)===code));
 	return hits.length===1?hits[0]:null;
 }
 function PSCallTarget(node,caller) {
@@ -8770,7 +8847,7 @@ function PSCallExitsOf(scriptId,handshake) {
 	const byId = {};
 	for (const n of sc.nodes) byId[n.id] = n;
 	const seen = {};
-	const entry=PSCallEntry(sc,handshake);
+	const entry=PSCallEntry(sc,handshake,sc.graphVersion===1,true);
 	if (!entry) return [];
 	const queue = [entry.startNodeId || (sc.graphVersion===1?null:sc.nodes[0].id)];
 	const exits = [];
@@ -8958,7 +9035,7 @@ function PSTriggerFromText(text, senderNum) {
 	
 	PSDispatchTriggered({ type: "keyword", char: senderNum, data: { text: String(text || ""), who: fromMe ? "self" : "others" } });
 	for (const sc of PSStore.state.scripts) {
-		if (!sc.keyword || !PSLocalItemEligible(sc)) continue;
+		if (!sc.keyword || !PSEntryEnabled(sc) || !PSLocalItemEligible(sc)) continue;
 		const who = sc.triggerWho;
 		if (who === "self" && !fromMe) continue;
 		if (who === "others" && fromMe) continue;
@@ -9126,7 +9203,7 @@ function PSActEntriesFor(C) {
 	const isSelf = PSCharIsSelf(C);
 	for (const sc of PSStore.state.scripts) {
 		if (sc.enabled === false || !PSLocalItemEligible(sc)) continue;
-		if (!sc.actionEnabled) continue;
+		if (!sc.actionEnabled || !PSEntryEnabled(sc)) continue;
 		const label = String(sc.actionName || "").trim();
 		if (!label) continue;
 		if (sc.actionGroup && sc.actionGroup !== "any" && PSActBaseGroup(sc.actionGroup) !== gbase) continue;
@@ -9145,6 +9222,7 @@ function PSActEntriesFor(C) {
 	for (const sc of PSStore.state.scripts) {
 		if (sc.enabled === false || !PSLocalItemEligible(sc)) continue;
 		for (const en of PSEntriesOf(sc)) {
+			if (en.enabled===false) continue;
 			for (const [index,t] of (en.triggers || []).entries()) {
 				if (!t || t.type !== "action") continue;
 				const label = String(t.name || sc.name || "").trim();
@@ -9394,7 +9472,7 @@ function PSReceivedInteraction(data) {
 		if (clicked && clicked.__psCustom && clicked.__psScriptId) {
 			safe(() => {
 				const sc = PSFindScript(clicked.__psScriptId);
-				if (sc && sc.enabled!==false && PSLocalItemEligible(sc)) {
+				if (sc && sc.enabled!==false && PSEntryEnabled(sc,clicked.__psEntryId) && PSLocalItemEligible(sc)) {
 					const num=C?.MemberNumber ?? Player.MemberNumber;
 					if (Number.isInteger(clicked.__psIndex)) {
 						PSDispatchTriggered({type:"action",char:num,scriptId:sc.id,entryId:clicked.__psEntryId || "",index:clicked.__psIndex,
@@ -10115,7 +10193,7 @@ graphFocus: "专注",
 graphExit: "退出专注",
 graphLeft: "剧本栏",
 graphRight: "属性栏",
-graphHelp: "双击空白或将端口拖到空白处添加节点 · 点击连线断开 · 拖动画布平移 · 滚轮缩放 · Shift 框选 · Ctrl+D 复制 · Delete 删除 · F 适应",
+graphHelp: "双击空白或将端口拖到空白处添加节点 · 点击连线断开 · 拖动画布平移 · 滚轮缩放 · Shift 框选 · Ctrl+D 复制 · Delete 删除 · F 适应 · G 查找入口 · PageUp / PageDown 切换入口 · 句点定位",
 		extraLinksTitle: "附加连线（执行到本节点时顺带执行）",
 extraLinksEmpty: "这个剧本没有别的节点可连。",
 		undo: "撤销",
@@ -10411,6 +10489,7 @@ askReject: "拒绝（终止演出）",
 		toastCleared: "已清空全部剧本",
 		toastNoSelScript: "请先在左侧选择一个剧本",
 		toastMaxScripts: "剧本数量已达上限（{0} 个）",
+		toastMaxEntries: "当前剧本的入口已达上限（{0} 个）",
 		toastMaxNodes: "台词数量已达上限（{0} 句）",
 		toastEmptyText: "这句台词是空的，不会被发送",
 		toastEmptyNodes: "「{0}」没有可发送的台词（空台词/已停用）",
@@ -10782,7 +10861,7 @@ graphFocus: "Focus",
 graphExit: "Restore",
 graphLeft: "Scripts",
 graphRight: "Inspector",
-graphHelp: "Double-click or drag a port to empty space to add a node · Click a wire to remove it · Drag to pan · Wheel to zoom · Shift-drag to select · Ctrl+D duplicate · Delete remove · F fit",
+graphHelp: "Double-click or drag a port to empty space to add a node · Click a wire to remove it · Drag to pan · Wheel to zoom · Shift-drag to select · Ctrl+D duplicate · Delete remove · F fit · G find entry · PageUp / PageDown switch entry · Period to locate",
 		extraLinksTitle: "Extra links (run along with this node)",
 extraLinksEmpty: "No other nodes to link.",
 		undo: "Undo",
@@ -11077,6 +11156,7 @@ askReject: "Reject (stop the show)",
 		toastCleared: "All scripts cleared",
 		toastNoSelScript: "Select a script on the left first",
 		toastMaxScripts: "Script limit reached ({0})",
+		toastMaxEntries: "Entry limit reached for this script ({0})",
 		toastMaxNodes: "Line limit reached ({0})",
 		toastEmptyText: "This line is empty and will be skipped",
 		toastEmptyNodes: "{0} has no sendable lines (empty/disabled)",
@@ -11168,6 +11248,47 @@ const PS_PANEL = "#232838";
 const PS_BORDER = "#3a4160";
 const PS_TEXT = "#e8e8f0";
 const PS_TEXT_DIM = "#9aa0b5";
+
+
+function PSUISwitch(kind,id,label,checked,change) {
+	const input=PSEl("input");
+	input.type="checkbox";
+	input.className="ps-switch";
+	input.checked=checked;
+	input.title=label;
+	const attr="data-ps-"+kind+"-enabled";
+	input.setAttribute(attr,id || "@default");
+	input.setAttribute("role","switch");
+	input.setAttribute("aria-label",label);
+	input.setAttribute("aria-checked",String(checked));
+	input.addEventListener("click",ev=>ev.stopPropagation());
+	input.addEventListener("change",()=>{
+		const editorY=PSUI.editorEl?.scrollTop, flowY=PSUI.flowEl?.scrollTop;
+		change(input.checked);
+		PSUIRenderAll();
+		if (editorY!=null) PSUI.editorEl.scrollTop=editorY;
+		if (flowY!=null) PSUI.flowEl.scrollTop=flowY;
+		const next=Array.from(PSUI.el?.querySelectorAll?.("["+attr+"]") || []).find(el=>el.getAttribute(attr)===(id || "@default"));
+		if (next) {
+			next.classList.add("ps-switched");
+			next.focus({preventScroll:true});
+		}
+	});
+	return input;
+}
+function PSUIEnableRow(sc,subject,isEntry) {
+	const label=isEntry ? PSIO("启用该入口","Enable this entry") : PST("nodeEnabled");
+	const on=subject.enabled!==false;
+	const row=PSEl("label",{display:"flex",alignItems:"center",gap:"8px",padding:"7px 10px",marginBottom:"8px",
+		borderRadius:"7px",background:on?"#20383f":"#282e40",fontSize:"13px",cursor:"pointer",userSelect:"none"});
+	row.appendChild(PSEl("span",{flex:"1",fontWeight:"600",color:PS_TEXT},PSEsc(label)));
+	row.appendChild(PSEl("span",{fontSize:"12px",color:on?"#82e4d0":"#c5ccdd"},on?PSIO("已启用","On"):PSIO("已停用","Off")));
+	row.appendChild(PSUISwitch(isEntry?"entry":"node",subject.id,label,on,enabled=>{
+		if (isEntry) PSEntrySetEnabled(sc,subject.id,enabled);
+		else PSUpdateNode(sc.id,subject.id,{enabled});
+	}));
+	return row;
+}
 
  
 function PSBigBtn(label, onClick, opts) {
@@ -11591,6 +11712,7 @@ function PSUIRoot() {
 					[PSUI.recvWin, PSUIRecvWinClose], [PSUI.connectWin, PSUIConnectWinClose],
 				].find(([win]) => win && win.style.display !== "none");
 				if (dialog) dialog[1]();
+				else if (PSUI.closeEntryNav) PSUI.closeEntryNav(true);
 				else if (PSUI.open && PSUI.closeExport) PSUI.closeExport();
 				else if (PSUI.open && PSUI.importEl && PSUI.importEl.style.display === "flex") PSUIImportToggle();
 				else if (PSUI.outfitOpen) PSUIOutfitWinClose();
@@ -11603,6 +11725,26 @@ function PSUIRoot() {
 		}, true);
 	}
 
+	const styles=PSEl("style");
+	styles.textContent=`
+		#ps-win input.ps-switch {
+			appearance:none; -webkit-appearance:none; box-sizing:border-box; display:block; flex:0 0 38px;
+			width:38px; height:22px; margin:0; padding:3px; border:0; border-radius:12px; cursor:pointer;
+			background:#596681; box-shadow:inset 0 0 0 1px #ffffff24;
+		}
+		#ps-win input.ps-switch:checked { background:#21b8a4; }
+		#ps-win input.ps-switch::before {
+			content:""; display:block; width:16px; height:16px; border-radius:50%; background:#fff; box-shadow:0 1px 3px #0006;
+		}
+		#ps-win input.ps-switch:checked::before { transform:translateX(16px); }
+		#ps-win input.ps-switch:hover { filter:brightness(1.12); }
+		#ps-win input.ps-switch:focus-visible { outline:2px solid #91f5e4; outline-offset:3px; }
+		@media (prefers-reduced-motion:no-preference) {
+			@keyframes ps-switch-slide { from { transform:translateX(0); } to { transform:translateX(16px); } }
+			#ps-win input.ps-switched::before { animation:ps-switch-slide .15s ease-out reverse; }
+			#ps-win input.ps-switched:checked::before { animation-direction:normal; }
+		}`;
+	el.appendChild(styles);
 	document.body.appendChild(el);
 	return el;
 }
@@ -12002,20 +12144,30 @@ function PSSCAEditable(sc) {
 	return sc?.kind === "item" && sc.graphVersion === 1 && !sc.itemNoItem && !sc.pkgId && !PSScriptHidden(sc);
 }
 
-function PSSCAFocusEntry(sc, id) {
+function PSGraphFocusEntry(sc, id, reveal=true) {
+	if (!PSEntriesOf(sc).some(en=>(en.id || "")===(id || ""))) return;
 	PSUI.selScriptId = sc.id;
 	PSUI.selNodeId = null;
 	PSUI.selTrigger = true;
 	PSUI.canvasMode = PSUIDefaultViewFor(sc);
-	PSUI.graphFocus = false;
-	PSUI.hideEditor = false;
-	if (PSUI.win.w < 970) PSUI.hideScripts = true;
+	if (reveal) {
+		PSUI.graphFocus = false;
+		PSUI.hideEditor = false;
+		if (PSUI.win.w < 970) PSUI.hideScripts = true;
+	}
 	Object.assign(PSGraphView(sc), { entry: id || "", locate: true });
 	if (PSUI.open) {
 		if (PSUI.win.minimized) PSUIMinimizeToggle();
 		PSUIRenderAll();
 	} else PlayScriptOpen();
 	PSRaiseWin(PSUI.el);
+	PSGraphScrollEntry(id);
+	document.getElementById?.("ps-graph")?.focus?.({preventScroll:true});
+}
+
+function PSGraphScrollEntry(id) {
+	if (!PSUI.editorEl || PSUI.editorEl.style.display==="none") return;
+	PSUI.editorEl.scrollTop=0;
 	const rows = PSUI.editorEl?.querySelectorAll?.("[data-ps-entry-settings]") || [];
 	for (const row of rows) {
 		if (row.getAttribute("data-ps-entry-settings") === (id || "@default")) {
@@ -12043,11 +12195,12 @@ function PSSCAOpenSetup({uuid, label}) {
 	const lookup = () => state.scripts.filter(PSSCAEditable).flatMap(sc => PSSCAEntries(sc, uuid).map(en => ({sc,en})));
 	const matches = lookup();
 	if (matches.length === 1) {
-		PSSCAFocusEntry(matches[0].sc, matches[0].en.id);
+		PSGraphFocusEntry(matches[0].sc, matches[0].en.id);
 		return true;
 	}
 	const locate = matches.length > 1;
-	const choices = state.scripts.filter(sc => PSSCAEditable(sc) && (sc.entries?.length || 0) < 12);
+	const editable = state.scripts.filter(PSSCAEditable);
+	const choices = editable.filter(sc => (sc.entries?.length || 0) < PS_MAX_ENTRIES);
 	function tag(el, name) { el.setAttribute("data-ps-sca", name); return el; }
 	const dialog = tag(PSEl("dialog", {
 		margin:"auto", padding:"18px", width:"450px", maxWidth:"calc(100vw - 24px)", maxHeight:"90vh",
@@ -12115,7 +12268,8 @@ function PSSCAOpenSetup({uuid, label}) {
 		confirm.textContent = locate ? t("定位入口", "Open entry") : existing ? t("追加入口", "Add entry") : t("新建并编辑", "Create and edit");
 		hint.textContent = locate ? t("多个入口使用了这个 UUID。", "Multiple entries use this UUID.")
 			: t("新入口默认不连线。未绑定 Craft 时只能自己调试，给其他玩家使用前请在剧本中绑定 Craft。", "Connect the new entry on the canvas. You can test it yourself before binding a Craft in the script for use with others.");
-		if (!locate && !choices.length) hint.textContent += t(" 暂无可追加入口的道具画布。", " No item canvases have an available entry.");
+		if (!locate && !editable.length) hint.textContent += t(" 暂无可追加入口的道具画布。", " No item canvases have an available entry.");
+		if (!locate && choices.length < editable.length) hint.textContent += t(" 已满 "+PS_MAX_ENTRIES+" 个入口的剧本不可追加。", " Scripts with "+PS_MAX_ENTRIES+" entries are full.");
 		error.textContent = "";
 	}
 	function submit() {
@@ -12125,16 +12279,17 @@ function PSSCAOpenSetup({uuid, label}) {
 		if (locate) {
 			const chosen = matches[Number(script.value)];
 			const hit = current.find(m => m.sc === chosen?.sc && m.en.id === chosen.en.id);
-			if (hit) { PSSCACloseSetup(); PSSCAFocusEntry(hit.sc, hit.en.id); return; }
+			if (hit) { PSSCACloseSetup(); PSGraphFocusEntry(hit.sc, hit.en.id); return; }
 		}
 		if (locate || current.length) { PSSCAOpenSetup({uuid,label}); return; }
 		if (!existing && !name.value.trim()) { error.textContent = t("请填写剧本名称。", "Enter a script name."); return; }
 		if (!existing && state.scripts.length >= PS_MAX_SCRIPTS) { error.textContent = PST("toastMaxScripts", PS_MAX_SCRIPTS); return; }
 		const sc = existing ? PSFindScript(script.value) : PSAddScript(name.value.trim(), "");
-		if (!sc || (existing && (!choices.includes(sc) || !PSSCAEditable(sc) || sc.entries?.length >= 12))) {
-			error.textContent = t("剧本已不可用或已达到 12 个入口。", "Script unavailable or already at 12 entries.");
+		if (!sc || (existing && (!choices.includes(sc) || !PSSCAEditable(sc)))) {
+			error.textContent = t("剧本已不可用。", "Script unavailable.");
 			return;
 		}
+		if (sc.entries?.length >= PS_MAX_ENTRIES) { error.textContent = PST("toastMaxEntries",PS_MAX_ENTRIES); return; }
 		const entries = (sc.entries || []).slice();
 		
 		if (existing && !entries.length) entries.push({
@@ -12149,7 +12304,7 @@ function PSSCAOpenSetup({uuid, label}) {
 		PSUpdateScript(sc.id, {entries, triggers:[], ...(existing ? {} : {kind:"item", itemBind:null, itemNoItem:false, cooldown:0})});
 		PSHistories.get(sc).key = null;
 		PSSCACloseSetup();
-		PSSCAFocusEntry(sc, id);
+		PSGraphFocusEntry(sc, id);
 	}
 	mode(false);
 	function key(ev) {
@@ -12170,18 +12325,21 @@ function PSSCAOpenSetup({uuid, label}) {
 
 function PSEntryAdd(sc) {
 	if (!sc) return null;
+	if (sc.entries?.length >= PS_MAX_ENTRIES) { PSToast(PST("toastMaxEntries", PS_MAX_ENTRIES)); return null; }
 	const list = Array.isArray(sc.entries) ? sc.entries.slice() : [];
 	if (!list.length) {
 		
 		list.push({
 			id: PSUid("e"), name: PST("entryName", 1),
-			...(sc.graphVersion === 1 ? sc.graphEntry : {startNodeId:sc.nodes[0]?.id || null}),
+			...(sc.graphVersion === 1 ? sc.graphEntry : {startNodeId:sc.nodes[0]?.id || null,...(sc.graphEntry?.enabled===false ? {enabled:false} : {})}),
+			onRetrigger: sc.onRetrigger,
 			triggers: Array.isArray(sc.triggers) ? sc.triggers.slice() : [],
 		});
 	}
-	list.push({ id: PSUid("e"), name: PST("entryName", list.length + 1), startNodeId: (sc.nodes[0] && sc.nodes[0].id) ? sc.nodes[0].id : null, triggers: [] });
-	PSUpdateScript(sc.id, { entries: list.slice(0, 12), triggers: [] });
-	return list[list.length - 1];
+	const startNodeId = sc.graphVersion === 1 ? null : sc.nodes[0]?.id || null;
+	const en = { id: PSUid("e"), name: PST("entryName", list.length + 1), startNodeId, triggers: [] };
+	list.push(en);
+	return PSUpdateScript(sc.id, { entries: list, triggers: [] }) ? en : null;
 }
 
 function PSEntryUpdate(sc, entryId, patch) {
@@ -12224,15 +12382,16 @@ function PSMigrateLegacyTriggers(sc) {
 		return 0;
 	}
 	const start = (Array.isArray(sc.nodes) && sc.nodes.length) ? sc.nodes[0].id : null;
-	const entry = { id: PSUid("e"), name: PST("legacyEntryName"), startNodeId: start, triggers: info.mappable };
+	const entry = { id: PSUid("e"), name: PST("legacyEntryName"), startNodeId: start, triggers: info.mappable,
+		...(PSEntryEnabled(sc) ? {} : {enabled:false}) };
 	const list = (Array.isArray(sc.entries) ? sc.entries.slice() : []).concat([entry]);
-	PSUpdateScript(sc.id, {
+	const saved = PSUpdateScript(sc.id, {
 		entries: list,
 		keyword: "", roomTrigger: false, playerTrigger: false, timeTrigger: false, actionEnabled: false,
 		orgasmTrigger: false, orgasmDenyTrigger: false, interactTrigger: false,
 		legacyPromptDone: true,
 	});
-	return info.mappable.length;
+	return saved ? info.mappable.length : 0;
 }
 
  
@@ -13332,62 +13491,125 @@ function PSGraphLayout(sc, reset, vertical = PSGraphVertical()) {
 		order.push(next);
 		for (const child of next.kids) if (pending.has(child)) child.depth = Math.max(child.depth, next.depth + 1);
 	}
-	const cols = [];
-	for (const a of order) (cols[a.depth] || (cols[a.depth] = [])).push(a);
-	const size = a => vertical ? a.w : a.h;
-	const middle = a => (vertical ? a.x : a.y) + size(a) / 2;
-	const mean = xs => xs.reduce((s, x) => s + x, 0) / xs.length;
-	const tallest = Math.max(0, ...cols.map(col => col.reduce((s, a) => s + size(a) + 44, -44)));
-	const taken = [];
-	function position(a, x, y, px, py) {
-		if (vertical) { const src = a.n || a.en; px = src.verticalX; py = src.verticalY; }
-		a.fixed = !reset && Number.isFinite(px) && Number.isFinite(py);
-		a.x = a.fixed ? px : Math.round(x);
-		a.y = a.fixed ? py : Math.round(y);
-		if (a.fixed) taken.push(a);
+	
+	const groups = [], seen = new Set();
+	function component(seed) {
+		const part = {items:[], levels:[], w:0, h:0};
+		groups.push(part);
+		const visit = a => {
+			if (seen.has(a)) return;
+			seen.add(a);
+			(part.levels[a.depth] ||= []).push(a);
+			a.kids.forEach(visit);
+			a.parents.forEach(visit);
+		};
+		if (seed) visit(seed);
+		return part;
 	}
-	for (const col of cols) {
-		for (const a of col) {
-			const parents = a.parents.filter(p => p.depth < a.depth);
-			a.rank = parents.length ? mean(parents.map(p => middle(p) + p.kids.indexOf(a) * 12)) : a.i;
-		}
-		col.sort((a,b) => a.rank - b.rank);
-		let y = 40 + (tallest - col.reduce((sum, a) => sum + size(a) + 44, -44)) / 2;
-		for (const a of col) {
-			if (vertical) position(a,y,162+a.depth*202);
-			else position(a, 264 + a.depth * 314, y, a.n.nx, a.n.ny);
-			y += size(a) + 44;
-		}
-	}
-	function reserve(a) {
-		if (a.fixed) return;
-		let other;
-		while ((other = taken.find(b => a.x < b.x + b.w + 16 && a.x + a.w + 16 > b.x && a.y < b.y + b.h + 16 && a.y + a.h + 16 > b.y))) {
-			if (vertical) a.x = other.x + other.w + 44;
-			else a.y = other.y + other.h + 44;
-		}
-		taken.push(a);
-	}
-	for (const a of order) {
-		if (!a.fixed && a.parents.length === 1 && a.parents[0].fixed) {
-			const p = a.parents[0];
-			const offset = p.kids.indexOf(a) - (p.kids.length - 1) / 2;
-			a.x = vertical ? middle(p)-a.w/2+offset*(a.w+44) : p.x+314;
-			a.y = vertical ? p.y+202 : p.y+offset*172;
-		}
-		reserve(a);
-	}
-	PSEntriesOf(sc).forEach((en, i) => {
-		const target = nodes.get(en.startNodeId);
-		const port = { kind: "entry", color: "#54dbb7", label: PST("graphStart") };
-		const a = { en, i, w: 166, h: vertical ? 96 : 84, ports: [port] };
-		if (vertical) position(a,target ? middle(target)-83 : 12+i*210,target ? target.y-150 : 12);
-		else position(a, target ? target.x - 252 : 12, target ? middle(target) - 42 : 40 + i * 122, en.ex, en.ey);
+	PSEntriesOf(sc).forEach((en,i)=>{
+		const target=nodes.get(en.startNodeId);
+		const port={kind:"entry",color:"#54dbb7",label:PST("graphStart")};
+		const a={en,i,w:166,h:vertical?96:84,ports:[port]};
 		entries.push(a);
-		add(a, target, port, 0);
+		add(a,target,port,0);
+		if (target) {
+			(target.starts ||= []).push(a);
+			if (!seen.has(target)) component(target);
+		} else component().items.push(a);
 	});
-	entries.forEach(reserve);
-	return { vertical, nodes, entries, links, all: [...entries, ...nodes.values()] };
+	for (const a of order) if (!seen.has(a)) component(a);
+
+	
+	const cross = a=>vertical ? a.w : a.h;
+	const entrySpan = cross(entries[0]), entryStep = entrySpan + (vertical?38:32);
+	const stack = a=>Math.max(cross(a), (a.starts?.length || 0)*entryStep - (entryStep-entrySpan));
+	function place(part,a,u,v) {
+		a.x=Math.round(vertical?v:u);
+		a.y=Math.round(vertical?u:v);
+		part.items.push(a);
+		part.w=Math.max(part.w,a.x+a.w);
+		part.h=Math.max(part.h,a.y+a.h);
+	}
+	for (const part of groups) {
+		if (!part.levels.length) { place(part,part.items.pop(),0,0); continue; }
+		let u=0;
+		const spans=part.levels.map(col=>col.reduce((total,a)=>total+stack(a)+44,-44));
+		const span=Math.max(...spans);
+		part.levels.forEach((col,depth)=>{
+			const lead=col.some(a=>a.starts) ? (vertical?150:252) : 0;
+			for (const a of col) {
+				const prev=a.parents.filter(p=>p.depth<depth);
+				a.rank=prev.length ? prev.reduce((s,p)=>s+p.center+p.kids.indexOf(a)*12,0)/prev.length :
+					a.starts?.[0]?.i ?? entries.length+a.i;
+			}
+			col.sort((a,b)=>a.rank-b.rank);
+			let v=(span-spans[depth])/2;
+			for (const a of col) {
+				a.center=v+stack(a)/2;
+				for (const [j,start] of (a.starts || []).entries())
+					place(part,start,u,a.center-entrySpan/2+(j-(a.starts.length-1)/2)*entryStep);
+				place(part,a,u+lead,a.center-cross(a)/2);
+				v+=stack(a)+44;
+			}
+			u+=lead+(vertical?202:314);
+		});
+	}
+
+	
+	const gapX=110, gapY=62;
+	const rowWidth=groups.reduce((w,g)=>w+g.w+gapX,0);
+	function pack(limit,apply) {
+		let x=0,y=0,h=0,w=0;
+		for (const part of groups) {
+			if (x && x+part.w>limit) { y+=h+gapY; x=0; h=0; }
+			if (apply) for (const a of part.items) { a.x+=12+x; a.y+=vertical?12+y:40+y; }
+			w=Math.max(w,x+part.w);
+			h=Math.max(h,part.h);
+			x+=part.w+gapX;
+		}
+		return Math.max(w/1.5,y+h)+0.08*(w+y+h);
+	}
+	let best=vertical ? rowWidth : 0;
+	if (groups.length>=4) {
+		let score=Infinity, width=0;
+		for (const part of groups) {
+			width+=part.w;
+			const cost=pack(width,false);
+			if (cost<score) { best=width; score=cost; }
+			width+=gapX;
+		}
+	}
+	pack(best,true);
+	
+	const taken=[];
+	for (const part of groups) {
+		for (const a of part.items) {
+			const src=a.n || a.en;
+			const px=vertical ? src.verticalX : a.n ? src.nx : src.ex;
+			const py=vertical ? src.verticalY : a.n ? src.ny : src.ey;
+			a.fixed=!reset && Number.isFinite(px) && Number.isFinite(py);
+			if (a.fixed) {
+				a.dx=px-a.x; a.dy=py-a.y; a.x=px; a.y=py;
+				taken.push(a);
+			}
+		}
+	}
+	for (const part of groups) {
+		const anchor=part.items.find(a=>a.fixed);
+		for (const a of part.items) {
+			if (a.fixed) continue;
+			const near=a.n ? a.parents.find(p=>p.fixed) || a.starts?.find(e=>e.fixed) : nodes.get(a.en.startNodeId);
+			const ref=near?.fixed ? near : anchor;
+			if (ref) { a.x+=ref.dx; a.y+=ref.dy; }
+			let other;
+			while ((other=taken.find(b=>a.x<b.x+b.w+16 && a.x+a.w+16>b.x && a.y<b.y+b.h+16 && a.y+a.h+16>b.y))) {
+				if (vertical) a.x=other.x+other.w+44;
+				else a.y=other.y+other.h+44;
+			}
+			taken.push(a);
+		}
+	}
+	return {vertical,nodes,entries,links,all:[...entries,...nodes.values()]};
 }
 
 function PSPlaceMissingNodes(sc) {
@@ -13402,7 +13624,9 @@ function PSUIAutoLayout() {
 	PSUIHistoryPush(sc);
 	const graph = PSGraphLayout(sc,true);
 	for (const a of graph.all) PSGraphSetPos(sc,a,graph.vertical);
-	PSGraphView(sc).fit = true;
+	const view=PSGraphView(sc);
+	view.fit=true;
+	view.locate=graph.entries.length>4 && (PSUI.selTrigger || !!PSUI.selNodeId);
 	PSStore.requestSave();
 }
 
@@ -13487,6 +13711,8 @@ function PSUIHistoryStep(sc, redo) {
 	sc.entries = snap.entries;
 	sc.graphEntry = snap.graphEntry;
 	sc.triggers = snap.triggers || [];
+	PSPruneDisabledEntries(sc);
+	PSDurationRefresh();
 	PSStore.requestSave();
 	return true;
 }
@@ -13602,7 +13828,7 @@ function PSMigrateGraph(sc) {
 		const next = PSNodeNext(run,n);
 		if (next && !starts.has(next.id)) n.nextId = next.id;
 	}
-	sc.graphEntry = {startNodeId:sc.entries?.length ? null : nodes[0]?.id || null};
+	sc.graphEntry = {startNodeId:sc.entries?.length ? null : nodes[0]?.id || null,...(sc.graphEntry?.enabled===false ? {enabled:false} : {})};
 	for (const en of sc.entries || []) if (!en.startNodeId) en.startNodeId = nodes[0]?.id || null;
 	sc.graphVersion = 1;
 	PSHistories.delete(sc);
@@ -13676,11 +13902,119 @@ function PSGraphPath(x, y, X, Y, lane) {
 		" H"+(X-48)+" C"+(X-12)+","+via+" "+(X-62)+","+Y+" "+X+","+Y;
 }
 
+
+function PSGraphEntryOptions(entries, query) {
+	const q=String(query || "").trim().toLowerCase(), number=/^#\d+$/.test(q)?Number(q.slice(1)):null;
+	const results=[];
+	entries.forEach((en,i)=>{
+		const name=en.name || PST("entryName",i+1), triggers=en.triggers || [];
+		const match=t=>[PSTriggerLabel(t),t.uuid,t.label].some(s=>s && s.toLowerCase().includes(q));
+		const t=q && triggers.find(match);
+		if (number!==null ? number!==i+1 : q && !name.toLowerCase().includes(q) && !t) return;
+		const trigger=t || triggers[0];
+		const info=trigger?.type==="sca_event" ? (trigger.label && trigger.label!==name ? trigger.label+" · " : "")+trigger.uuid :
+			trigger ? PSTriggerLabel(trigger) : PST("triggersEmpty");
+		results.push({en,i,name,info});
+	});
+	return results;
+}
+
+function PSGraphEntryPicker(wrap,sc,button) {
+	if (PSUI.closeEntryNav) return PSUI.closeEntryNav(true);
+	const entries=PSEntriesOf(sc), view=PSGraphView(sc);
+	const panel=PSEl("div",{position:"absolute",zIndex:"5",left:"9px",top:"8px",width:"min(350px, calc(100% - 18px))",
+		maxHeight:"calc(100% - 16px)",display:"flex",flexDirection:"column",boxSizing:"border-box",border:"1px solid #52627a",
+		background:"#171e2c",borderRadius:"10px",padding:"9px",gap:"7px",boxShadow:"0 8px 28px #0008",cursor:"auto",touchAction:"auto"});
+	const top=PSEl("div",{display:"flex",alignItems:"center",gap:"6px"});
+	const field=PSEl("input",{minWidth:"0",flex:"1",padding:"8px 9px",fontSize:"13px",color:"#f1f5ff",background:"#101723",
+		border:"1px solid #56dabc",outline:"none",borderRadius:"6px",userSelect:"text"});
+	field.setAttribute("data-ps-entry-search","");
+	field.placeholder=PSIO("搜索名称、触发条件、UUID 或 #序号","Name, trigger, UUID or #number");
+	field.setAttribute("aria-label",field.placeholder);
+	field.autocomplete="off";
+	const count=PSEl("span",{fontSize:"12px",color:"#a3bfce",whiteSpace:"nowrap"});
+	const exit=PSSmallBtn("×",()=>close(true));
+	exit.title=PSIO("关闭","Close");
+	top.appendChild(field); top.appendChild(count); top.appendChild(exit);
+	const list=PSEl("div",{overflowY:"auto",overscrollBehavior:"contain",minHeight:"0",touchAction:"pan-y"});
+	panel.appendChild(top); panel.appendChild(list); wrap.appendChild(panel);
+	button.setAttribute("aria-expanded","true");
+	let rows=[],cursor=0;
+	function outside(ev) {
+		if (!panel.contains(ev.target) && !button.contains(ev.target)) close(false);
+	}
+	function close(focus) {
+		document.removeEventListener?.("pointerdown",outside,true);
+		PSUI.closeEntryNav=null;
+		panel.remove();
+		button.setAttribute("aria-expanded","false");
+		if (focus) wrap.focus({preventScroll:true});
+	}
+	function highlight(index,scroll) {
+		if (!rows.length) return;
+		cursor=PSClamp(index,0,rows.length-1);
+		rows.forEach((row,i)=>{ row.style.background=i===cursor ? "#304759" : "transparent"; });
+		if (scroll) rows[cursor].scrollIntoView?.({block:"nearest"});
+	}
+	function render() {
+		const results=PSGraphEntryOptions(entries,field.value);
+		count.textContent=results.length+" / "+entries.length;
+		list.innerHTML="";
+		list.scrollTop=0;
+		const clipped={overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",display:"block"};
+		rows=results.map(({en,i,name,info},index)=>{
+			const row=PSEl("button",{display:"flex",alignItems:"center",gap:"8px",width:"100%",padding:"7px",
+				border:"0",textAlign:"left",borderRadius:"6px",cursor:"pointer",color:"#e8edf6",fontSize:"13px"});
+			row.setAttribute("data-ps-entry-go",en.id || "@default");
+			row.title=name+"\n"+info;
+			row.tabIndex=-1;
+			const indexTag=PSEl("span",{font:"bold 12px monospace",color:"#7ce2cc"});
+			indexTag.textContent=String(i+1).padStart(2,"0");
+			const detail=PSEl("span",{flex:"1",minWidth:"0"});
+			const title=PSEl("span",{...clipped,fontWeight:"600"});
+			title.textContent=name;
+			const hint=PSEl("span",{...clipped,fontSize:"11px",color:"#afbdce",marginTop:"3px"});
+			hint.textContent=info;
+			detail.appendChild(title); detail.appendChild(hint);
+			row.appendChild(indexTag); row.appendChild(detail);
+			const active=(view.entry || "")===(en.id || "");
+			const status=PSEl("span",{fontSize:"11px",color:en.startNodeId?"#83e3d0":"#f3be86"});
+			status.textContent=en.enabled===false ? PSIO("已停用","Disabled") : en.startNodeId ? (active ? "✓" : "") : PSIO("未连线","Unlinked");
+			if (en.enabled===false) status.style.color="#ffadb6";
+			row.appendChild(status);
+			row.addEventListener("pointermove",()=>{ if (cursor!==index) highlight(index,false); });
+			row.addEventListener("click",()=>{ close(false); PSGraphFocusEntry(sc,en.id,false); });
+			list.appendChild(row);
+			return row;
+		});
+		if (!rows.length) list.appendChild(PSEl("div",{padding:"12px",fontSize:"13px",color:PS_TEXT_DIM},PSIO("没有匹配的入口","No matching entries")));
+		highlight(field.value ? 0 : results.findIndex(r=>r.en.id===view.entry),true);
+	}
+	PSUI.closeEntryNav=close;
+	document.addEventListener?.("pointerdown",outside,true);
+	panel.addEventListener("wheel",e=>e.stopPropagation());
+	panel.addEventListener("pointerdown",e=>e.stopPropagation());
+	field.addEventListener("input",render);
+	field.addEventListener("keydown",e=>{
+		e.stopPropagation();
+		if (e.isComposing) return;
+		if (e.key==="ArrowDown" || e.key==="ArrowUp") highlight(cursor+(e.key==="ArrowUp"?-1:1),true);
+		else if (e.key==="Enter") rows[cursor]?.click();
+		else return;
+		e.preventDefault();
+	});
+	render();
+	field.focus({preventScroll:true});
+}
+
 function PSUICanvasBuild(box, sc, toolbar, btn) {
 	PSUI.armed.canvasDelete?.cancel();
 	const view = PSGraphView(sc);
 	const graph = PSGraphLayout(sc);
 	const { nodes, links, all, vertical } = graph;
+	const many=graph.entries.length>4;
+	const entryIndex=()=>Math.max(0,graph.entries.findIndex(a=>a.en.id===view.entry));
+	if (PSUI.selTrigger) view.entry=graph.entries[entryIndex()].en.id || "";
 	const axes = a => vertical ? {x:a.y,y:a.x,w:a.h,h:a.w} : a;
 	const el = (root, tag, style, text) => {
 		const child = PSEl(tag, style, text == null ? null : PSEsc(String(text)));
@@ -13715,8 +14049,15 @@ function PSUICanvasBuild(box, sc, toolbar, btn) {
 		selected.clear();
 		if (!sc.nodes.some(n => n.id === PSUI.selNodeId)) PSUI.selNodeId = null;
 		view.fit = true;
+		view.locate = many && (PSUI.selTrigger || !!PSUI.selNodeId);
 		PSUIRenderAll();
 	}
+	const openEntries=()=>PSGraphEntryPicker(wrap,sc,nav);
+	const nav=action(toolbar,PSIO("入口","Entries")+" "+graph.entries.length+" ▾",openEntries,
+		PSIO("查找入口 (G) · 上一个 / 下一个 (PageUp / PageDown)","Find entry (G) · Previous / next (PageUp / PageDown)"));
+	nav.setAttribute("data-ps-entry-nav","");
+	nav.setAttribute("aria-expanded","false");
+	PSStyle(nav,{background:"#1c393c",border:"1px solid #356460",color:"#8de5d6",fontWeight:"600"});
 	action(toolbar, PST("undo"), () => history(false), PST("undo")+"  Ctrl+Z");
 	action(toolbar, PST("redo"), () => history(true), PST("redo")+"  Ctrl+Y");
 	const controls = el(wrap,"div",{position:"absolute",left:"10px",bottom:"10px",display:"flex",alignItems:"center",gap:"3px",background:"#191e2df5",border:"1px solid #39415a",padding:"4px",borderRadius:"9px",cursor:"default"});
@@ -13737,6 +14078,7 @@ function PSUICanvasBuild(box, sc, toolbar, btn) {
 	action(controls,PST(vertical?"graphVertical":"graphHorizontal"),()=>{
 		PSStorage.set("PlayScriptGraphDirection",vertical?"horizontal":"vertical");
 		view.fit=true;
+		view.locate=many && (PSUI.selTrigger || !!PSUI.selNodeId);
 		PSUIRenderAll();
 	},PST(vertical?"graphHorizontal":"graphVertical"));
 	for (const b of Array.from(controls.children)) b.style.padding="6px";
@@ -13781,14 +14123,27 @@ function PSUICanvasBuild(box, sc, toolbar, btn) {
 	}
 	function locate() {
 		const items = all.filter(a=>a.n && selected.has(a.n.id));
-		const entry = PSUI.selTrigger && graph.entries.find(a=>(a.en.id || "") === (view.entry || ""));
-		frame(items.length ? items : entry ? [entry] : graph.entries.slice(0,1), false);
+		if (items.length) return frame(items,false);
+		const entry=graph.entries[entryIndex()], first=nodes.get(entry.en.startNodeId);
+		if (first) {
+			const r=bounds([entry,first]);
+			const w=wrap.clientWidth || 560, h=wrap.clientHeight || 400;
+			const safe=w>=490 && h>=235 && all.length>2 ? 109 : 55;
+			if ((w-54)/r.w>=0.65 && (h-safe-32)/r.h>=0.65) return frame([entry,first],false);
+		}
+		frame([entry],false);
 	}
 	function paintSelection() {
 		for (const a of all) {
 			const on = a.n ? selected.has(a.n.id) : PSUI.selTrigger && (a.en.id || "") === (view.entry || "");
 			a.el.style.boxShadow = on ? "0 0 0 2px #68e5d1,0 0 0 6px #56d4c51a,0 8px 22px #0006" : "0 5px 14px #0005";
 			a.dot.setAttribute("fill",on ? "#fff" : a.color);
+		}
+		for (const l of links) if (l.a.en) {
+			const on=PSUI.selTrigger && (l.a.en.id || "")===(view.entry || "");
+			l.path.setAttribute("stroke-width",on ? 4 : 2.7);
+			l.path.setAttribute("opacity",l.a.en.enabled===false ? 0.4 : many && PSUI.selTrigger && !on ? 0.55 : 1);
+			if (l.a.en.enabled===false) l.path.setAttribute("stroke-dasharray","6 5");
 		}
 		multi.style.display = selected.size ? "flex" : "none";
 		count.textContent = PST("graphSelected", selected.size);
@@ -13844,14 +14199,19 @@ function PSUICanvasBuild(box, sc, toolbar, btn) {
 	}
 	for (const a of all) {
 		const n = a.n, en = a.en;
-		const color = a.color = n ? PSUINodeColor(n.type) : "#56dabc";
+		const color = a.color = n ? PSUINodeColor(n.type) : en.enabled===false ? "#a8b2c8" : "#56dabc";
 		a.dot = svg(map,"rect",{rx:1.5});
 		const card = a.el = el(inner,"div",{position:"absolute",width:a.w+"px",height:a.h+"px",boxSizing:"border-box",background:"#232938",border:"1px solid #475169",borderRadius:"12px",fontSize:"13px",color:"#e7ebf6",cursor:"move",opacity:n && n.enabled===false?"0.6":"1"});
 		card.setAttribute(n?"data-node-id":"data-entry-id", n?n.id:en.id || "@default");
+		if (en?.enabled===false) card.style.opacity="0.78";
 		const header = el(card,"div",{display:"flex",alignItems:"center",gap:"8px",height:"32px",padding:"0 11px",borderRadius:"11px 11px 0 0",color,background:"linear-gradient(100deg,"+color+"30,"+color+"0d)",borderBottom:"1px solid #ffffff0d"});
-		el(header,"span",{fontSize:"11px",fontWeight:"700",fontFamily:"monospace"},n?"#"+String(a.i+1).padStart(2,"0"):"▶");
+		el(header,"span",{fontSize:"11px",fontWeight:"700",fontFamily:"monospace"},n?"#"+String(a.i+1).padStart(2,"0"):"▶"+(graph.entries.length>1 ? String(a.i+1).padStart(2,"0") : ""));
+		if (en) header.title=en.name || PST("entryName",a.i+1);
 		el(header,"span",{flex:"1",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis",fontWeight:"bold"},n?PSUITypeLabel(n.type):en.name || PST("entryName",a.i+1));
-		if (n) el(header,"span",{fontSize:"11px",color:n.enabled===false?"#ffadb6":"#c1cce1"},n.enabled===false?PST("nodeDisabledBadge"):PSUIDelayText(n.delay));
+		if ((n || en).enabled===false) {
+			const badge=el(header,"span",{fontSize:"11px",color:"#ffadb6",whiteSpace:"nowrap"},PSIO("已停用","Disabled"));
+			badge.title=n?PST("nodeDisabledBadge"):PSIO("暂停从此入口开始的新演出","New runs from this entry are disabled");
+		} else if (n) el(header,"span",{fontSize:"11px",color:"#c1cce1"},PSUIDelayText(n.delay));
 		const text = n ? PSGraphBody(n,sc) : PST("graphTriggers",(en.triggers || []).length);
 		const preview = el(card,"div",{margin:"8px 14px",lineHeight:"18px",height:"36px",wordBreak:"break-word",overflow:"hidden",display:"-webkit-box",webkitLineClamp:"2",webkitBoxOrient:"vertical",color:n?"#e3e8f6":"#aebbd0"},text);
 		if (n) {
@@ -13927,9 +14287,10 @@ function PSUICanvasBuild(box, sc, toolbar, btn) {
 		PSUI.armed.canvasDelete?.cancel();
 		PSUI.selNodeId = id || null;
 		PSUI.selTrigger = !!en;
-		view.entry = en && en.id;
+		if (en) view.entry=en.id || "";
 		paintSelection();
 		PSUIEditorBuild();
+		if (en) PSGraphScrollEntry(en.id);
 		wrap.focus({preventScroll:true});
 	}
 	function world(e) {
@@ -14036,6 +14397,11 @@ function PSUICanvasBuild(box, sc, toolbar, btn) {
 		else if (key==="delete" && selected.size) PSGraphEdit(sc,graph,selected,false);
 		else if (ctrl && key==="a") { for (const id of nodes.keys()) selected.add(id); select(selected.values().next().value,null); }
 		else if (key==="f") frame(all,true);
+		else if (!ctrl && key==="g") { e.preventDefault(); e.stopPropagation(); openEntries(); return; }
+		else if (key==="pageup" || key==="pagedown") {
+			const i=PSClamp(entryIndex()+(key==="pageup"?-1:1),0,graph.entries.length-1);
+			PSGraphFocusEntry(sc,graph.entries[i].en.id,false);
+		}
 		else if (key===".") locate();
 		else return;
 		e.preventDefault();
@@ -14046,9 +14412,10 @@ function PSUICanvasBuild(box, sc, toolbar, btn) {
 	help.style.color="#8aebd9";
 	paintSelection();
 	draw();
-	if (view.fit || !nodes.size) frame(all,true);
+	if (view.fit) frame(all,true);
 	else if (PSUI.focusRequest && PSUI.selNodeId) locate();
-	if (view.locate || (PSUI.focusRequest && PSUI.selNodeId && view.z<0.65)) locate();
+	if (view.locate || (!view.opened && many && view.z<0.48) || (PSUI.focusRequest && PSUI.selNodeId && view.z<0.65)) locate();
+	view.opened=true;
 	view.locate=false;
 	if (typeof ResizeObserver !== "undefined") {
 		const resize = new ResizeObserver(()=>{
@@ -14074,6 +14441,7 @@ function PSGraphPanels() {
 }
 
 function PSUIFlowBuild() {
+	PSUI.closeEntryNav?.();
 	const box = PSUI.flowEl;
 	if (!box) return;
 	if (PSUI.graphResize) { PSUI.graphResize.disconnect(); PSUI.graphResize=null; }
@@ -14164,7 +14532,10 @@ function PSUIFlowBuild() {
 				if (!PSUI.hideEditor && PSUI.win.w<970) PSUI.hideScripts=true;
 			});
 		}
-		toggle(PSUI.graphFocus?"graphExit":"graphFocus",!!PSUI.graphFocus,()=>{ PSUI.graphFocus=!PSUI.graphFocus; PSGraphView(sc).fit=true; });
+		toggle(PSUI.graphFocus?"graphExit":"graphFocus",!!PSUI.graphFocus,()=>{
+			PSUI.graphFocus=!PSUI.graphFocus;
+			Object.assign(PSGraphView(sc),{fit:true,locate:sc.entries?.length>4 && (PSUI.selTrigger || !!PSUI.selNodeId)});
+		});
 		PSUICanvasBuild(box, sc, viewBar, mkViewBtn);
 		return;
 	}
@@ -14265,13 +14636,7 @@ function PSUIFlowBuild() {
 		}, PSEsc(n.type === "leave" ? PST("leavePreview") : (n.type === "outfit" ? (n.outfitOnly?PSWearLabel(n):PST("outfitPreview") + "：" + PSUINodePreview(n.text)) : (n.type === "judge" ? PSUIJudgePreview(n) : PSUINodePreview(n.text)))));
 		mid.appendChild(preview);
 		card.appendChild(mid);
-		const cb = document.createElement("input");
-		cb.type = "checkbox";
-		cb.checked = n.enabled !== false;
-		cb.title = PST("nodeEnabled");
-		cb.addEventListener("click", (ev) => { if (ev && ev.stopPropagation) ev.stopPropagation(); });
-		cb.addEventListener("change", () => { PSUpdateNode(sc.id, n.id, { enabled: cb.checked }); PSUIRenderAll(); });
-		card.appendChild(cb);
+		card.appendChild(PSUISwitch("list-node",n.id,PST("nodeEnabled"),n.enabled!==false,enabled=>PSUpdateNode(sc.id,n.id,{enabled})));
 		if (n.type !== "judge" && mainChain.has(n.id)) {
 			card.appendChild(PSSmallBtn("↑", () => { PSMoveNode(sc.id, n.id, -1); PSUIRenderAll(); }, { title: PST("moveUp") }));
 			card.appendChild(PSSmallBtn("↓", () => { PSMoveNode(sc.id, n.id, +1); PSUIRenderAll(); }, { title: PST("moveDown") }));
@@ -15590,23 +15955,71 @@ function PSUITriggerSection(box, sc) {
 	 
 	const entries = PSEntriesOf(sc);
 	const realEntries = Array.isArray(sc.entries) && sc.entries.length > 0;
+	const compact=PSUI.canvasMode && entries.length>4;
+	const current=PSUI.canvasMode ? PSGraphView(sc).entry || "" : null;
+	const active=Math.max(0,entries.findIndex(en=>en.id===current));
+	if (compact) {
+		const row=PSEl("div",{display:"flex",alignItems:"center",gap:"5px",margin:"4px 0 8px"});
+		const go=i=>{ if (entries[i]) PSGraphFocusEntry(sc,entries[i].id,false); };
+		const arrow=(step,title)=>{
+			const b=PSSmallBtn(step<0?"‹":"›",()=>go(active+step));
+			b.title=title;
+			b.disabled=!entries[active+step];
+			PSStyle(b,{fontSize:"19px",padding:"3px 9px",opacity:b.disabled?"0.4":"1"});
+			return b;
+		};
+		const picker=PSUISelect(entries[active].id,entries.map((en,i)=>'<option value="'+PSEsc(en.id)+'">'+
+			PSEsc(String(i+1).padStart(2,"0")+" · "+(en.enabled===false?PSIO("[停用] ","[Off] "):"")+(en.name || PST("entryName",i+1)))+'</option>').join(""),
+			id=>PSGraphFocusEntry(sc,id,false));
+		picker.setAttribute("data-ps-entry-select","");
+		picker.title=PSIO("切换入口","Switch entry");
+		row.appendChild(arrow(-1,PSIO("上一个入口","Previous entry")));
+		row.appendChild(picker);
+		row.appendChild(arrow(1,PSIO("下一个入口","Next entry")));
+		sec1.appendChild(row);
+	}
 	entries.forEach((en, idx) => {
+		if (compact && idx!==active) return;
 		const enBox = PSEl("div", { border: "1px solid " + PS_BORDER, borderRadius: "6px", padding: "8px", marginBottom: "8px", background: "#171d2e" });
 		enBox.setAttribute("data-ps-entry-settings", en.id || "@default");
+		if (current===en.id) enBox.style.borderColor="#448f84";
 		const head = PSEl("div", { display: "flex", gap: "6px", alignItems: "center", marginBottom: "6px" });
-		head.appendChild(PSEl("div", { flex: "1", minWidth:"0", overflowWrap:"anywhere", fontWeight: "600", fontSize: "13px", color: "#ffffff" }, PSEsc(en.name || PST("entryName", idx + 1))));
+		if (!compact) head.appendChild(PSEl("div", { flex: "1", minWidth:"0", overflowWrap:"anywhere", fontWeight: "600", fontSize: "13px", color: "#ffffff" }, PSEsc(en.name || PST("entryName", idx + 1))));
 		if (realEntries) {
-			head.appendChild(PSEl("span", { fontSize: "11px", color: PS_TEXT_DIM, whiteSpace: "nowrap" }, PSEsc(PST("entryRetriggerLabel"))));
+			head.appendChild(PSEl("span", { fontSize: "12px", color: PS_TEXT_DIM, whiteSpace: "nowrap" }, PSIO("再次触发","Retrigger")));
 			head.appendChild(PSUISelect(en.onRetrigger || "ignore", [
 				'<option value="ignore">' + PSEsc(PST("retryIgnore")) + "</option>",
 				'<option value="restart">' + PSEsc(PST("retryRestart")) + "</option>",
 				'<option value="queue">' + PSEsc(PST("retryQueue")) + "</option>",
 			].join(""), (v) => { PSEntryUpdate(sc, en.id, { onRetrigger: v }); PSUIRenderAll(); }));
 			const del = PSEl("button", { padding: "2px 8px", fontSize: "12px", background: "#7a3d4a", color: "#ffffff", border: "0", borderRadius: "6px", cursor: "pointer" }, PSEsc(PST("entryDelete")));
-			del.addEventListener("click", () => { PSUpdateScript(sc.id, { entries: sc.entries.filter((e) => e.id !== en.id) }); PSUIRenderAll(); });
+			del.addEventListener("click", () => {
+				PSUpdateScript(sc.id, {entries:sc.entries.filter(e=>e.id!==en.id)});
+				if (PSUI.canvasMode && current===en.id) {
+					const next=PSEntriesOf(sc);
+					PSGraphFocusEntry(sc,next[Math.min(idx,next.length-1)].id,false);
+				} else PSUIRenderAll();
+			});
 			head.appendChild(del);
 		}
 		enBox.appendChild(head);
+		enBox.appendChild(PSUIEnableRow(sc,en,true));
+		if (compact) {
+			const start=sc.nodes.findIndex(n=>n.id===en.startNodeId);
+			if (start<0) {
+				enBox.appendChild(PSEl("div",{color:"#efbf87",fontSize:"12px",margin:"8px 0"},
+					PSIO("未连线。将「开始」拖到节点上，或拖到空白处新建节点。","Unlinked. Drag Start to a node or to empty space to create one.")));
+			} else {
+				const first=sc.nodes[start];
+				const jump=PSSmallBtn(PSIO("定位起点","Locate start")+"  #"+String(start+1).padStart(2,"0")+" · "+PSUITypeLabel(first.type),()=>{
+					PSGraphView(sc).locate=true;
+					PSUISelectNode(first.id);
+				});
+				jump.setAttribute("data-ps-entry-start",first.id);
+				PSStyle(jump,{color:"#83e3d0",borderColor:"#355956",background:"#1d3439",margin:"3px 0 9px"});
+				enBox.appendChild(jump);
+			}
+		}
 		const list = Array.isArray(en.triggers) ? en.triggers : [];
 		if (!list.length) enBox.appendChild(PSEl("div", { fontSize: "12px", color: PS_TEXT_DIM, marginBottom: "6px" }, PSEsc(PST("triggersEmpty"))));
 		list.forEach((t, i) => {
@@ -15628,13 +16041,23 @@ function PSUITriggerSection(box, sc) {
 		sec1.appendChild(enBox);
 	});
 	const addEntryBtn = PSEl("button", { padding: "6px 10px", fontSize: "12px", fontWeight: "600", background: "#4a6a3a", color: "#ffffff", border: "1px solid " + PS_BORDER, borderRadius: "6px", cursor: "pointer", marginBottom: "8px" }, PSEsc(PST("entryAdd")));
-	addEntryBtn.addEventListener("click", () => { PSEntryAdd(sc); PSUIRenderAll(); });
+	addEntryBtn.setAttribute("data-ps-entry-add","");
+	addEntryBtn.disabled = entries.length >= PS_MAX_ENTRIES;
+	if (addEntryBtn.disabled) {
+		addEntryBtn.textContent = PST("toastMaxEntries", PS_MAX_ENTRIES);
+		PSStyle(addEntryBtn, {background:"#384153",cursor:"default"});
+	}
+	addEntryBtn.addEventListener("click", () => {
+		const en = PSEntryAdd(sc);
+		if (en && PSUI.canvasMode) PSGraphFocusEntry(sc,en.id);
+		else PSUIRenderAll();
+	});
 	sec1.appendChild(addEntryBtn);
 
 	
 	const targetHint = PSEl("div", { fontSize: "12px", color: PS_TEXT_DIM, margin: "6px 0 8px", lineHeight: "1.5" });
 	targetHint.textContent = PST("triggerTargetHint");
-	sec1.appendChild(targetHint);
+	if (!PSUI.canvasMode || entries.some((en,i)=>(!compact || active===i) && en.triggers?.some(t=>t.type==="keyword"))) sec1.appendChild(targetHint);
 
 	 
 	const actSec = PSEl("div", {
@@ -16208,16 +16631,7 @@ function PSUINodeEditor(box, sc, node) {
 
 	}
 
-	const enRow = PSEl("div", { display: "flex", alignItems: "center", gap: "8px", marginBottom: "8px" });
-	const enLab = PSEl("label", { width: "110px", minWidth: "110px", fontSize: "13px", color: PS_TEXT_DIM });
-	enLab.textContent = PST("nodeEnabled");
-	enRow.appendChild(enLab);
-	const enCb = document.createElement("input");
-	enCb.type = "checkbox";
-	enCb.checked = node.enabled !== false;
-	enCb.addEventListener("change", () => { PSUpdateNode(sc.id, node.id, { enabled: enCb.checked }); PSUIRenderAll(); });
-	enRow.appendChild(enCb);
-	sec2.appendChild(enRow);
+	sec2.appendChild(PSUIEnableRow(sc,node,false));
 	if (node.enabled===false && node.type==="judge") {
 		sec2.appendChild(PSEl("div",{fontSize:"12px",color:PS_TEXT_DIM,marginBottom:"8px"},PSEsc(PST("skipJudgeHint"))));
 	}
@@ -19063,6 +19477,7 @@ function PlayScriptOpen() {
 }
 
 function PlayScriptClose() {
+	PSUI.closeEntryNav?.();
 	PSUI.feedback?.close();
 	PSUIActWinClose();
 	PSUI.triggerDialog?.close();
@@ -19155,8 +19570,8 @@ function PSUINewScript() {
 function PSUITestRun() {
 	const sc = PSFindScript(PSUI.selScriptId);
 	if (!sc) { PSToast(PST("toastNoSelScript")); return; }
-	if (!sc.keyword) PSToast(PST("toastKwEmpty"));
-	const r = PSFire(sc.id, { manual: true });
+	const entryId=PSUI.canvasMode && PSUI.selTrigger ? PSGraphView(sc).entry || "" : "";
+	const r = PSFire(sc.id, { manual: true,entryId });
 	if (r && r.ok) PSUIRenderStatus();
 }
 
@@ -19276,11 +19691,11 @@ if (typeof window !== "undefined" && typeof window.document !== "undefined") {
 if (typeof module !== "undefined" && module.exports) {
 	module.exports = {
 		PSSCAUUID, PSSCAEntries, PSSCAHasTrigger, PSSCAIsDraft, PSSCASetup, PSSCATrigger, PSSCAEligible, PSSCAValidPackage,
-		PSSCAOpenSetup, PSSCACloseSetup, PSExposeAPI, PSGraphView,
+		PSSCAOpenSetup, PSSCACloseSetup, PSExposeAPI, PSGraphView, PSGraphEntryOptions, PSGraphFocusEntry,
 		PSStore, PSStorage, PSNow, PSText, PST,
 		PSFolders, PSFolderById, PSFolderChildren, PSFolderDepth, PSFolderSubtreeIds, PSFolderScripts,
 		PSFolderAggState, PSFolderSetEnabled, PSFolderAdd, PSFolderRename, PSFolderMove, PSFolderDelete,
-		PSMoveScriptTo, PSCopyScriptTo, PSScriptHidden, PS_MAX_FOLDERS, PS_MAX_FOLDER_DEPTH,
+		PSMoveScriptTo, PSCopyScriptTo, PSScriptHidden, PS_MAX_FOLDERS, PS_MAX_FOLDER_DEPTH, PS_MAX_ENTRIES,
 		PSMatchText, PSMatchInfo, PSTriggerTargetOf, PSTriggerTargetAttempt, PSScriptUsesTarget, PSAddScript, PSNormalizeItemBind, PSItemBindKey, PSItemBindScriptOf, PSCraftRecipes, PSDeleteScript, PSDuplicateScript, PSUpdateScript,
 		PSAddNode, PSDeleteNode, PSMoveNode, PSMoveNodeTo, PSUpdateNode,
 		PSExportJSON, PSExportScriptJSON, PSExportCode, PSImportJSON, PSPreviewImport, PSClearAll,
@@ -19341,6 +19756,7 @@ if (typeof module !== "undefined" && module.exports) {
 		PSAddNodeAfter, PSUIAutoLayout, PSNodeDelayMin, PSUISelectScript,
 		PSMigrateLegacyTriggers, PSLegacyTriggerInfo, PSActEntriesFor,
 		PSDispatchTriggered, PSDurationTick, PSEntriesOf, PSEntryAdd, PSEntrySetTriggers,
+		PSEntryEnabled, PSEntrySetEnabled, PSUITestRun,
 		PSDurationReset, PSDurationObserve, PSDurationRunDue, PSDurationRefresh, PSDurationSuspend,
 		PSPropOf, PSPropWrite, PSPropHeal, PSItemScan, PSPkgProbe, PSProbeRoom, PSProbeDelegated, PSBindItem, PSBindingGet, PSItemSpecsFor, PSCharCarriesPkg, PSCharCarriesBind, PSAutoDeliverBindings, PSFindBoundTarget, PSFindRoomItem, PSFindSelfItem, PSPkgAbortRuns,
 		PS_PKG_EMBED_MAX, PS_PROP_MAX_BYTES, PS_ITEM_GAP_MS, PSDelegatedMap: () => PSDelegated,
