@@ -15,7 +15,8 @@ const PSErr = (...a) => console.error("[PlayScript]", ...a);
  
 const PS_SAVE_DEBOUNCE_MS = 400;
  
-const PS_VERSION = "1.14.325.1.181";   
+const PS_VERSION = "1.14.325.1.183";   
+const PS_GUIDE_URL = "https://pulsar-catnya.github.io/bc-playscript/guide/";
  
 let PSLastOutfitBlocked = [];
  
@@ -10033,6 +10034,7 @@ toastMaxFolders: "目录数量已达上限（{0}）",
 toastFolderDepth: "目录最多 {0} 层",
 toastScriptMoved: "剧本已移动",
 toastScriptCopied: "剧本已复制",
+		guideBtn: "使用说明",
 		newScript: "新建剧本",
 		testRun: "手动触发",
 		stop: "停止演出",
@@ -10701,6 +10703,7 @@ toastMaxFolders: "Folder limit reached ({0})",
 toastFolderDepth: "Folders can be nested at most {0} levels",
 toastScriptMoved: "Script moved",
 toastScriptCopied: "Script copied",
+		guideBtn: "Guide",
 		newScript: "New script",
 		testRun: "Manual trigger",
 		stop: "Stop show",
@@ -11712,6 +11715,9 @@ function PSUIRoot() {
 		padding: "8px 12px", background: "#20243a", borderBottom: "1px solid " + PS_BORDER,
 	});
 	PSUI.langBtnEl = PSBigBtn(PST("langBtn"), PSUILangToggle);
+	PSUI.btnGuide = PSBigBtn(PST("guideBtn"), () => {
+		window.open(PS_GUIDE_URL + PSIO("?lang=zh", "?lang=en"), "_blank", "noopener,noreferrer");
+	}, { title: PS_GUIDE_URL });
 	PSUI.btnNew = PSBigBtn(PST("newScript"), PSUINewScript);
 	PSUI.btnTest = PSBigBtn(PST("testRun"), PSUITestRun, { bg: "#2c7a70" });
 	PSUI.btnStop = PSBigBtn(PST("stop"), PSStop);
@@ -11722,6 +11728,7 @@ function PSUIRoot() {
 		PSArm("clearall", clearBtn, PST("clearAllConfirm"), () => { PSClearAll(); PSUIRenderAll(); });
 	}, { bg: "#7a2c3a" });
 	PSUI.btnClear = clearBtn;
+	bar.appendChild(PSUI.btnGuide);
 	bar.appendChild(PSUI.btnNew);
 	bar.appendChild(PSUI.btnTest);
 	bar.appendChild(PSUI.btnStop);
@@ -11752,7 +11759,8 @@ function PSUIRoot() {
 	helpGroup.appendChild(PSUI.btnFeedback);
 	bar.appendChild(helpGroup);
 	const capWrap = PSEl("span", { display: "inline-flex", alignItems: "center", gap: "4px", fontSize: "12px", color: PS_TEXT_DIM });
-	capWrap.appendChild(PSEl("span", {}, PSEsc(PST("cloudCapLabel"))));
+	PSUI.capLabel=PSEl("span", {}, PSEsc(PST("cloudCapLabel")));
+	capWrap.appendChild(PSUI.capLabel);
 	PSUI.cloudCapInp = document.createElement("input");
 	PSUI.cloudCapInp.type = "number";
 	PSUI.cloudCapInp.min = "0";
@@ -18789,7 +18797,7 @@ function PSUIRecvWinRender() {
 	capInp.type = "number";
 	capInp.min = "1024";
 	capInp.max = String(PS_MAX_PACK_CHARS);
-	capInp.step = "1024";
+	capInp.step = "1";  
 	capInp.value = String(st.maxPackChars);
 	PSStyle(capInp, { width: "96px", padding: "5px 7px", fontSize: "13px", borderRadius: "6px", background: "#10141f", color: PS_TEXT, border: "1px solid " + PS_BORDER, fontFamily: "sans-serif" });
 	capInp.addEventListener("change", () => { PSSetMaxPackChars(capInp.value); PSUIRecvWinRender(); });
@@ -19558,7 +19566,7 @@ function PSUICloudWinRender() {
 	row(PST("cloudSelfUsed"),section(info.self,info.parts.main));
 	row(PSIO("接收的道具剧本","Received scripts"),section(info.received,info.parts.received));
 	row(PSIO("主存档备份","Main backup"),section(info.cache,info.parts.cache));
-	row(PST("cloudExtension"), kb(info.extensionBytes) + "（" + info.extensionChars + " 字符）");
+	row(PST("cloudExtension"), kb(info.extensionBytes) + PSIO("（" + info.extensionChars + " 字符）"," (" + info.extensionChars + " characters)"));
 	row(PST("cloudBioUsed"), bio.used == null ? "—" : PST("cloudBioUsage", bio.used, bio.total, bio.pluginUsed == null ? "—" : bio.pluginUsed));
 
 	
@@ -19591,6 +19599,7 @@ function PSUIRenderAll() {
 	if (PSUI.langBtnEl) PSUI.langBtnEl.textContent = PST("langBtn");
 	if (PSUI.titleText) PSUI.titleText.textContent = PST("title");
 	
+	if (PSUI.btnGuide) PSUI.btnGuide.textContent = PST("guideBtn");
 	if (PSUI.btnNew) PSUI.btnNew.textContent = PST("newScript");
 	if (PSUI.btnTest) PSUI.btnTest.textContent = PST("testRun");
 	if (PSUI.btnStop) PSUI.btnStop.textContent = PST("stop");
@@ -19604,6 +19613,7 @@ function PSUIRenderAll() {
 	if (PSUI.btnRecv) PSUI.btnRecv.textContent = PST("recvBtn");
 	if (PSUI.btnVars) PSUI.btnVars.textContent=PST("varsBtn");
 	if (PSUI.btnFeedback) PSUI.btnFeedback.textContent=PSIO("反馈","Feedback");
+	if (PSUI.capLabel) PSUI.capLabel.textContent=PST("cloudCapLabel");
 	if (PSUI.cloudCapInp && PSStore.state) PSUI.cloudCapInp.value = String(PSStore.cloudCapKB());
 	if (PSUI.btnClear && !PSUI.armed["clearall"]) PSUI.btnClear.textContent = PST("clearAll");
 	if (PSUI.focusRequest) {
