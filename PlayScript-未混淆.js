@@ -15,7 +15,7 @@ const PSErr = (...a) => console.error("[PlayScript]", ...a);
  
 const PS_SAVE_DEBOUNCE_MS = 400;
  
-const PS_VERSION = "1.14.325.1.177";   
+const PS_VERSION = "1.14.325.1.178";   
  
 let PSLastOutfitBlocked = [];
  
@@ -1010,6 +1010,7 @@ const PSStore = {
 	ensureAccount(num, cloudState, ready = cloudState !== undefined) {
 		if (!Number.isInteger(num) || num <= 0) return;
 		if (this.accountNum !== num || (ready && !this.cloudReady)) {
+			PSSCACloseSetup();
 			const prevUnbound = (this.accountNum === null && this.state && Array.isArray(this.state.scripts))
 				? this.state.scripts.filter((s) => s && s.id)
 				: null;
@@ -2317,7 +2318,7 @@ function PSDuplicateScript(id) {
 	PSStore.state.scripts.splice(idx + 1, 0, copy);
 	PSDurationRefresh();
 	PSStore.requestSave();
-	PSToast(PST("toastDup"));
+	PSToast(PSSCAHasTrigger(copy) ? PSIO("副本已停用，保留原 UUID。请检查入口和 Craft 绑定后再启用。","Copy disabled. Check its SCA UUID and Craft binding before enabling.") : PST("toastDup"));
 	return copy;
 }
 
@@ -2339,7 +2340,7 @@ function PSCopyScriptTo(scriptId, folderId) {
 	if (!copy) return null;
 	copy.folderId = PSFolderById(folderId) ? folderId : null;
 	PSStore.requestSave();
-	PSToast(PST("toastScriptCopied"));
+	if (!PSSCAHasTrigger(copy)) PSToast(PST("toastScriptCopied"));
 	return copy;
 }
 
@@ -3081,10 +3082,19 @@ function PSIOValidateScript(sc) {
 	PSIOUnique(entries,where);
 	PSIOCheck(sc.graphEntry==null || PSIOObject(sc.graphEntry),"主入口无效","Invalid main entry",where);
 	link(sc.graphEntry?.startNodeId,where);
+	const scaIds=new Set();
 	for (const owner of [sc,...entries]) {
 		if (owner!==sc) link(owner.startNodeId,where);
 		for (const t of PSIOList(owner,"triggers",20,where)) {
 			PSIOCheck(PS_TRIGGER_TYPES.includes(t.type) && (t.type!=="script" || PSHandshake(t.handshake)!==null),"触发条件无效","Invalid trigger",where);
+			if (t.type==="sca_event") {
+				PSIOCheck(sc.kind==="item" && sc.graphVersion===1 && !sc.itemNoItem && PSSCAUUID(t.uuid) &&
+					(t.label==null || typeof t.label==="string" && t.label.length<=80),"SCA 入口无效","Invalid SCA entry",where);
+				if (owner!==sc || !entries.length) {
+					PSIOCheck(!scaIds.has(t.uuid),"SCA 事件 UUID 重复","Duplicate SCA event UUID",where);
+					scaIds.add(t.uuid);
+				}
+			}
 			if (t.type==="duration") PSIOCheck((t.durationMode==null || ["once","periodic","delayed"].includes(t.durationMode)) &&
 				(t.min==null || Number.isSafeInteger(t.min) && t.min>=0) && (t.durationMode!=="periodic" || t.min>0) &&
 				(t.durationMode!=="delayed" || Number.isSafeInteger(t.repeatSec) && t.repeatSec>0) &&
@@ -3223,6 +3233,7 @@ function PSApplyCopyIds(sc, plan) {
 	sc.name = (sc.name.slice(0,55)+PSIO(" 副本"," Copy")).slice(0,64);
 	sc.cloudBio = false;
 	if (sc.kind==="item") sc.itemBind=null;
+	if (PSSCAHasTrigger(sc)) sc.enabled=false;
 	for (const n of sc.nodes) {
 		n.id = local(n.id);
 		PSGraphMapLinks(n,local);
@@ -3345,6 +3356,7 @@ function PSImportPlan(doc,options={}) {
 		sc.folderId=ensureFolder(sc.folderId,!!plan);
 		if (plan) {
 			PSApplyCopyIds(sc,plan);
+			if (PSSCAHasTrigger(sc)) warnings.add(sc.name+" · "+PSIO("副本保留 SCA 事件 UUID，默认停用","Copy retains SCA UUIDs and starts disabled"));
 			if (sc.kind==="item" && doc.scripts.find(s=>s.id===id)?.itemBind) warnings.add(sc.name+" · "+PSIO("道具副本需重新绑定","Rebind the copied item script"));
 		}
 		
@@ -3362,6 +3374,12 @@ function PSImportPlan(doc,options={}) {
 	PSIOUnique(folders,"Folders");
 	PSIOFolders(folders.filter(f=>f.kind!=="hidden"));
 	const visible=scripts.filter(s=>!s.pkgId && !folders.some(f=>f.id===s.folderId && f.kind==="hidden"));
+	const scaSeen=new Set();
+	for (const sc of visible) for (const en of PSEntriesOf(sc)) for (const t of en.triggers || []) {
+		if (t.type!=="sca_event") continue;
+		if (scaSeen.has(t.uuid)) warnings.add(PSIO("多个剧本使用相同的 SCA 事件，请核对绑定","Shared SCA event, check Craft bindings")+" · "+(t.label || t.uuid));
+		scaSeen.add(t.uuid);
+	}
 	const replaced=new Set(summary.rows.filter(r=>r.mode==="replace").map(r=>r.id));
 	for (const sc of visible) {
 		if (sc!==current.get(sc.id)) continue;
@@ -3623,6 +3641,8 @@ function PSPkgFromScript(scriptId, items) {
 	if (!sc) return { ok: false, error: "noscript" };
 	if (sc.kind !== "item") return { ok: false, error: "notitem" };
 	const itemList = Array.isArray(items) ? items.filter((x) => x && typeof x.group === "string").map((x) => ({ group: x.group, assetName: String(x.assetName || ""), fp: String(x.fp || ""), craft: String(x.craft || ""), by: Number(x.by) || 0 })) : [];
+	const sca=PSSCAHasTrigger(sc);
+	if (sca && !PSSCAValidPackage(sc,itemList)) return {ok:false,error:"craft"};
 	const shared=JSON.parse(JSON.stringify(PSSharedOutfitScript(sc,false)));
 	
 	for (const n of shared.nodes) if (n.type==="call" && n.callScriptId) {
@@ -3647,13 +3667,13 @@ function PSPkgFromScript(scriptId, items) {
 	}
 	if (!payload) return { ok: false, error: "encode" };
 	if (payload.length > cap) return { ok: false, error: "toolarge", size: payload.length, cap };
-	return { ok: true, scriptId: sc.id, sid: sc.id, pkgId, hash, payload, name: body.name, items: itemList };
+	return { ok: true, scriptId: sc.id, sid: sc.id, pkgId, hash, payload, name: body.name, items: itemList, sca };
 }
 
  
 function PSPkgInstall(body, owner, hash) {
 	if (!body || !Array.isArray(body.scripts) || !body.scripts.length) return null;
-	if (body.scripts.length > PS_MAX_PKG_SCRIPTS) return null;
+	if (body.scripts.length > PS_MAX_PKG_SCRIPTS || !PSSCAPackageAllowed(body)) return null;
 	if (!PSStore.state) return null;
 	const pkgId = String(body.pkgId || "");
 	if (!pkgId) return null;
@@ -4021,6 +4041,8 @@ function PSPropHeal(item) {
 	if (PSPkgFind(m.pkg)) return false;
 	const body = PSPkgDecode(m.d);
 	if (!body) return false;
+	
+	if (body.scripts?.some(PSSCAHasTrigger)) return false;
 	if (PSPkgHash(PSPkgCanonical(body)) !== String(m.h || "")) return false;
 	const rec = PSPkgInstall(body, Number(m.o) || 0, String(m.h || ""));
 	return !!rec;
@@ -4141,6 +4163,7 @@ const PSRecentInteractions = new Map();
 const PSRelayAttempts = new Map();
 function PSResetRelays(all) {
 	if (all) {
+		PSSCACloseSetup();
 		PSBindDeliverAt.clear();
 		PSDurationSuspend();
 		PSUI.askQueue=[];
@@ -4190,17 +4213,24 @@ function PSNoItemPushTo(t, rec, scriptId, opts) {
 	}, 30000);
 }
 
+
+function PSCraftSlotMatches(bind, group) {
+	if (!bind.group || group===bind.group) return true;
+	if (!bind.craft || !group) return false;
+	if (/^Item(Mouth[123]?|Torso[12]?)$/.test(bind.group) && /^Item(Mouth[123]?|Torso[12]?)$/.test(group) &&
+		PSActBaseGroup(group)===PSActBaseGroup(bind.group)) return true;
+	const variants=typeof CraftingAssets!=="undefined" && CraftingAssets?.[bind.asset];
+	if (!Array.isArray(variants)) return false;
+	const find=g=>variants.find(a=>a?.Name===bind.asset && a.Group?.Name===g);
+	const base=find(bind.group), actual=find(group);
+	return !!base && !!actual && (base.DynamicGroupName || bind.group)===(actual.DynamicGroupName || group);
+}
 function PSBoundItem(C, bind) {
 	if (!C || !bind || !Array.isArray(C.Appearance)) return false;
 	for (const it of C.Appearance) {
 		if (!it || !it.Asset || !it.Asset.Group) continue;
-		if (bind.group && it.Asset.Group.Name !== bind.group) {
-			
-			if (!bind.craft || !/^Item(Mouth[123]?|Torso[12]?)$/.test(bind.group) ||
-				!/^Item(Mouth[123]?|Torso[12]?)$/.test(it.Asset.Group.Name) ||
-				PSActBaseGroup(it.Asset.Group.Name)!==PSActBaseGroup(bind.group)) continue;
-		}
 		if (bind.asset && it.Asset.Name !== bind.asset) continue;
+		if (!PSCraftSlotMatches(bind,it.Asset.Group.Name)) continue;
 		if (bind.craft && String((it.Craft && it.Craft.Name) || "") !== String(bind.craft)) continue;
 		if (bind.by && Number(bind.by) > 0 && Number((it.Craft && it.Craft.MemberNumber) || 0) !== Number(bind.by)) continue;
 		return it;
@@ -4332,7 +4362,7 @@ function PSPkgProbe(target, pkgId, hash, cb) {
 		PSPending.delete(rid);
 		if (cb) cb({ ok: false, why: "no-response" });
 	}, PS_HELLO_TIMEOUT_MS);
-	PSPktEnqueue(target, { k: "hello", rid: rid, v: PS_VERSION, caps: ["pack","g3"], probe: [{ pkg: pkgId, h: hash }] });
+	PSPktEnqueue(target, { k: "hello", rid: rid, v: PS_VERSION, caps: ["pack","g3","sca1"], probe: [{ pkg: pkgId, h: hash }] });
 	return rid;
 }
 
@@ -4356,6 +4386,7 @@ function PSBindItem(scriptId, target, items, fromPush) {
 	if (!C) return { ok: false, why: "notinroom" };
 	const item = PSFindRoomItem(C, items);
 	if (!item) return { ok: false, why: "noitem" };
+	if (PSSCAHasTrigger(sc) && !PSCharCarriesBind({Appearance:[item]},sc.itemBind)) return {ok:false,why:"craft"};
 	const specs = PSItemSpecsFor(C, items);
 	const built = PSPkgFromScript(scriptId, specs);
 	if (!built.ok) return { ok: false, why: built.error };
@@ -4498,7 +4529,7 @@ function PSOnHello(pkt, sender) {
 		k: "ack",
 		rid: String(pkt.rid || ""),
 		v: PS_VERSION,
-		caps: ["pack","g3"],
+		caps: ["pack","g3","sca1"],
 		acceptMode: PSSettings().acceptMode,
 		maxBytes: PSSettings().maxPackChars,
 		scanning: false,
@@ -4521,7 +4552,7 @@ function PSOnAck(pkt, sender) {
 	if (p.stage !== "hello") return;
 	clearTimeout(p.timer);
 	const caps = Array.isArray(pkt.caps) ? pkt.caps : [];
-	if (caps.indexOf("pack") < 0) {
+	if (caps.indexOf("pack") < 0 || (p.built.sca && !caps.includes("sca1"))) {
 		PSPending.delete(p.rid);
 		delete PSPushing[p.built.pkgId];
 		if (p.cb) p.cb({ ok: false, why: "unsupported", ack: pkt });
@@ -4593,6 +4624,7 @@ function PSOnPack(pkt, sender) {
 	if (!body) { reply("error", { reason: "decode" }); return; }
 	if (String(body.pkgId) !== String(pkt.pkg)) { reply("error", { reason: "pkgid" }); return; }
 	if (PSPkgHash(PSPkgCanonical(body)) !== String(pkt.h || "")) { reply("error", { reason: "hash" }); return; }
+	if (!PSSCAPackageAllowed(body)) { reply("error",{reason:"craft"}); return; }
 	const existing = PSPkgFind(body.pkgId);
 	if (existing && existing.hash === String(pkt.h || "")) { reply("ok", { applied: false }); return; }
 	body.__payload = payload;   
@@ -4717,8 +4749,13 @@ function PSPkgPush(scriptId, target, cb, opts, done) {
 	
 	
 	let specs = Array.isArray(opts.items) ? opts.items : [];
+	let bound=false;
 	if (specs.length) {
-		try { const b = PSBindItem(scriptId, target, specs, true); if (b && b.ok && Array.isArray(b.items)) specs = b.items; } catch (e) {   }
+		try { const b = PSBindItem(scriptId, target, specs, true); if (b?.ok && Array.isArray(b.items)) { specs=b.items; bound=true; } } catch (e) {   }
+	}
+	if (!bound && PSSCAHasTrigger(PSFindScript(scriptId))) {
+		if (cb) cb({ok:false,why:"craft"});
+		return {ok:false,error:"craft"};
 	}
 	const built = PSPkgFromScript(scriptId, specs);
 	if (!built.ok) { if (cb) cb({ ok: false, why: built.error, size: built.size, cap: built.cap }); return built; }
@@ -4734,7 +4771,7 @@ function PSPkgPush(scriptId, target, cb, opts, done) {
 		if (cb) cb({ ok: false, why: "no-response", stage: "hello" });
 		if (p.done) p.done({ ok: false, why: "no-response" });
 	}, PS_HELLO_TIMEOUT_MS);
-	PSPktEnqueue(target, { k: "hello", rid: rid, v: PS_VERSION, caps: ["pack","g3"], probe: [{ pkg: built.pkgId, h: built.hash }] });
+	PSPktEnqueue(target, { k: "hello", rid: rid, v: PS_VERSION, caps: ["pack","g3","sca1"], probe: [{ pkg: built.pkgId, h: built.hash }] });
 	return built;
 }
 
@@ -4833,7 +4870,7 @@ function PSFieldLabel(raw) {
 
  
 
-const PS_TRIGGER_TYPES = ["item_prop", "gag_inflate", "gag_deflate", "gag_module", "gag_sensitivity", "wear", "remove", "orgasm", "orgasm_ruined", "interact", "others_enter", "duration", "script", "keyword", "room", "player", "time", "action"];
+const PS_TRIGGER_TYPES = ["sca_event", "item_prop", "gag_inflate", "gag_deflate", "gag_module", "gag_sensitivity", "wear", "remove", "orgasm", "orgasm_ruined", "interact", "others_enter", "duration", "script", "keyword", "room", "player", "time", "action"];
 
 const PS_FIELD_ALIAS = {
 	FuturisticHarnessBallGag: { "type.g": "gagLevel", "prop.AutoPunish": "sensitivity", "prop.AutoPunishUndoTimeSetting": "deflateTime" },
@@ -4848,6 +4885,91 @@ function PSEntriesOf(sc) {
 	return [{ ...(sc.graphVersion === 1 ? sc.graphEntry : {}), id: "", name: "", startNodeId: sc.graphVersion === 1 ? sc.graphEntry?.startNodeId || null : null, triggers: Array.isArray(sc.triggers) ? sc.triggers : [] }];
 }
 
+
+
+function PSSCAUUID(v) {
+	return typeof v==="string" && v.length<=256 && v.trim() && !/[\x00-\x1f\x7f]/.test(v) ? v : "";
+}
+function PSSCAEntries(sc,uuid) {
+	return PSSCAUUID(uuid) ? PSEntriesOf(sc).filter(e=>Array.isArray(e?.triggers) &&
+		e.triggers.some(t=>t?.type==="sca_event" && t.uuid===uuid)) : [];
+}
+function PSSCAHasTrigger(sc) {
+	return PSEntriesOf(sc).some(e=>Array.isArray(e?.triggers) && e.triggers.some(t=>t?.type==="sca_event"));
+}
+function PSSCAIsDraft(sc) {
+	return sc?.kind==="item" && !sc.pkgId && !sc.itemBind && !sc.itemNoItem && PSSCAHasTrigger(sc);
+}
+function PSSCAText(v) {
+	return typeof v==="string" ? v.replace(/[\x00-\x1f\x7f]/g," ").trim().slice(0,80) : "";
+}
+function PSSCAValidPackage(sc,items) {
+	const b=PSNormalizeItemBind(sc?.itemBind);
+	if (sc?.kind!=="item" || sc.graphVersion!==1 || sc.itemNoItem || !b?.group || !Number.isSafeInteger(b.by) ||
+		!Array.isArray(items) || items.length!==1) return false;
+	const uuids=new Set();
+	for (const en of PSEntriesOf(sc)) {
+		if (!Array.isArray(en?.triggers)) continue;
+		for (const t of en.triggers) if (t?.type==="sca_event") {
+			if (!PSSCAUUID(t.uuid) || uuids.has(t.uuid)) return false;
+			uuids.add(t.uuid);
+		}
+	}
+	const x=items[0];
+	if (!x?.group || x.assetName!==b.asset || x.craft!==b.craft || x.by!==b.by) return false;
+	const it={Asset:{Name:x.assetName,Group:{Name:x.group}},Craft:{Name:x.craft,MemberNumber:x.by}};
+	return PSCharCarriesBind({Appearance:[it]},b) && x.fp===PSItemFingerprint(it);
+}
+function PSSCAPackageAllowed(body) {
+	if (!Array.isArray(body?.scripts)) return false;
+	return !body.scripts.some(PSSCAHasTrigger) ||
+		(body.scripts.length===1 && PSSCAValidPackage(body.scripts[0],body.items));
+}
+function PSSCAEligible(sc,d) {
+	if (sc.kind!=="item" || sc.graphVersion!==1 || sc.itemNoItem || !d || d.targetUid!==Player.MemberNumber) return false;
+	if (!sc.itemBind) return PSSCAIsDraft(sc) && d.actorUid===d.targetUid;
+	
+	if (!PSLocalItemEligible(sc) || !sc.itemBind.group || !Number.isSafeInteger(sc.itemBind.by)) return false;
+	const worn=(Player.Appearance || []).filter(it=>(!d.group || it?.Asset?.Group?.Name===d.group) &&
+		PSCharCarriesBind({Appearance:[it]},sc.itemBind));
+	if (worn.length!==1) return false;
+	if (!sc.pkgId) return true;
+	const rec=PSPkgFind(sc.pkgId), fp=PSItemFingerprint(worn[0]), marked=PSStore.state.itemMarks?.[fp]?.pkg;
+	return rec?.state==="active" && PSSCAValidPackage(sc,rec.items) && rec.items[0].fp===fp &&
+		(!marked || marked===sc.pkgId || !PSPkgFind(marked));
+}
+function PSSCAReady(d) {
+	return !!(d && typeof d==="object" && !Array.isArray(d) && d.v===1 && PSSCAUUID(d.uuid) && PSStore.state && PSStore.cloudReady &&
+		typeof Player!=="undefined" && Player && Number.isSafeInteger(Player.MemberNumber) &&
+		Player.MemberNumber>0 && PSStore.accountNum===Player.MemberNumber);
+}
+function PSSCASetup(d) {
+	if (PSSCAReady(d)) PSSCAOpenSetup({uuid:d.uuid,label:PSSCAText(d.label)});
+	else if (d?.v===1 && PSSCAUUID(d.uuid)) PSToast(PSIO("请在登录前加载 PlayScript，等账号存档就绪后再生成入口。","Load PlayScript before login and wait for your account data before creating an entry."));
+}
+function PSSCATrigger(d) {
+	if (!PSSCAReady(d) || !PSCanSend() || d.targetUid!==Player.MemberNumber ||
+		(d.actorUid!==undefined && (!Number.isSafeInteger(d.actorUid) || d.actorUid<=0)) ||
+		(d.group!==undefined && (typeof d.group!=="string" || !/^[A-Za-z0-9_]{1,64}$/.test(d.group)))) return 0;
+	
+	const data={uuid:d.uuid,targetUid:d.targetUid,group:d.group || "",
+		itemName:PSSCAText(d.itemName),craftAuthorName:PSSCAText(d.craftAuthorName)};
+	if (d.actorUid!==undefined) data.actorUid=d.actorUid;
+	let hit;
+	for (const sc of PSStore.state.scripts) {
+		if (sc.enabled===false) continue;
+		const entries=PSSCAEntries(sc,data.uuid);
+		if (!entries.length || !PSSCAEligible(sc,data)) continue;
+		if (hit || entries.length!==1) {
+			PSToast(PSIO("多个入口匹配同一 SCA 事件，请停用副本或修改 UUID。","Multiple matching SCA entries. Disable a copy or change its UUID."));
+			return 0;
+		}
+		const en=entries[0], index=en.triggers.findIndex(t=>t.type==="sca_event" && t.uuid===data.uuid);
+		hit={type:"sca_event",char:data.targetUid,scriptId:sc.id,entryId:en.id || "",index,data};
+		data.label=en.triggers[index].label || en.name || "";
+	}
+	return hit ? PSDispatchTriggered(hit) : 0;
+}
 
 const PSTimeEntryLastAt = new Map();
 const PSTriggerLastAt = new Map();
@@ -4944,8 +5066,15 @@ function PSHandshake(value) {
 }
 function PSInitTriggers(arr) {
 	if (!Array.isArray(arr)) return [];
-	return arr.filter((t) => t && typeof t === "object" && PS_TRIGGER_TYPES.includes(t.type)).slice(0, 20).map((t) => {
+	return arr.filter((t) => t && typeof t === "object" && PS_TRIGGER_TYPES.includes(t.type) &&
+		(t.type!=="sca_event" || PSSCAUUID(t.uuid))).slice(0, 20).map((t) => {
 		const o = { type: t.type };
+		if (t.type==="sca_event") {
+			o.uuid=t.uuid;
+			if (PSSCAText(t.label)) o.label=PSSCAText(t.label);
+			if (Number.isFinite(t.cooldown)) o.cooldown=Math.max(0,Math.min(86400,Math.floor(t.cooldown)));
+			return o;
+		}
 		if (t.type==="duration" && ["periodic","delayed"].includes(t.durationMode)) o.durationMode=t.durationMode;
 		if (["duration","wear","remove","item_prop"].includes(t.type) && Number.isSafeInteger(t.by) && t.by>0) o.by=t.by;
 		if (typeof t.asset === "string" && t.asset) o.asset = t.asset.slice(0, 64);
@@ -5090,6 +5219,7 @@ function PSMatchesBoundEvent(sc,d) {
 }
 function PSEventEligible(sc,ev) {
 	const type=ev.type;
+	if (type==="sca_event") return PSSCAEligible(sc,ev.data);
 	if (type==="wear" || type==="remove") return PSWearEventAllows(sc,ev);
 	if (sc.kind!=="item" && !sc.pkgId) return true;
 	if (type==="interact" && (sc.pkgId?PSPkgFind(sc.pkgId)?.noItem:sc.itemNoItem)) return true;
@@ -5158,7 +5288,8 @@ function PSDispatchTriggered(ev, onlyPkg) {
 			} else if (ev.type === "interact" && ev.data && Number.isInteger(ev.data.other)) {
 				targetNum = ev.data.other;   
 			}
-			const senderNum=ev.type==="wear" || ev.type==="remove" ? ev.operator :
+			const senderNum=ev.type==="sca_event" ? ev.data.actorUid ?? null :
+				ev.type==="wear" || ev.type==="remove" ? ev.operator :
 				["others_enter","player","action"].includes(ev.type) ? Player.MemberNumber : ev.char;
 			const r = PSFire(sc.id, {
 				senderNum: senderNum, targetNum: targetNum, entryId: en.id || "", firstId: en.startNodeId || null,
@@ -5189,6 +5320,7 @@ function PSTriggerMatches(t, ev) {
 	let type = String(t.type || "");
 	if (!type) return false;
 	const d = ev.data || {};
+	if (type==="sca_event" || ev.type==="sca_event") return type===ev.type && !!PSSCAUUID(t.uuid) && t.uuid===d.uuid;
 	if (type === "item_prop" || type === "gag_inflate" || type === "gag_deflate" || type === "gag_module" || type === "gag_sensitivity") {
 		if (ev.type !== "item_prop") return false;
 		if (type !== "item_prop") {
@@ -5669,6 +5801,7 @@ function PSTriggerName(num,names) {
 
 function PSPeople(s,triggerNum,targetNum,opts) {
 	const me=Player.MemberNumber, prev=opts.people;
+	const anonymousActor=prev?.anonymousActor || (opts.event?.kind==="sca_event" && opts.event.data?.actorUid==null);
 	const valid=id=>Number.isSafeInteger(id) && id>0;
 	const actor=valid(triggerNum)?triggerNum:me;
 	const physical=valid(targetNum)?targetNum:actor;
@@ -5681,7 +5814,7 @@ function PSPeople(s,triggerNum,targetNum,opts) {
 	for (const id of new Set([actor,target,wearer,owner])) {
 		if(valid(id) && id!==me) names[id]=PSTriggerName(id,prev?.names);
 	}
-	return {target,wearer,names};
+	return anonymousActor ? {target,wearer,names,anonymousActor:true} : {target,wearer,names};
 }
 
 function PSApplyTokens(text, triggerNum, targetNum, timeRules, rollLabel) {
@@ -5705,11 +5838,14 @@ function PSApplyTokens(text, triggerNum, targetNum, timeRules, rollLabel) {
 		const argData = curRun.args || {};
 		t = t.replace(/\{arg\.([A-Za-z0-9_]+)\}/g, (m0, key) => (argData[key] === undefined || argData[key] === null) ? "" : String(argData[key]));
 	}
-	if (curRun && curRun.event) {
-		const evData = curRun.event.data || {};
-		t = t.replace(/\{data\.([A-Za-z0-9_]+)\}/g, (m0, key) => (evData[key] === undefined || evData[key] === null) ? "" : String(evData[key]));
-	}
-	return t.replace(/<nick>|<target>|<actor>|<wearer>|<owner>/g,token=>{
+	
+	return t.replace(/<nick>|<target>|<actor>|<wearer>|<owner>|\{data\.([A-Za-z0-9_]+)\}/g,(token,key)=>{
+		if (key) {
+			if (!curRun?.event) return token;
+			const data=curRun.event.data || {};
+			return Object.hasOwn(data,key) ? String(data[key] ?? "") : "";
+		}
+		if (token===PS_ACTOR_TOKEN && people?.anonymousActor) return PSIO("某人","Someone");
 		const id=token===PS_TARGET_TOKEN ? target : token===PS_ACTOR_TOKEN ? triggerNum :
 			token===PS_WEARER_TOKEN ? people?.wearer : token===PS_OWNER_TOKEN ? curRun?.ownerNum : null;
 		return PSTriggerName(id,people?.names);
@@ -7903,7 +8039,10 @@ function PSFire(scriptId, opts) {
 	
 	const isRemoveEvent = !!(opts.event && opts.event.kind === "remove");
 	const isWearEvent = !!(opts.event && opts.event.kind === "wear");
-	if (!opts.manual && (s.kind==="item" || s.pkgId) && !isRemoveEvent && !isWearEvent &&
+	const isSCA=opts.event?.kind==="sca_event";
+	if (!opts.manual && isSCA && (!PSSCAEligible(s,opts.event.data) ||
+		!PSSCAEntries(s,opts.event.data.uuid).some(e=>(e.id || "")===(opts.entryId || "")))) return {ok:false,why:"noitem"};
+	if (!opts.manual && !isSCA && (s.kind==="item" || s.pkgId) && !isRemoveEvent && !isWearEvent &&
 		!["interact","duration"].includes(opts.event?.kind) && !PSLocalItemEligible(s)) return {ok:false,why:"noitem"};
 	if (!opts.manual && !s.pkgId && s.kind === "item" && !s.itemNoItem && s.itemBind &&
 		opts.event && opts.event.kind === "interact" && !PSCharCarriesBind(Player, s.itemBind)) {
@@ -8363,7 +8502,8 @@ function PSItemResumeTrack(A, nodeId) {
 	if (!A || !A.itemScript || !A.pkgId || !A.scriptId || !nodeId) return;
 	const map = PSItemResumeStore();
 	map[A.scriptId] = { pkgId: A.pkgId, entryId: A.entryId || "", nextId: nodeId, vars: Object.assign({}, A.vars || {}), at: PSNow(),
-		senderNum:A.triggerNum,targetNum:A.targetNum,people:A.people };
+		senderNum:A.triggerNum,targetNum:A.targetNum,people:A.people,
+		...(A.event?.kind==="sca_event" ? {event:A.event,called:!!A.callChain?.length} : {}) };
 	PSStore.requestSave();
 }
 
@@ -8387,9 +8527,12 @@ function PSItemResumeAll() {
 		if (!pkg || pkg.state !== "active") continue;   
 		delete map[sid];
 		changed = true;
+		const event=rec.event?.kind==="sca_event"?rec.event:null;
+		if (event && !rec.called && (!PSSCAEligible(sc,event.data) ||
+			!PSSCAEntries(sc,event.data.uuid).some(e=>(e.id || "")===(rec.entryId || "")))) continue;
 		PSLog("道具剧本续演：", sc.name, "→", rec.nextId);
 		PSFire(sid, { entryId: rec.entryId || "", firstId: rec.nextId || null, vars: rec.vars || {}, manual: true,
-			senderNum:Number.isSafeInteger(rec.senderNum)?rec.senderNum:undefined,
+			event,senderNum:event ? event.data.actorUid ?? null : Number.isSafeInteger(rec.senderNum)?rec.senderNum:undefined,
 			targetNum:Number.isSafeInteger(rec.targetNum)?rec.targetNum:undefined,people:rec.people });
 	}
 	if (changed) PSStore.requestSave();
@@ -8613,6 +8756,7 @@ function PSCallTarget(node,caller) {
 	const hits=[];
 	for (const sc of pool) {
 		if (sc.enabled===false || !sc.nodes?.length || sc.id===caller?.scriptId) continue;
+		if (PSSCAHasTrigger(sc) && (!sc.itemBind || !PSLocalItemEligible(sc))) continue;
 		const pkg=sc.pkgId && PSPkgFind(sc.pkgId);
 		if (pkg && (pkg.state==="paused" || (!pkg.noItem && pkg.items?.length && !PSCharCarriesPkg(Player,pkg)))) continue;
 		const entry=PSCallEntry(sc,node.handshake,sc.graphVersion===1 || caller?.explicitGraph===true);
@@ -9846,7 +9990,10 @@ kindItem: "道具演出剧本（可随自定义拘束传输）",
 	bindUnbind: "解除绑定",
 	bindRequired: "道具演出剧本必须绑定一个自制（craft）物品",
 	bindDuplicate: "该道具已绑定剧本「{0}」（目录：{1}）",
-	bindCraftOnly: "当前只支持绑定自制（craft）物品；自定义拘束物品后续支持。",
+	bindCraftOnly: "要向其他玩家推送道具演出剧本，请先绑定一件 Craft 物品。",
+	scaDraft: "未绑定 Craft · 仅供自己调试。绑定 Craft 后才能向其他玩家推送剧本。",
+	scaBound: "已绑定 Craft · 仅响应这件物品上匹配的事件 UUID。",
+	scaKindLock: "切换为普通剧本或无道具模式前，请先移除所有自定义拘束事件触发条件。",
 	bindNoCraft: "没有找到自制物品：先用 /craft 制作一个。",
 	bindCurrent: "当前绑定：{0}",
 	unfiled: "未分组",
@@ -9855,7 +10002,7 @@ kindItem: "道具演出剧本（可随自定义拘束传输）",
 	pkgNoItem: "无道具",
 	pkgScriptUninstall: "强制卸载",
 	pkgScriptUninstallConfirm: "强制卸载剧本「{0}」？",
-itemKindHint: "道具剧本只能使用 RP / 旁白 / Action / 判定 / 服装节点；不能发送普通说话，也不能离开房间。推送时对方只接收这一份。",
+itemKindHint: "道具剧本不能发送普通消息或离开房间。推送时对方只接收这一份剧本。",
 outfitSafetyLabel: "操作模式",
 outfitNoBind: "临时应用需要穿戴绑定物品，且不能替换绑定物品本身。",
 outfitSafetyClothes: "只改服装",
@@ -9866,12 +10013,12 @@ outfitAskTitle: "是否允许改动外观",
 outfitAskBody: "道具剧本请求改动你的外观（服装 / 道具）。同意后才会应用；不同意则跳过这一句。",
 outfitAskOk: "允许",
 		itemEventLabel: "响应的拘束事件",
-itemEventNone: "不响应（只能手动触发）",
+itemEventNone: "关闭旧版事件",
 itemEventMode: "模式切换（mode）",
 itemEventLevel: "档位变化（level）",
 itemEventAction: "一次性动作（action）",
 itemEventCustom: "自定义（custom）",
-itemEventHint: "穿戴者操作拘束时触发。事件数据可以用 {data.键名} 取用，例如 {data.name}、{data.value}。",
+itemEventHint: "旧版事件支持 {data.name}、{data.value} 等占位符。关闭后此设置会隐藏。新事件请在入口添加「自定义拘束事件」。",
 		typeCall: "调用剧本",
 callScriptLabel: "调用的剧本",
 callPickNone: "（未选择）",
@@ -9909,6 +10056,7 @@ trigWear: "穿上拘束（操作者侧）",
 trigRemove: "脱下拘束",
 trigDuration: "穿戴时长",
 trigScript: "被其他剧本调用",
+trigSCA: "自定义拘束事件",
 		entryName: "入口 {0}",
 entryAdd: "添加入口（新的平行演出链）",
 entryDelete: "删除入口",
@@ -10509,7 +10657,10 @@ kindItem: "Item show script (travels with a custom restraint)",
 	bindUnbind: "Unbind",
 	bindRequired: "An item show script must be bound to a crafted item",
 	bindDuplicate: "That item is already bound to \"{0}\" (folder: {1})",
-	bindCraftOnly: "Only crafted items can be bound for now; custom restraints will be supported later.",
+	bindCraftOnly: "Bind a crafted item to send this script to another player.",
+	scaDraft: "No Craft bound · For your own testing only. Bind a crafted item before sending this script to another player.",
+	scaBound: "Craft bound · Only matching event UUIDs on this item will trigger the script.",
+	scaKindLock: "Remove all custom restraint event triggers before switching to a normal script or item-free mode.",
 	bindNoCraft: "No crafted items found. Create one with /craft first.",
 	bindCurrent: "Bound: {0}",
 	unfiled: "Unfiled",
@@ -10518,7 +10669,7 @@ kindItem: "Item show script (travels with a custom restraint)",
 	pkgNoItem: "Itemless",
 	pkgScriptUninstall: "Force uninstall",
 	pkgScriptUninstallConfirm: "Force uninstall script \"{0}\"?",
-itemKindHint: "Item scripts may only use RP / narration / action / judge / outfit nodes; they cannot send chat or leave the room. Only these can be pushed to another player.",
+itemKindHint: "Item scripts cannot send chat messages or leave the room. The recipient receives only this script.",
 outfitSafetyLabel: "Operation",
 outfitNoBind: "Temporary mode requires the bound item and cannot replace it.",
 outfitSafetyItems: "Items only",
@@ -10529,12 +10680,12 @@ outfitAskTitle: "Allow appearance change?",
 outfitAskBody: "An item script wants to change your appearance (clothes / items). Accept to apply, decline to skip this line.",
 outfitAskOk: "Allow",
 		itemEventLabel: "Restraint event",
-itemEventNone: "None (manual only)",
+itemEventNone: "Disable legacy event",
 itemEventMode: "Mode change (mode)",
 itemEventLevel: "Level change (level)",
 itemEventAction: "One-shot action (action)",
 itemEventCustom: "Custom (custom)",
-itemEventHint: "Fires when the wearer operates the restraint. Event data is available as {data.key}, e.g. {data.name} or {data.value}.",
+itemEventHint: "Legacy events support tags such as {data.name} and {data.value}. Disabling this setting hides it. For new events, add a custom restraint event trigger to an entry.",
 		typeCall: "Call script",
 callScriptLabel: "Target script",
 callPickNone: "(none)",
@@ -10572,6 +10723,7 @@ trigWear: "Restraint put on (operator side)",
 trigRemove: "Restraint taken off",
 trigDuration: "Wearing duration",
 trigScript: "Called by another script",
+trigSCA: "Custom restraint event",
 		entryName: "Entry {0}",
 entryAdd: "Add entry (new parallel chain)",
 entryDelete: "Delete entry",
@@ -11845,6 +11997,177 @@ function PSUINodeColor(type) {
 
  
 
+ 
+function PSSCAEditable(sc) {
+	return sc?.kind === "item" && sc.graphVersion === 1 && !sc.itemNoItem && !sc.pkgId && !PSScriptHidden(sc);
+}
+
+function PSSCAFocusEntry(sc, id) {
+	PSUI.selScriptId = sc.id;
+	PSUI.selNodeId = null;
+	PSUI.selTrigger = true;
+	PSUI.canvasMode = PSUIDefaultViewFor(sc);
+	PSUI.graphFocus = false;
+	PSUI.hideEditor = false;
+	if (PSUI.win.w < 970) PSUI.hideScripts = true;
+	Object.assign(PSGraphView(sc), { entry: id || "", locate: true });
+	if (PSUI.open) {
+		if (PSUI.win.minimized) PSUIMinimizeToggle();
+		PSUIRenderAll();
+	} else PlayScriptOpen();
+	PSRaiseWin(PSUI.el);
+	const rows = PSUI.editorEl?.querySelectorAll?.("[data-ps-entry-settings]") || [];
+	for (const row of rows) {
+		if (row.getAttribute("data-ps-entry-settings") === (id || "@default")) {
+			row.scrollIntoView?.({block:"nearest"});
+			break;
+		}
+	}
+}
+
+function PSSCACloseSetup() {
+	const panel = PSUI.scaSetup;
+	if (!panel) return;
+	PSUI.scaSetup = null;
+	window.removeEventListener?.("keydown", panel.key, true);
+	panel.dialog.close?.();
+	panel.dialog.remove();
+}
+
+function PSSCAOpenSetup({uuid, label}) {
+	const state = PSStore.state, account = PSStore.accountNum;
+	const valid = () => PSStore.state === state && PSStore.accountNum === account && PSSCAReady({v:1,uuid});
+	if (!valid() || typeof document === "undefined" || !document.body) return false;
+	PSSCACloseSetup();
+	const t = PSIO, title = label || t("自定义拘束事件", "SCA event");
+	const lookup = () => state.scripts.filter(PSSCAEditable).flatMap(sc => PSSCAEntries(sc, uuid).map(en => ({sc,en})));
+	const matches = lookup();
+	if (matches.length === 1) {
+		PSSCAFocusEntry(matches[0].sc, matches[0].en.id);
+		return true;
+	}
+	const locate = matches.length > 1;
+	const choices = state.scripts.filter(sc => PSSCAEditable(sc) && (sc.entries?.length || 0) < 12);
+	function tag(el, name) { el.setAttribute("data-ps-sca", name); return el; }
+	const dialog = tag(PSEl("dialog", {
+		margin:"auto", padding:"18px", width:"450px", maxWidth:"calc(100vw - 24px)", maxHeight:"90vh",
+		boxSizing:"border-box", overflow:"auto", background:PS_BG, color:PS_TEXT, border:"1px solid "+PS_BORDER,
+		borderRadius:"12px", boxShadow:"0 12px 48px #0009", font:"14px/1.55 sans-serif", textAlign:"left"
+	}), "setup");
+	function line(text, style) {
+		const el = PSEl("div", {overflowWrap:"anywhere", ...style});
+		el.textContent = text;
+		dialog.appendChild(el);
+		return el;
+	}
+	const heading = t("自定义拘束联动", "SCA integration");
+	dialog.setAttribute("aria-label", heading);
+	line(heading, {fontSize:"17px",fontWeight:"bold"});
+	line(title, {marginTop:"12px",color:PS_ACCENT});
+	line("UUID · "+uuid, {fontSize:"12px",color:PS_TEXT_DIM,userSelect:"text",marginBottom:"16px"});
+	const bar = () => line("", {display:"flex",gap:"8px",flexWrap:"wrap"});
+	function button(parent, key, text, fn) {
+		const b = tag(PSSmallBtn(text, fn), key);
+		PSStyle(b, {padding:"8px 12px",fontSize:"13px"});
+		parent.appendChild(b);
+		return b;
+	}
+	const tabs = bar();
+	const create = button(tabs, "new", t("新建道具剧本", "New item script"), () => mode(false));
+	const append = button(tabs, "existing", t("追加到已有剧本", "Add to existing"), () => mode(true));
+	append.disabled = !choices.length;
+	if (append.disabled) PSStyle(append, {opacity:"0.5",cursor:"default"});
+	if (locate) tabs.style.display = "none";
+	const field = line("", {margin:"12px 0 5px"});
+	const name = tag(PSUIInput(title.slice(0,64)), "name");
+	name.maxLength = 64;
+	const options = locate
+		? matches.map(({sc,en}, i) => [String(i), sc.name+" · "+(en.name || PST("entryName",1))])
+		: choices.map(sc => [sc.id, sc.name+" · "+PSItemBindLabel(sc.itemBind)]);
+	const script = tag(PSUISelect(options[0]?.[0] || "", options.map(([v,s]) => '<option value="'+PSEsc(v)+'">'+PSEsc(s)+'</option>').join(""), () => { error.textContent = ""; }), "script");
+	for (const el of [name,script]) {
+		PSStyle(el, {width:"100%",boxSizing:"border-box"});
+		dialog.appendChild(el);
+	}
+	const hint = line("", {marginTop:"10px",color:PS_TEXT_DIM,fontSize:"13px"});
+	const error = tag(line("", {marginTop:"10px",color:"#ff9898"}), "error");
+	error.setAttribute("role","alert");
+	const actions = bar();
+	actions.style.justifyContent = "flex-end";
+	button(actions, "cancel", PST("cancelBtn"), PSSCACloseSetup);
+	const confirm = button(actions, "confirm", "", submit);
+	PSStyle(confirm, {background:PS_ACCENT,color:"#10141f",fontWeight:"bold"});
+	let existing;
+	function mode(useExisting) {
+		existing = locate || useExisting;
+		for (const b of [create,append]) {
+			const active = (b === append) === existing;
+			b.setAttribute("aria-pressed", String(active));
+			b.style.flex = "1 1 auto";
+			b.style.background = active ? "#235956" : "#2c3350";
+			b.style.borderColor = active ? PS_ACCENT : PS_BORDER;
+		}
+		name.style.display = existing ? "none" : "block";
+		script.style.display = existing ? "block" : "none";
+		field.textContent = locate ? t("选择要定位的入口", "Choose an entry to open")
+			: existing ? t("道具剧本", "Item script") : t("新剧本名称", "New script name");
+		(existing ? script : name).setAttribute("aria-label", field.textContent);
+		confirm.textContent = locate ? t("定位入口", "Open entry") : existing ? t("追加入口", "Add entry") : t("新建并编辑", "Create and edit");
+		hint.textContent = locate ? t("多个入口使用了这个 UUID。", "Multiple entries use this UUID.")
+			: t("新入口默认不连线。未绑定 Craft 时只能自己调试，给其他玩家使用前请在剧本中绑定 Craft。", "Connect the new entry on the canvas. You can test it yourself before binding a Craft in the script for use with others.");
+		if (!locate && !choices.length) hint.textContent += t(" 暂无可追加入口的道具画布。", " No item canvases have an available entry.");
+		error.textContent = "";
+	}
+	function submit() {
+		if (PSUI.scaSetup?.dialog !== dialog) return;
+		if (!valid()) { PSSCACloseSetup(); return; }
+		const current = lookup();
+		if (locate) {
+			const chosen = matches[Number(script.value)];
+			const hit = current.find(m => m.sc === chosen?.sc && m.en.id === chosen.en.id);
+			if (hit) { PSSCACloseSetup(); PSSCAFocusEntry(hit.sc, hit.en.id); return; }
+		}
+		if (locate || current.length) { PSSCAOpenSetup({uuid,label}); return; }
+		if (!existing && !name.value.trim()) { error.textContent = t("请填写剧本名称。", "Enter a script name."); return; }
+		if (!existing && state.scripts.length >= PS_MAX_SCRIPTS) { error.textContent = PST("toastMaxScripts", PS_MAX_SCRIPTS); return; }
+		const sc = existing ? PSFindScript(script.value) : PSAddScript(name.value.trim(), "");
+		if (!sc || (existing && (!choices.includes(sc) || !PSSCAEditable(sc) || sc.entries?.length >= 12))) {
+			error.textContent = t("剧本已不可用或已达到 12 个入口。", "Script unavailable or already at 12 entries.");
+			return;
+		}
+		const entries = (sc.entries || []).slice();
+		
+		if (existing && !entries.length) entries.push({
+			...sc.graphEntry, id:PSUid("e"), name:PST("entryName",1),
+			onRetrigger:sc.onRetrigger, triggers:sc.triggers || []
+		});
+		const id = PSUid("e");
+		entries.push({id, name:title.slice(0,40), startNodeId:null, triggers:[{type:"sca_event",uuid,label}]});
+		
+		const history = PSHistories.get(sc);
+		if (history) history.key = null;
+		PSUpdateScript(sc.id, {entries, triggers:[], ...(existing ? {} : {kind:"item", itemBind:null, itemNoItem:false, cooldown:0})});
+		PSHistories.get(sc).key = null;
+		PSSCACloseSetup();
+		PSSCAFocusEntry(sc, id);
+	}
+	mode(false);
+	function key(ev) {
+		if (ev.isComposing || (ev.key !== "Escape" && !(ev.key === "Enter" && ev.target === name))) return;
+		ev.stopImmediatePropagation();
+		ev.preventDefault();
+		if (ev.key === "Escape") PSSCACloseSetup(); else submit();
+	}
+	PSUI.scaSetup = {dialog,key};
+	window.addEventListener?.("keydown", key, true);
+	dialog.addEventListener("cancel", PSSCACloseSetup);
+	document.body.appendChild(dialog);
+	if (dialog.showModal) dialog.showModal();
+	else { dialog.setAttribute("open",""); PSRaiseWin(dialog); }
+	(locate ? script : name).focus?.();
+	return true;
+}
+
 function PSEntryAdd(sc) {
 	if (!sc) return null;
 	const list = Array.isArray(sc.entries) ? sc.entries.slice() : [];
@@ -11968,6 +12291,7 @@ function PSTriggerLabel(t) {
 		item_prop: PST("trigItemProp"), gag_sensitivity: PST("trigGagSensitivity"),
 		gag_inflate: PST("trigGagInflate"), gag_deflate: PST("trigGagDeflate"), gag_module: PST("trigGagModule"),
 		wear: PST("trigWear"), remove: PST("trigRemove"), duration: PST("trigDuration"), script: PST("trigScript"),
+		sca_event: PST("trigSCA"),
 		orgasm:PST("trigOrgasm"), orgasm_ruined:PST("trigOrgasmRuined"),
 		keyword: PST("trigKeyword"), room: PST("trigRoom"), player: PST("trigPlayer"), time: PST("trigTime"), action: PST("trigAction"), others_enter: PST("trigOthersEnter"),
 	};
@@ -11996,6 +12320,7 @@ function PSTriggerLabel(t) {
 			if (t[k]) parts.push(PST(label)+" "+t[k]+"s");
 	}
 	if (t.type==="script" && t.handshake) parts.push(PST("handshakeLabel")+" "+t.handshake);
+	if (t.type==="sca_event") parts.push(t.label || t.uuid);
 	if (t.type === "keyword" && t.text) parts.push(String(t.text));
 	if (t.type === "player" && Array.isArray(t.ids) && t.ids.length) parts.push(t.ids.join("/"));
 	if (t.type === "time" && Array.isArray(t.rules)) parts.push(t.rules.map((r) => String(r.from) + "-" + String(r.to)).join(", "));
@@ -12202,10 +12527,12 @@ function PSUITriggerDialog(sc, entryId, editIndex) {
 	};
 	PSUI.triggerDialog={overlay,close};
 
+	const canSCA = PSSCAEditable(sc);
 	const typeSel = PSUISelect("keyword", [
 		'<option value="keyword">' + PSEsc(PST("trigKeyword")) + "</option>",
 		'<option value="action">' + PSEsc(PST("trigAction")) + "</option>",
 		'<option value="item_prop">' + PSEsc(PST("trigItemProp")) + "</option>",
+		canSCA ? '<option value="sca_event">' + PSEsc(PST("trigSCA")) + "</option>" : "",
 		'<option value="wear">' + PSEsc(PST("trigWear")) + "</option>",
 		'<option value="remove">' + PSEsc(PST("trigRemove")) + "</option>",
 		'<option value="duration">' + PSEsc(PST("trigDuration")) + "</option>",
@@ -12511,6 +12838,53 @@ function PSUITriggerDialog(sc, entryId, editIndex) {
 	secRoom.appendChild(ignoreLabel);
 	secRoom.appendChild(PSEl("div", { fontSize: "12px", color: PS_TEXT_DIM, lineHeight: "1.5", margin: "4px 0 8px" }, PSEsc(PST("trigRoomHint"))));
 
+	 
+	let scaUUID, scaLabel;
+	if (canSCA) {
+		const panel = mk("sca_event");
+		const saved = existing?.type==="sca_event" ? existing : null;
+		scaLabel = PSUIInput(saved?.label || "", null, { placeholder: PSIO("例如 位置 1 · 隐藏","e.g. Slot 1 · Hide") });
+		scaLabel.id = "ps-sca-label";
+		scaLabel.maxLength = 80;
+		panel.appendChild(PSUIEditorRow(PSIO("事件备注","Event label"), scaLabel));
+		scaUUID = PSUIInput(saved?.uuid || "", null, { placeholder: PSIO("粘贴事件 UUID","Paste an event UUID") });
+		scaUUID.id = "ps-sca-uuid";
+		scaUUID.readOnly = !!saved;
+		scaUUID.spellcheck = false;
+		scaUUID.autocomplete = "off";
+		scaUUID.autocapitalize = "off";
+		panel.appendChild(PSUIEditorRow(PSIO("事件 UUID","Event UUID"), scaUUID));
+		const tools = PSEl("div", { display:"flex", gap:"6px", justifyContent:"flex-end", marginBottom:"8px" });
+		const copy = PSSmallBtn(PSIO("复制 UUID","Copy UUID"), async () => {
+			if (!scaUUID.value) return;
+			try {
+				await navigator.clipboard.writeText(scaUUID.value);
+				PSToast(PSIO("已复制事件 UUID","Event UUID copied"));
+			} catch {
+				scaUUID.focus();
+				scaUUID.select();
+				PSToast(PSIO("已选中 UUID，请手动复制","UUID selected. Copy it manually."));
+			}
+		});
+		copy.id = "ps-sca-copy";
+		tools.appendChild(copy);
+		if (saved) {
+			const rebind = PSSmallBtn(PSIO("重新绑定","Rebind"), () => {
+				scaUUID.readOnly = !scaUUID.readOnly;
+				if (scaUUID.readOnly) scaUUID.value = saved.uuid;
+				else { scaUUID.focus(); scaUUID.select(); }
+				rebind.textContent = scaUUID.readOnly ? PSIO("重新绑定","Rebind") : PSIO("恢复原 UUID","Restore UUID");
+			});
+			rebind.id = "ps-sca-rebind";
+			tools.appendChild(rebind);
+		}
+		panel.appendChild(tools);
+		const hint = PSEl("div", { fontSize:"12px", color:PS_TEXT_DIM, lineHeight:"1.6" });
+		hint.textContent = PSIO("事件按 UUID 匹配，修改备注不影响触发。重新绑定并保存后，原 UUID 将不再触发此条件。",
+			"Events match by UUID. Editing the label does not change the binding. Saving a new UUID disconnects the old one.");
+		panel.appendChild(hint);
+	}
+
 	const refresh = () => {
 		for (const k of Object.keys(sec)) sec[k].style.display = "none";
 		const v = typeSel.value;
@@ -12519,6 +12893,7 @@ function PSUITriggerDialog(sc, entryId, editIndex) {
 		if (v==="others_enter") secEnter.style.display="block";
 		if (v==="wear" || v==="remove") secEquip.style.display="block";
 		if (v === "item_prop") sec.prop.style.display = "block";
+		else if (v === "sca_event" && canSCA) sec.sca_event.style.display = "block";
 		else if (v === "duration") sec.min.style.display = "block";
 		else if (v === "script") sec.script.style.display = "block";
 		else if (v === "keyword") sec.kw.style.display = "block";
@@ -12576,6 +12951,21 @@ function PSUITriggerDialog(sc, entryId, editIndex) {
 	ok.addEventListener("click", () => {
 		const t = { type: typeSel.value };
 		if (t.type==="room" && ignoreReconnect.checked) t.reconnect=false;
+		if (t.type==="sca_event") {
+			if (!canSCA) return;
+			t.uuid = PSSCAUUID(scaUUID.value);
+			if (!t.uuid) {
+				scaUUID.focus();
+				return PSToast(PSIO("请填写有效的事件 UUID，最长 256 个字符","Enter a valid event UUID of up to 256 characters"));
+			}
+			if (!existing && enTriggers.length>=20) return PSToast(PSIO("此入口已有 20 个触发条件","This entry already has 20 triggers"));
+			if (PSSCAEntries(sc,t.uuid).some(e=>e.triggers.some((other,i)=>
+				other.type==="sca_event" && other.uuid===t.uuid && (e.id!==(entryId || "") || i!==editIndex)))) {
+				scaUUID.focus();
+				return PSToast(PSIO("此剧本已使用该事件 UUID，请修改已有触发条件","This script already uses that event UUID. Edit the existing trigger."));
+			}
+			t.label = PSSCAText(scaLabel.value);
+		}
 		if (typeSel.value === "item_prop") {
 			const asset = String(assetInp.value || "").trim();
 			const field = String(fieldSel.value || "").trim();
@@ -12652,7 +13042,10 @@ function PSUITriggerDialog(sc, entryId, editIndex) {
 		if (typeSel.value === "action") { t.name = String(actNameInp.value || "").slice(0, 64); t.group = actGroup; t.target = actTargetSel.value || "others"; }
 		const list = (Array.isArray(enTriggers) ? enTriggers.slice() : []);
 		if (existing) list[editIndex] = t; else list.push(t);
-		PSEntrySetTriggers(sc, entryId || "", list);
+		
+		if (en && t.type==="sca_event" && t.label && existing?.type==="sca_event" && en.name===existing.label?.slice(0,40))
+			PSEntryUpdate(sc, en.id, { name:t.label.slice(0,40), triggers:list });
+		else PSEntrySetTriggers(sc, entryId || "", list);
 		close();
 		PSUIRenderAll();
 	});
@@ -13075,7 +13468,7 @@ function PSUIHistoryPush(sc) {
 	if (!sc || PSHistories.get(sc)?.batch) return;
 	if (!PSHistories.has(sc)) PSHistories.set(sc, { undo: [], redo: [] });
 	const h = PSHistories.get(sc);
-	h.undo.push(JSON.stringify({ nodes: sc.nodes, entries: sc.entries || [], graphEntry: sc.graphEntry }));
+	h.undo.push(JSON.stringify({ nodes: sc.nodes, entries: sc.entries || [], graphEntry: sc.graphEntry, triggers: sc.triggers || [] }));
 	if (h.undo.length > 50) h.undo.shift();
 	h.redo.length = 0;
 	h.key = null;
@@ -13088,11 +13481,12 @@ function PSUIHistoryStep(sc, redo) {
 	const to = redo ? h.undo : h.redo;
 	if (!from.length) return false;
 	h.key = null;
-	to.push(JSON.stringify({ nodes: sc.nodes, entries: sc.entries || [], graphEntry: sc.graphEntry }));
+	to.push(JSON.stringify({ nodes: sc.nodes, entries: sc.entries || [], graphEntry: sc.graphEntry, triggers: sc.triggers || [] }));
 	const snap = JSON.parse(from.pop());
 	sc.nodes = snap.nodes;
 	sc.entries = snap.entries;
 	sc.graphEntry = snap.graphEntry;
+	sc.triggers = snap.triggers || [];
 	PSStore.requestSave();
 	return true;
 }
@@ -13387,7 +13781,8 @@ function PSUICanvasBuild(box, sc, toolbar, btn) {
 	}
 	function locate() {
 		const items = all.filter(a=>a.n && selected.has(a.n.id));
-		frame(items.length ? items : graph.entries.slice(0,1), false);
+		const entry = PSUI.selTrigger && graph.entries.find(a=>(a.en.id || "") === (view.entry || ""));
+		frame(items.length ? items : entry ? [entry] : graph.entries.slice(0,1), false);
 	}
 	function paintSelection() {
 		for (const a of all) {
@@ -15014,6 +15409,39 @@ function PSUISelect(value, optionsHTML, onchange) {
 	return sel;
 }
 
+ 
+function PSUIItemBinding(box, sc) {
+	const sca = PSSCAHasTrigger(sc);
+	const draft = PSSCAIsDraft(sc);
+	const incomplete = sca && sc.itemBind && (!sc.itemBind.group || !Number.isSafeInteger(sc.itemBind.by));
+	const row = PSEl("div", { display:"flex", alignItems:"center", gap:"8px", marginBottom:"6px" });
+	row.appendChild(PSEl("span", { fontSize:"13px", color:PS_TEXT_DIM }, PSEsc(PST("bindItemLabel"))));
+	row.appendChild(PSEl("span", { flex:"1", minWidth:"0", overflowWrap:"anywhere", fontSize:"13px", color:PS_TEXT }, PSEsc(PSItemBindLabel(sc.itemBind))));
+	if (!sc.pkgId) {
+		const bind = PSSmallBtn(draft ? PSIO("绑定 Craft","Bind Craft") : PST("bindChange"), () => {
+			PSUICraftPickOpen((r) => {
+				if (sca && (!r.group || !Number.isSafeInteger(r.by) || r.by<=0))
+					return PSToast(PSIO("未找到该 Craft 的部位或制作者 UID，请检查物品是否已加载","Missing Craft slot or author ID. Check that the item is loaded."));
+				if (PSItemBindKey(r)!==PSItemBindKey(sc.itemBind) && PSItemBindConflictToast(r)) return;
+				PSUpdateScript(sc.id, { itemBind:r });
+				PSUIRenderAll();
+			});
+		});
+		if (sca) bind.id = "ps-sca-bind";
+		row.appendChild(bind);
+		if (sc.itemBind) row.appendChild(PSSmallBtn(PST("bindUnbind"), () => {
+			PSUpdateScript(sc.id, { itemBind:null });
+			PSUIRenderAll();
+		}));
+	}
+	box.appendChild(row);
+	const hint = PSEl("div", { fontSize:"12px", color:draft || incomplete ? "#ffcc8b" : PS_TEXT_DIM, lineHeight:"1.5", marginBottom:"8px" });
+	if (sca) hint.id = draft ? "ps-sca-draft" : "ps-sca-bound";
+	hint.textContent = incomplete ? PSIO("此 Craft 缺少部位或制作者 UID，请重新绑定。","This Craft lacks a slot or author ID. Bind it again.") :
+		PST(draft ? "scaDraft" : sca ? "scaBound" : "bindCraftOnly");
+	box.appendChild(hint);
+}
+
 function PSUIEditorBuild() {
 	const box = PSUI.editorEl;
 	if (!box) return;
@@ -15046,46 +15474,39 @@ function PSUIEditorBuild() {
 	sec1.appendChild(PSUIEditorRow(PST("scriptName"), nameInp));
 	
 	if (PSItemScriptsEnabled || sc.kind === "item") {
+		const sca = PSSCAHasTrigger(sc);
 		const kindSel = PSUISelect(sc.kind === "item" ? "item" : "normal", [
 			'<option value="normal">' + PSEsc(PST("kindNormal")) + "</option>",
 			'<option value="item">' + PSEsc(PST("kindItem")) + "</option>",
 		].join(""), (v) => { PSUpdateScript(sc.id, { kind: v }); PSUIRenderAll(); });
+		if (sca && sc.kind==="item") { kindSel.disabled = true; kindSel.title = PST("scaKindLock"); }
 		sec1.appendChild(PSUIEditorRow(PST("scriptKind"), kindSel));
 		if (sc.kind === "item") {
 			sec1.appendChild(PSEl("div", { fontSize: "12px", color: PS_TEXT_DIM, lineHeight: "1.6", marginBottom: "8px" }, PSEsc(PST("itemKindHint"))));
 			
-			const evSel = PSUISelect(sc.itemEvent || "", [
-				'<option value="">' + PSEsc(PST("itemEventNone")) + "</option>",
-				'<option value="mode">' + PSEsc(PST("itemEventMode")) + "</option>",
-				'<option value="level">' + PSEsc(PST("itemEventLevel")) + "</option>",
-				'<option value="action">' + PSEsc(PST("itemEventAction")) + "</option>",
-				'<option value="custom">' + PSEsc(PST("itemEventCustom")) + "</option>",
-			].join(""), (v) => { PSUpdateScript(sc.id, { itemEvent: v }); PSUIRenderAll(); });
-			sec1.appendChild(PSUIEditorRow(PST("itemEventLabel"), evSel));
-			sec1.appendChild(PSEl("div", { fontSize: "12px", color: PS_TEXT_DIM, lineHeight: "1.6", marginBottom: "8px" }, PSEsc(PST("itemEventHint"))));
-			
-			const bindRow = PSEl("div", { display: "flex", alignItems: "center", gap: "8px", marginBottom: "6px" });
-			bindRow.appendChild(PSEl("span", { width: "110px", minWidth: "110px", fontSize: "13px", color: PS_TEXT_DIM }, PSEsc(PST("bindItemLabel"))));
-			bindRow.appendChild(PSEl("span", { flex: "1", fontSize: "13px", color: PS_TEXT }, PSEsc(PSItemBindLabel(sc.itemBind))));
-			bindRow.appendChild(PSSmallBtn(PST("bindChange"), () => {
-				PSUICraftPickOpen((r) => {
-					if (PSItemBindConflictToast(r)) return;
-					PSUpdateScript(sc.id, { itemBind: r });
-					PSUIRenderAll();
-				});
-			}));
-			if (sc.itemBind) bindRow.appendChild(PSSmallBtn(PST("bindUnbind"), () => { PSUpdateScript(sc.id, { itemBind: null }); PSUIRenderAll(); }));
-			sec1.appendChild(bindRow);
-			sec1.appendChild(PSEl("div", { fontSize: "12px", color: PS_TEXT_DIM, lineHeight: "1.5", marginBottom: "8px" }, PSEsc(PST("bindCraftOnly"))));
+			if (sc.itemEvent) {
+				const evSel = PSUISelect(sc.itemEvent, [
+					'<option value="">' + PSEsc(PST("itemEventNone")) + "</option>",
+					'<option value="mode">' + PSEsc(PST("itemEventMode")) + "</option>",
+					'<option value="level">' + PSEsc(PST("itemEventLevel")) + "</option>",
+					'<option value="action">' + PSEsc(PST("itemEventAction")) + "</option>",
+					'<option value="custom">' + PSEsc(PST("itemEventCustom")) + "</option>",
+				].join(""), (v) => { PSUpdateScript(sc.id, { itemEvent: v }); PSUIRenderAll(); });
+				evSel.id = "ps-legacy-item-event";
+				sec1.appendChild(PSUIEditorRow(PST("itemEventLabel"), evSel));
+				sec1.appendChild(PSEl("div", { fontSize: "12px", color: PS_TEXT_DIM, lineHeight: "1.6", marginBottom: "8px" }, PSEsc(PST("itemEventHint"))));
+			}
+			PSUIItemBinding(sec1, sc);
 			const noItemRow = PSEl("div", { display: "flex", alignItems: "center", gap: "8px", marginBottom: "6px" });
 			const noItemCb = document.createElement("input");
 			noItemCb.type = "checkbox";
 			noItemCb.checked = sc.itemNoItem === true;
+			if (sca && !noItemCb.checked) { noItemCb.disabled = true; noItemCb.title = PST("scaKindLock"); }
 			noItemCb.addEventListener("change", () => { PSUpdateScript(sc.id, { itemNoItem: noItemCb.checked }); PSUIRenderAll(); });
 			noItemRow.appendChild(noItemCb);
 			noItemRow.appendChild(PSEl("span", { fontSize: "13px", color: PS_TEXT }, PSEsc(PST("itemNoItemLabel"))));
 			sec1.appendChild(noItemRow);
-			sec1.appendChild(PSEl("div", { fontSize: "12px", color: PS_TEXT_DIM, lineHeight: "1.5", marginBottom: "8px" }, PSEsc(PST("itemNoItemHint"))));
+			sec1.appendChild(PSEl("div", { fontSize: "12px", color: PS_TEXT_DIM, lineHeight: "1.5", marginBottom: "8px" }, PSEsc(PST(sca ? "scaKindLock" : "itemNoItemHint"))));
 		}
 	}
 	
@@ -15119,6 +15540,7 @@ function PSUIEditorBuild() {
 function PSUITriggerSection(box, sc) {
 	const sec1 = PSEl("div", { padding: "10px", borderRadius: "8px", background: PS_PANEL, marginBottom: "10px" });
 	sec1.appendChild(PSEl("div", { fontWeight: "700", marginBottom: "8px", color: PS_ACCENT }, PSEsc(PST("triggerLabel")) + " · " + PSEsc(PST("triggerSettings"))));
+	if (sc.kind==="item" && PSSCAHasTrigger(sc)) PSUIItemBinding(sec1, sc);
 	
 	const legacyBox = PSEl("div", {});
 	legacyBox.style.display = PSUI.canvasMode ? "none" : "block";
@@ -15170,8 +15592,9 @@ function PSUITriggerSection(box, sc) {
 	const realEntries = Array.isArray(sc.entries) && sc.entries.length > 0;
 	entries.forEach((en, idx) => {
 		const enBox = PSEl("div", { border: "1px solid " + PS_BORDER, borderRadius: "6px", padding: "8px", marginBottom: "8px", background: "#171d2e" });
+		enBox.setAttribute("data-ps-entry-settings", en.id || "@default");
 		const head = PSEl("div", { display: "flex", gap: "6px", alignItems: "center", marginBottom: "6px" });
-		head.appendChild(PSEl("div", { flex: "1", fontWeight: "600", fontSize: "13px", color: "#ffffff" }, PSEsc(en.name || PST("entryName", idx + 1))));
+		head.appendChild(PSEl("div", { flex: "1", minWidth:"0", overflowWrap:"anywhere", fontWeight: "600", fontSize: "13px", color: "#ffffff" }, PSEsc(en.name || PST("entryName", idx + 1))));
 		if (realEntries) {
 			head.appendChild(PSEl("span", { fontSize: "11px", color: PS_TEXT_DIM, whiteSpace: "nowrap" }, PSEsc(PST("entryRetriggerLabel"))));
 			head.appendChild(PSUISelect(en.onRetrigger || "ignore", [
@@ -15188,7 +15611,9 @@ function PSUITriggerSection(box, sc) {
 		if (!list.length) enBox.appendChild(PSEl("div", { fontSize: "12px", color: PS_TEXT_DIM, marginBottom: "6px" }, PSEsc(PST("triggersEmpty"))));
 		list.forEach((t, i) => {
 			const row = PSEl("div", { display: "flex", alignItems: "center", gap: "8px", marginBottom: "4px" });
-			row.appendChild(PSEl("div", { flex: "1", fontSize: "13px", lineHeight: "1.4" }, PSEsc(PSTriggerLabel(t))));
+			const summary = PSEl("div", { flex:"1", minWidth:"0", overflowWrap:"anywhere", fontSize:"13px", lineHeight:"1.4" }, PSEsc(PSTriggerLabel(t)));
+			if (t.type==="sca_event") { summary.className="ps-sca-trigger"; summary.title=t.uuid; }
+			row.appendChild(summary);
 			const edit2 = PSEl("button", { padding: "2px 8px", fontSize: "12px", background: "#3a4a6a", color: "#ffffff", border: "0", borderRadius: "4px", cursor: "pointer" }, PSEsc(PST("trigEdit")));
 			edit2.addEventListener("click", () => PSUITriggerDialog(sc, en.id, i));
 			row.appendChild(edit2);
@@ -15753,7 +16178,7 @@ function PSUINodeEditor(box, sc, node) {
 		PSUI.textareaEl = ta;
 
 		ta.maxLength=PSNodeTextCap(node.type);
-		PSPersonTokenButtons(sec2, ta, applyInput);
+		PSPersonTokenButtons(sec2, ta, applyInput, sc);
 		const tagRow = PSEl("div", { display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap", marginBottom: "8px" });
 		const insertToken = (token) => {
 			const pos = (typeof ta.selectionStart === "number") ? ta.selectionStart : ta.value.length;
@@ -15827,16 +16252,23 @@ function PSUIVarNames(sc) {
 }
 
  
-function PSPersonTokenButtons(box, input, save, explain=true) {
+function PSPersonTokenButtons(box, input, save, sc, explain=true) {
+	const sca = sc?.kind==="item" && PSSCAHasTrigger(sc);
 	const roles = [
 		[PS_NICK_TOKEN, PSIO("自己","Me"), PSIO("运行剧本的我","The player running the script")],
 		[PS_TARGET_TOKEN, PSIO("目标","Target"), PSIO("指定玩家或对方，单人时为自己","Named player or counterpart, otherwise me")],
-		[PS_ACTOR_TOKEN, PSIO("操作者","Actor"), PSIO("发言人或实际操作者","Speaker or person performing the action")],
+		[PS_ACTOR_TOKEN, PSIO("操作者","Actor"), sca ? PSIO("操作者，匿名时显示「某人」","Actor or “Someone” for anonymous events") : PSIO("发言人或实际操作者","Speaker or person performing the action")],
 		[PS_WEARER_TOKEN, PSIO("穿戴者","Wearer"), PSIO("物品穿戴者，无穿戴事件时为自己","Item wearer, otherwise me")],
 		[PS_OWNER_TOKEN, PSIO("作者","Author"), PSIO("收到的剧本包作者，本地剧本为自己","Received package author, otherwise me")],
 	];
+	const eventTags = sca ? [
+		["{data.label}", PSIO("事件备注","Event label")],
+		["{data.itemName}", PSIO("物品名","Item name")],
+		["{data.craftAuthorName}", PSIO("Craft 制作者","Craft maker")],
+		["{data.group}", PSIO("部位","Slot")],
+	] : [];
 	const row=PSEl("div",{display:"flex",flexWrap:"wrap",gap:"5px",marginBottom:"6px"});
-	for (const [token,label,description] of roles) {
+	for (const [token,label,description] of [...roles,...eventTags]) {
 		const button=PSSmallBtn(label+" "+token,()=>{
 			const start=input.selectionStart ?? input.value.length;
 			const end=input.selectionEnd ?? start;
@@ -15847,14 +16279,16 @@ function PSPersonTokenButtons(box, input, save, explain=true) {
 			input.setRangeText(token,start,end,"end");
 			save();
 			input.focus();
-		},{title:token+" · "+description});
-		button.dataset.personToken=token;
+		},{title:token+" · "+(description || label)});
+		if (description) button.dataset.personToken=token;
+		else button.dataset.scaToken=token;
 		row.appendChild(button);
 	}
 	box.appendChild(row);
 	if (explain) {
 		const hint=PSEl("div",{fontSize:"12px",color:PS_TEXT_DIM,lineHeight:"1.5",marginBottom:"8px"});
 		hint.textContent=roles.map(([token,,description])=>token+" "+description).join("  ·  ");
+		if (sca) hint.textContent+=PSIO("  ·  {data.…} 取自触发本次演出的自定义拘束事件。","  ·  {data.…} reads fields from the custom restraint event that started the performance.");
 		box.appendChild(hint);
 	}
 }
@@ -15934,7 +16368,7 @@ function PSUITimeRuleSection(box, sc, node) {
 		delBtn.title = PST("delScript");
 		row2.appendChild(delBtn);
 		sec.appendChild(row2);
-		PSPersonTokenButtons(sec,textInp,saveText,r===rules[0]);
+		PSPersonTokenButtons(sec,textInp,saveText,sc,r===rules[0]);
 	});
 
 	const addBtn = PSSmallBtn(PST("timeRuleAdd"), () => {
@@ -16313,7 +16747,7 @@ function PSUIJudgeEditor(box, sc, node) {
 			try { ta.focus(); } catch (e) {   }
 		};
 		ta.maxLength=PSNodeTextCap(node.type);
-		PSPersonTokenButtons(sec, ta, applyInput);
+		PSPersonTokenButtons(sec, ta, applyInput, sc);
 		if (node.judgeType!=="timewin") trow.appendChild(PSSmallBtn(PST("insertTime"), () => ins(PS_TIME_TOKEN)));
 		trow.appendChild(PSSmallBtn(PST("insertRoll"), () => { ins(PS_ROLL_TOKEN); PSUIRenderAll(); }));
 		sec.appendChild(trow);
@@ -18734,6 +19168,7 @@ function PSExposeAPI() {
 		: (typeof window !== "undefined" ? window : null);
 	if (!g) return;
 	const api = {
+		scaEventVersion: 1,
 		Open: PlayScriptOpen,
 		Close: PlayScriptClose,
 		Toggle: PlayScriptToggle,
@@ -18817,6 +19252,14 @@ function PSExposeAPI() {
 		Clear: PSClearAll,
 	};
 	g.PlayScript = api;
+	if (typeof window!=="undefined" && typeof window.addEventListener==="function") {
+		for (const [name,handler] of [["setup",PSSCASetup],["trigger",PSSCATrigger]]) {
+			window.addEventListener("SCA:PlayScript:"+name,ev=>{
+				if (g.PlayScript!==api) return;
+				try { handler(ev.detail); } catch (e) { PSErr("SCA "+name,e); }
+			});
+		}
+	}
 	g.PlayScriptOpen = PlayScriptOpen;
 	g.PlayScriptClose = PlayScriptClose;
 	g.PlayScriptToggle = PlayScriptToggle;
@@ -18832,6 +19275,8 @@ if (typeof window !== "undefined" && typeof window.document !== "undefined") {
 
 if (typeof module !== "undefined" && module.exports) {
 	module.exports = {
+		PSSCAUUID, PSSCAEntries, PSSCAHasTrigger, PSSCAIsDraft, PSSCASetup, PSSCATrigger, PSSCAEligible, PSSCAValidPackage,
+		PSSCAOpenSetup, PSSCACloseSetup, PSExposeAPI, PSGraphView,
 		PSStore, PSStorage, PSNow, PSText, PST,
 		PSFolders, PSFolderById, PSFolderChildren, PSFolderDepth, PSFolderSubtreeIds, PSFolderScripts,
 		PSFolderAggState, PSFolderSetEnabled, PSFolderAdd, PSFolderRename, PSFolderMove, PSFolderDelete,
