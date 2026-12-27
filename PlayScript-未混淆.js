@@ -15,7 +15,7 @@ const PSErr = (...a) => console.error("[PlayScript]", ...a);
  
 const PS_SAVE_DEBOUNCE_MS = 400;
  
-const PS_VERSION = "1.14.325.1.183";   
+const PS_VERSION = "1.14.325.1.184";   
 const PS_GUIDE_URL = "https://pulsar-catnya.github.io/bc-playscript/guide/";
  
 let PSLastOutfitBlocked = [];
@@ -11358,6 +11358,7 @@ const PSUI = {
 	textareaEl: null,  
 	flowCards: [],     
 	flowToolbarEl: null,   
+	selectedRow: null, flowNameEl: null,   
 	actWin:null, actCanvas:null, actChipEl:null, actOpen:false, picker:null,
 	outfitWin: null, outfitOpen: false, outfitScriptId: null, outfitNodeId: null,
 	outfitCodeGroups: [], outfitPickable: [], outfitBundle: [], outfitSel: [], outfitHover: null,
@@ -12195,6 +12196,7 @@ function PSUIScriptRow(sc, depth) {
 	if (running) row.appendChild(PSEl("span", { color: PS_ACCENT, fontSize: "12px" }, "▶"));
 	const mid = PSEl("div", { flex: "1", minWidth: "0" });
 	const nameEl = PSEl("div", { fontWeight: "600", fontSize: "13px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }, PSEsc(sc.name));
+	if (selected) PSUI.selectedRow = { row, nameEl };
 	const kwEl = PSEl("div", { color: PS_TEXT_DIM, fontSize: "12px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }, PSEsc((sc.keyword || "")));
 	mid.appendChild(nameEl);
 	mid.appendChild(kwEl);
@@ -12269,6 +12271,7 @@ function PSUIFolderRow(f, depth) {
 function PSUIListBuild() {
 	const box = PSUI.listEl;
 	if (!box) return;
+	PSUI.selectedRow = null;
 	box.innerHTML = "";
 	const head = PSEl("div", { display: "flex", alignItems: "center", justifyContent: "space-between", padding: "4px 4px 8px", borderBottom: "1px solid " + PS_BORDER, marginBottom: "8px" });
 	head.appendChild(PSEl("span", { fontWeight: "700", fontSize: "15px" }, PSEsc(PST("scriptsHeader"))));
@@ -14410,9 +14413,9 @@ function PSUICanvasBuild(box, sc, toolbar, btn) {
 			socket.addEventListener("mouseleave",()=>socket.style.transform="");
 			socket.addEventListener("pointerdown",e=>{
 				e.stopPropagation();
-				if (e.button!==0) return;
+				if (e.button!==0 || !beginGesture(e)) return;
 				const line = svg(wires,"path",{fill:"none",stroke:p.color,"stroke-width":3,"stroke-dasharray":"6 4"});
-				gesture(e, point=>line.setAttribute("d",PSGraphPath(axes(a).x+axes(a).w,axes(a).y+y,axes(point).x,axes(point).y)),(point,evt)=>{
+				trackGesture(e, point=>line.setAttribute("d",PSGraphPath(axes(a).x+axes(a).w,axes(a).y+y,axes(point).x,axes(point).y)),(point,evt)=>{
 					line.remove();
 					if (!evt) return;
 					const target = document.elementFromPoint(evt.clientX,evt.clientY)?.closest("[data-node-id]");
@@ -14428,7 +14431,9 @@ function PSUICanvasBuild(box, sc, toolbar, btn) {
 		card.addEventListener("pointerdown",e=>{
 			if (e.button!==0) return;
 			e.stopPropagation();
-			if (n && (e.ctrlKey || e.metaKey || e.shiftKey)) {
+			const toggle = n && (e.ctrlKey || e.metaKey || e.shiftKey);
+			if (!beginGesture(e,toggle)) return;
+			if (toggle) {
 				if (selected.has(n.id)) selected.delete(n.id); else selected.add(n.id);
 				select(selected.values().next().value,null);
 				return;
@@ -14439,7 +14444,7 @@ function PSUICanvasBuild(box, sc, toolbar, btn) {
 			const group = (n ? Array.from(selected, id=>nodes.get(id)) : [a]).map(item=>({item,x:item.x,y:item.y}));
 			const start = world(e);
 			let moved = false;
-			gesture(e,(point,ev)=>{
+			trackGesture(e,(point,ev)=>{
 				if (!moved && Math.hypot(ev.clientX-e.clientX,ev.clientY-e.clientY)<3) return;
 				moved = true;
 				for (const g of group) {
@@ -14500,27 +14505,44 @@ function PSUICanvasBuild(box, sc, toolbar, btn) {
 	wrap.addEventListener("dblclick",e=>{
 		if (e.target===wrap || e.target===inner) quickAdd(e);
 	});
-	function gesture(e,move,done) {
-		if (active) return;
-		active = true;
+	
+	
+	function beginGesture(e,selectOnly=false) {
+		if (active || !wrap.isConnected || !PSUI.open) return false;
+		wrap.focus({preventScroll:true});
+		if (active || !wrap.isConnected || !PSUI.open) return false;
 		e.preventDefault();
-		wrap.setPointerCapture(e.pointerId);
+		if (selectOnly) return true;
+		try {
+			wrap.setPointerCapture(e.pointerId);
+			return wrap.hasPointerCapture(e.pointerId);
+		} catch (err) {
+			if (err.name==="InvalidStateError" || err.name==="NotFoundError") return false;
+			throw err;
+		}
+	}
+	function trackGesture(e,move,done) {
+		active = true;
 		const track = ev=>{ if (ev.pointerId===e.pointerId) move(world(ev),ev); };
 		const finish = ev=>{
 			if (ev.pointerId!==e.pointerId) return;
 			active = false;
 			wrap.removeEventListener("pointermove",track);
 			wrap.removeEventListener("pointerup",finish);
+			wrap.removeEventListener("pointercancel",finish);
 			wrap.removeEventListener("lostpointercapture",finish);
 			wrap.style.cursor="grab";
-			if (done) done(world(ev),ev.type==="pointerup"?ev:null);
+			const commit=ev.type==="pointerup" && wrap.isConnected && PSUI.open;
+			if (done) done(commit?world(ev):null,commit?ev:null);
 		};
 		wrap.addEventListener("pointermove",track);
 		wrap.addEventListener("pointerup",finish);
+		wrap.addEventListener("pointercancel",finish);
 		wrap.addEventListener("lostpointercapture",finish);
 	}
 	mini.addEventListener("pointerdown",e=>{
 		e.stopPropagation();
+		if (!beginGesture(e)) return;
 		const r = mini.getBoundingClientRect();
 		const go = (_,ev)=>{
 			view.fit=false;
@@ -14529,15 +14551,15 @@ function PSUICanvasBuild(box, sc, toolbar, btn) {
 			transform();
 		};
 		go(null,e);
-		gesture(e,go);
+		trackGesture(e,go);
 	});
 	wrap.addEventListener("pointerdown",e=>{
 		if (e.target!==wrap && e.target!==inner) return;
-		wrap.focus({preventScroll:true});
+		if ((e.button!==0 && e.button!==1) || !beginGesture(e)) return;
 		const start = world(e);
 		if (e.shiftKey && e.button===0) {
 			const rect = el(inner,"div",{position:"absolute",border:"1px solid #72daca",background:"#54dbc31a",pointerEvents:"none"});
-			gesture(e,pt=>{
+			trackGesture(e,pt=>{
 				PSStyle(rect,{left:Math.min(start.x,pt.x)+"px",top:Math.min(start.y,pt.y)+"px",width:Math.abs(pt.x-start.x)+"px",height:Math.abs(pt.y-start.y)+"px"});
 			},(pt,ev)=>{
 				rect.remove();
@@ -14546,10 +14568,10 @@ function PSUICanvasBuild(box, sc, toolbar, btn) {
 				for (const a of nodes.values()) if (a.x+a.w>=Math.min(pt.x,start.x) && a.x<=Math.max(pt.x,start.x) && a.y+a.h>=Math.min(pt.y,start.y) && a.y<=Math.max(pt.y,start.y)) selected.add(a.n.id);
 				select(selected.values().next().value,null);
 			});
-		} else if (e.button===0 || e.button===1) {
+		} else {
 			const x=view.x, y=view.y;
 			wrap.style.cursor="grabbing";
-			gesture(e,(_,ev)=>{
+			trackGesture(e,(_,ev)=>{
 				view.fit=false;
 				view.x=x+ev.clientX-e.clientX;
 				view.y=y+ev.clientY-e.clientY;
@@ -14624,6 +14646,7 @@ function PSUIFlowBuild() {
 	PSGraphPanels();
 	box.innerHTML = "";
 	PSUI.flowCards = [];
+	PSUI.flowNameEl = null;
 	if (PSUI.flowToolbarEl) PSUI.flowToolbarEl.innerHTML = "";
 	PSStyle(box,{display:"flex",flexDirection:"column",minHeight:"0",overflow:PSUI.canvasMode?"hidden":"auto",padding:PSUI.canvasMode?"0":"10px 14px"});
 	if (!PSUI.canvasMode) box.style.display="block";
@@ -14680,7 +14703,8 @@ function PSUIFlowBuild() {
 		PSStyle(addBtn,{fontSize:"13px",padding:"7px 12px",border:"1px solid #40988c"});
 		PSStyle(addRow,{alignItems:"center",flexWrap:"wrap",minWidth:"0"});
 		const name = PSEl("div",{display:"flex",alignItems:"center",gap:"8px",flex:"1",minWidth:"0",overflow:"hidden"});
-		name.appendChild(PSEl("span",{fontWeight:"600",whiteSpace:"nowrap",textOverflow:"ellipsis",overflow:"hidden"},PSEsc(sc.name)));
+		PSUI.flowNameEl = PSEl("span",{fontWeight:"600",whiteSpace:"nowrap",textOverflow:"ellipsis",overflow:"hidden"},PSEsc(sc.name));
+		name.appendChild(PSUI.flowNameEl);
 		name.appendChild(PSEl("span",{color:PS_TEXT_DIM,fontSize:"12px"},String(sc.nodes.length)));
 		addRow.appendChild(name);
 	}
@@ -16011,7 +16035,17 @@ function PSUIEditorBuild() {
 	PSUILegacyMaybePrompt(sc);
 	const sec1 = PSEl("div", { padding: "10px", borderRadius: "8px", background: PS_PANEL, marginBottom: "10px" });
 	sec1.appendChild(PSEl("div", { fontWeight: "700", marginBottom: "8px", color: PS_ACCENT }, PSEsc(PST("scriptSettings"))));
-	const nameInp = PSUIInput(sc.name, (v) => { PSUpdateScript(sc.id, { name: v }); PSUIRenderAll(); });
+	
+	const nameInp = PSUIInput(sc.name, (v) => {
+		if (!PSUpdateScript(sc.id, { name: v })) return;
+		nameInp.value = sc.name;
+		if (PSUI.selScriptId !== sc.id) return;
+		if (PSUI.selectedRow) {
+			PSUI.selectedRow.row.title = sc.name;
+			PSUI.selectedRow.nameEl.textContent = sc.name;
+		}
+		if (PSUI.flowNameEl) PSUI.flowNameEl.textContent = sc.name;
+	});
 	sec1.appendChild(PSUIEditorRow(PST("scriptName"), nameInp));
 	
 	if (PSItemScriptsEnabled || sc.kind === "item") {
